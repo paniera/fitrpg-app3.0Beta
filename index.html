@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#10121a">
+<meta name="description" content="FitRPG 3.0 Beta - testowa wersja z warstwą RPG">
+<meta name="robots" content="noindex, nofollow">
+<title>FitRPG 3.0 Beta</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css?v=41d09006">
+</head>
+<body>
+<div id="loader">
+  <img src="icons/icon-192.png" alt="" width="96" height="96">
+  <h1>FitRPG <span class="betatag">3.0 Beta</span></h1>
+  <p id="loader-msg">Uruchamianie silnika gry…</p>
+  <p class="muted small" id="loader-note">Pierwsze uruchomienie pobiera silnik gry (ok. 10 MB) i może potrwać dłużej. Potem aplikacja działa także bez internetu.</p>
+</div>
+
+<header id="top" hidden>
+  <div class="ring" id="ring"><span id="lvl">1</span></div>
+  <div class="who">
+    <div class="name"><span id="hname">Bohater</span> <span id="htitle" class="title"></span></div>
+    <div class="bar"><i id="hbar"></i></div>
+    <div class="muted small" id="hinfo"></div>
+  </div>
+  <div class="today"><span class="muted small">DZIŚ</span><b id="htoday">+0</b></div>
+  <button id="hset" class="gear" aria-label="Ustawienia" title="Ustawienia" data-ic="gear" data-sz="28"></button>
+</header>
+
+<main id="main" hidden></main>
+
+<nav id="nav" hidden>
+  <button data-tab="train" class="on"><span data-ic="dumbbell"></span>Trening</button>
+  <button data-tab="quests"><span data-ic="star"></span>Zadania<i id="nq"></i></button>
+  <button data-tab="rpg"><span data-ic="rpg"></span>RPG<i id="ndg" class="run"></i></button>
+  <button data-tab="history"><span data-ic="calendar"></span>Historia</button>
+  <button data-tab="more"><span data-ic="grid"></span>Więcej</button>
+</nav>
+
+<div id="modal" hidden><div class="sheet" id="sheet"></div></div>
+<div id="toast" hidden></div>
+<div id="update" hidden>Dostępna nowa wersja FitRPG 3.0 Beta - dotknij, aby odświeżyć</div>
+
+<script src="efekty.js?v=41d09006"></script>
+<script src="rysunki.js?v=41d09006"></script>
+<script src="rpg.js?v=41d09006"></script>
+<script src="app.js?v=41d09006"></script>
+</body>
+</html>

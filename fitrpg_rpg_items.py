@@ -1,0 +1,519 @@
+# -*- coding: utf-8 -*-
+"""
+FitRPG v3.0 - PRZEDMIOTY I STATYSTYKI RPG (wspólne dla telefonu i komputera).
+
+- DEFS: pełne definicje zbudowane z katalogu (fitrpg_rpg_katalog.py),
+- wzory jakości i poziomu: M(q, l) = 1.70^(q-1) x (1 + 0.045 l), S = 1 + 0.25 (M - 1) (specyfikacja, rozdz. 3),
+- statystyki egzemplarza (zawsze liczone od nowa z definicji, jakości, poziomu i zaklęć - bez kumulacji zaokrągleń),
+- statystyki postaci: wyposażenie, profil archetypu zbroi, zestawy, capy (rozdz. 3.5, 4), combatPower (rozdz. 4.5),
+- „Skąd pochodzą statystyki?” - wkład każdego źródła przed i po capach.
+
+Statystyki bojowe nigdy nie wpływają na XP, poziomy, rekordy ani inne mechaniki treningowe.
+"""
+import math
+
+import fitrpg_rpg_balans as B
+import fitrpg_rpg_katalog as K
+
+
+# ------------------------------------------------------------------------------------------------
+#  WZORY JAKOŚCI I POZIOMU
+# ------------------------------------------------------------------------------------------------
+def Qm(q):
+    return B.Q_BASE ** (int(q) - 1)
+
+
+def Lm(level):
+    return 1.0 + B.L_STEP * int(level)
+
+
+def M(q, level=0):
+    return Qm(q) * Lm(level)
+
+
+def S(q, level=0):
+    return 1.0 + B.S_FACTOR * (M(q, level) - 1.0)
+
+
+def expand(stats):
+    """Rozwija skróty grup (resElem, resAll, resMagicAll) na pojedyncze statystyki."""
+    out = []
+    for k, v in stats:
+        out += [(x, v) for x in B.STAT_GROUPS[k]] if k in B.STAT_GROUPS else [(k, v)]
+    return out
+
+
+# ------------------------------------------------------------------------------------------------
+#  DEFINICJE
+# ------------------------------------------------------------------------------------------------
+MAT_BY_ID = {m[0]: m for m in K.MATERIALS}
+MAT_BY_ID[K.URANIT[0]] = K.URANIT
+DEFS = {}
+SETS = {}
+
+
+def _mat_color(mid, default="#888888"):
+    m = MAT_BY_ID.get(mid)
+    return m[4] if m else default
+
+
+def _recipe(primary, support, units):
+    tot = sum(r for _, r in primary) or 1.0
+    return dict(primary=[(m, r / tot) for m, r in primary], support=support, units=units)
+
+
+# motyw broni z nazwy: metal ostrza, drugi materiał, akcent koloru (receptura wg rozdz. 21.2 i wygląd ikony)
+_THEMES = [
+    (("srebrn", "księżyc", "biał"), "MET04", "#dfe4ec"), (("złot", "królew", "król"), "MET05", "#e7b53e"),
+    (("tytan", "gigant", "olbrzym"), "MET06", "#9aa8b8"), (("lod", "mroź", "zimow", "szron"), "MET03", "#a6e8ff"),
+    (("ogni", "popioł", "smocz", "płomien", "czerwon", "żar", "kuźni"), "MET03", "#ff6a3d"),
+    (("burz", "grom", "wichr", "błyskaw", "nieb"), "MET03", "#a28bff"),
+    (("cie", "cich", "noc", "złodziej", "krwaw", "bezszelest", "skorpion"), "MET03", "#5b4a7a"),
+    (("runiczn",), "MET02", "#5ad1e6"), (("leśn", "dęb", "drwal", "myśliw", "wilk", "jele"), "MET02", "#5e8a4a"),
+    (("kości", "kruszar"), "MET02", "#e9d6b0"),
+]
+_THEME_SECOND = {"#a6e8ff": "GEM16", "#ff6a3d": "GEM17", "#a28bff": "GEM15", "#5ad1e6": "GEM13", "#5b4a7a": "GEM07",
+                 "#dfe4ec": "GEM10", "#e7b53e": "GEM09", "#e9d6b0": "BONE02", "#5e8a4a": "WOOD02", "#9aa8b8": "STONE09"}
+
+
+def _theme(name):
+    n = name.lower()
+    for keys, metal, accent in _THEMES:
+        if any(k in n for k in keys):
+            return metal, accent
+    return "MET03", "#b9c2cd"
+
+
+def _weapon_recipe(cls, name):
+    metal, accent = _theme(name)
+    gem = _THEME_SECOND.get(accent)
+    if cls in ("miecz", "krotki_miecz", "rapier"):
+        p, sup = [(metal, .7), ("WOOD02", .3)], "BIO05"
+    elif cls in ("miecz_dlugi", "wielki_miecz"):
+        p, sup = [(metal if metal != "MET02" else "MET03", .8), ("WOOD04", .2)], "TEX09"
+    elif cls == "sztylet":
+        p, sup = [(metal, .6), ("BIO02", .4)], "BIO01"
+    elif cls in ("buzdygan", "mlot"):
+        p, sup = [(metal if metal != "MET03" else "MET02", .8), ("WOOD02", .2)], "BIO03"
+    elif cls == "katana":
+        p, sup = [(metal if metal != "MET02" else "MET11", .6), ("TEX03", .4)], "TEX07"
+    elif cls in ("wlocznia", "halabarda"):
+        p, sup = [(metal, .6), ("WOOD03", .4)], "BIO05"
+    elif cls in ("topor", "topor_bojowy"):
+        p, sup = [(metal, .75), ("WOOD02", .25)], "BIO03"
+    elif cls.startswith("luk"):
+        p, sup = [("WOOD04" if cls != "luk_dlugi" else "WOOD05", .5), ("TEX04", .25), ("BIO14", .25)], "TEX01"
+    elif cls.startswith("kusza"):
+        p, sup = [(metal, .65), ("WOOD02", .25), ("TEX04", .10)], "MET03"
+    else:                                                       # laska, różdżka
+        p, sup = [("WOOD06", .5), (gem or "GEM13", .5)], "TEX09"
+    if gem and cls not in ("laska", "rozdzka") and not cls.startswith("luk") and len(p) == 2:
+        p = [p[0], (gem, p[1][1])]                              # motyw broni (np. kryształ mrozu zamiast drewna)
+    return p, sup, accent
+
+
+def _build():
+    # surowce, Uranit, skarby, specjalne
+    for mid, name, grp, val, col, lore in K.MATERIALS + [K.URANIT]:
+        uran = mid == "URANIT"
+        DEFS["mat_" + mid] = dict(id="mat_" + mid, name=name, desc=lore, category="material", group=grp, slot=None,
+                                  stack=True, qualities=[B.URANIT_QUALITY] if uran else list(B.QUALITIES), sell=val,
+                                  color=col, icon=("uranit" if uran else "mat_" + grp), mat=mid)
+    for tid, name, val, col, lore in K.TREASURES:
+        DEFS["treasure_" + tid] = dict(id="treasure_" + tid, name=name, desc=lore, category="treasure", slot=None,
+                                       stack=True, qualities=list(B.QUALITIES), sell=val, color=col,
+                                       icon="treasure_" + tid)
+    for sid, name, lore in K.SPECIALS:
+        d = dict(id="special_" + sid, name=name, desc=lore, category="special", slot=None, icon="special_" + sid.lower())
+        if sid == "ESSENCE":
+            d.update(stack=True, qualities=[B.ESSENCE_QUALITY], sell=B.ESSENCE_SELL, color="#a65cff")
+        elif sid == "SCROLL":
+            d.update(stack=False, qualities=list(B.QUALITIES), sell=B.SCROLL_SELL, color="#e8dcc0")
+        else:
+            d.update(stack=False, qualities=list(B.QUALITIES), sell=B.EGG_SELL, color="#f3ead7")
+        DEFS[d["id"]] = d
+    # zbroje (24 zestawy x 5)
+    for (sid, arch, sname, pieces, prim, sup, b2, b4, b5, flaw, pal, adj, lore) in K.ARMOR_SETS:
+        ids = []
+        for slot, pname in zip(B.ARMOR_SLOTS, pieces):
+            arm, hp = B.ARMOR_SLOT_BASE[slot]
+            did = f"armor_{sid}_{slot}"
+            ids.append(did)
+            DEFS[did] = dict(id=did, name=pname, desc=f"{lore} {K.PIECE_LORE[arch][slot]}", category="armor",
+                             slot=slot, set=sid, arch=arch, stack=False, qualities=list(B.QUALITIES),
+                             base=dict(armor=arm * B.ARCHETYPES[arch]["armor"] + adj / 5.0, hp=hp),
+                             traits=list(B.ARMOR_SLOT_TRAIT[slot]), pool=slot,
+                             recipe=_recipe(prim, sup, B.UPGRADE_BASE_UNITS[slot]), sellKey=slot,
+                             palette=pal, icon="armor_" + slot)
+        SETS[sid] = dict(id=sid, name=f"Zestaw {sname}", arch=arch, pieces=ids, b2=b2, b4=b4,
+                         b5=dict(id=b5[0], name=b5[1], text=b5[2]), flaw=flaw, armorAdj=adj, palette=pal, lore=lore)
+    # broń
+    for wid, name, cls, traits, lore in K.WEAPONS:
+        cname, hands, dmg, aps, ranged, ctraits = B.WEAPON_CLASSES[cls]
+        prim, sup, accent = _weapon_recipe(cls, name)
+        key = "weapon2" if hands == 2 else "weapon1"
+        DEFS["weapon_" + wid] = dict(id="weapon_" + wid, name=name, desc=lore, category="weapon", slot="weapon",
+                                     cls=cls, clsName=cname, hands=hands, ranged=ranged, stack=False,
+                                     qualities=list(B.QUALITIES), base=dict(dmg=dmg, aps=aps),
+                                     traits=list(ctraits) + list(traits), pool="weapon",
+                                     recipe=_recipe(prim, sup, B.UPGRADE_BASE_UNITS[key]), sellKey=key,
+                                     palette=(_mat_color(prim[0][0]), _mat_color(prim[1][0]) if len(prim) > 1 else "#6b4a33",
+                                              accent), icon="weapon_" + cls)
+    # lewa ręka
+    for oid, name, kind, blk, red, arm, traits, lore in K.OFFHANDS:
+        shield = kind == "shield"
+        theme_metal, accent = _theme(name)
+        if shield:
+            prim, sup = [(theme_metal if "drewnian" not in name.lower() else "WOOD02", .6), ("BIO03", .2),
+                         ("STONE02" if "runiczn" not in name.lower() else "GEM13", .2)], "BIO05"
+        else:
+            prim, sup = [(_THEME_SECOND.get(accent, "GEM13"), .6), ("MET04", .4)], "TEX09"
+        base = dict(armor=arm, block=blk, blockRed=red or (B.SHIELD_DEFAULT_BLOCK_RED if shield else 0.0))
+        DEFS["offhand_" + oid] = dict(id="offhand_" + oid, name=name, desc=lore, category="offhand", slot="offHand",
+                                      cls=kind, stack=False, qualities=list(B.QUALITIES), base=base, traits=list(traits),
+                                      pool="shield" if shield else "catalyst",
+                                      recipe=_recipe(prim, sup, B.UPGRADE_BASE_UNITS["shield" if shield else "catalyst"]),
+                                      sellKey="offhand",
+                                      palette=(_mat_color(prim[0][0]), _mat_color(prim[1][0]), accent),
+                                      icon=("shield_" if shield else "catalyst_") + oid)
+    # biżuteria
+    for jid, name, kind, traits, gem, lore in K.JEWELRY:
+        metal = "MET05" if any(x in name.lower() for x in ("smocz", "słońc", "siły", "krwaw")) else "MET04"
+        gem_id = min((g for g in K.MATERIALS if g[2] == "gem"), key=lambda g: _cdist(g[4], gem))[0]
+        prim = [(metal, .5 if kind == "neck" else .6), (gem_id, .5 if kind == "neck" else .4)]
+        sup = "TEX07" if kind == "neck" else "ALC13"
+        DEFS["jewel_" + jid] = dict(id="jewel_" + jid, name=name, desc=lore, category="jewelry",
+                                    slot="neck" if kind == "neck" else "ring", stack=False, qualities=list(B.QUALITIES),
+                                    base=dict(armor=B.JEWEL_ARMOR[kind]), traits=list(traits), pool=kind,
+                                    recipe=_recipe(prim, sup, B.UPGRADE_BASE_UNITS[kind]), sellKey=kind,
+                                    palette=(_mat_color(metal), gem, gem), icon=("neck_" if kind == "neck" else "ring_") + jid)
+
+
+def _cdist(a, b):
+    pa = [int(a[i:i + 2], 16) for i in (1, 3, 5)]
+    pb = [int(b[i:i + 2], 16) for i in (1, 3, 5)]
+    return sum((x - y) ** 2 for x, y in zip(pa, pb))
+
+
+_build()
+CATEGORY_NAMES = {"armor": "Zbroje", "weapon": "Bronie", "offhand": "Tarcze i katalizatory", "jewelry": "Biżuteria",
+                  "material": "Surowce", "treasure": "Skarby", "special": "Specjalne"}
+EQUIP_CATEGORIES = ("armor", "weapon", "offhand", "jewelry")
+
+
+def is_equipment(d):
+    return d["category"] in EQUIP_CATEGORIES
+
+
+def slots_for(d):
+    """Sloty postaci, do których pasuje definicja."""
+    s = d.get("slot")
+    if s == "weapon":
+        return ["mainHand", "offHand"] if d["hands"] == 1 else ["mainHand"]
+    if s == "ring":
+        return ["ring1", "ring2"]
+    return [s] if s in B.SLOTS else []
+
+
+def pool_of(d):
+    return B.ENCHANT_POOLS.get(d.get("pool"), [])
+
+
+# ------------------------------------------------------------------------------------------------
+#  STATYSTYKI EGZEMPLARZA
+# ------------------------------------------------------------------------------------------------
+def item_stats(def_id, q, level=0, enchants=()):
+    """Statystyki jednego egzemplarza: płaskie wg M, natywne procenty wg S, zaklęcia bez skalowania.
+    Zwraca dict: flat (armor, hp, dmg, dmgMin, dmgMax, aps, block, blockRed) i traits [(statystyka, wartość)]."""
+    d = DEFS[def_id]
+    m, s = M(q, level), S(q, level)
+    b = d.get("base", {})
+    flat = {}
+    if "armor" in b and b["armor"]:
+        flat["armor"] = b["armor"] * m
+    if b.get("hp"):
+        flat["hp"] = b["hp"] * m
+    if "dmg" in b:
+        flat["dmg"] = b["dmg"] * m
+        flat["dmgMin"], flat["dmgMax"] = b["dmg"] * .9 * m, b["dmg"] * 1.1 * m
+        flat["aps"] = b["aps"]                                   # bazowe APS to cecha klasy broni (stałe)
+    if b.get("block"):
+        flat["block"] = b["block"] * s
+        flat["blockRed"] = b["blockRed"] * s
+    traits = [(k, v * s) for k, v in d.get("traits", [])]
+    traits += [(B.ENCHANTS[e["e"]][0], float(e["v"])) for e in enchants or ()]
+    return dict(flat=flat, traits=traits)
+
+
+def sell_value(def_id, q, level=0, n_ench=0):
+    """Wartość sprzedaży (rozdz. 10.5): wyposażenie ceil(baza x M x (1 + 0.08 x zaklęcia)), surowiec / skarb
+    ceil(baza x Q), specjalne wg reguł z balansu."""
+    d = DEFS[def_id]
+    if is_equipment(d):
+        return int(math.ceil(B.SELL_BASE[d["sellKey"]] * M(q, level) * (1 + B.SELL_ENCHANT_BONUS * n_ench) - 1e-9))
+    if d["id"] == "special_ESSENCE":
+        return B.ESSENCE_SELL
+    if d["id"] == "mat_URANIT":
+        return B.URANIT_SELL
+    return int(math.ceil(d["sell"] * Qm(q) - 1e-9))
+
+
+def upgrade_cost(def_id, q, level):
+    """Koszt ulepszenia (rozdz. 12.2, 12.4) - do podglądu w kolekcji i u kowala (kowal: kolejna beta)."""
+    d = DEFS[def_id]
+    r = d.get("recipe")
+    if not r:
+        return None
+    u = r["units"]
+
+    def split(total, q_):
+        out, left = [], total
+        for i, (mid, ratio) in enumerate(r["primary"]):
+            n = left if i == len(r["primary"]) - 1 else int(round(total * ratio))
+            n = max(0, min(n, left))
+            left -= n
+            out.append((mid, q_, n))
+        return [x for x in out if x[2] > 0]
+    if level < B.LEVEL_MAX:
+        main = int(math.ceil(u * (1 + .15 * level) - 1e-9))
+        sup = int(math.ceil(u * .25 * (1 + .10 * level) - 1e-9))
+        coins = int(math.ceil(40 * (level + 1) ** 1.30 * (1 + .30 * (q - 1)) - 1e-9))
+        return dict(kind="level", mats=split(main, q) + [(r["support"], q, sup)], uranit=0, coins=coins)
+    if q < 6:
+        main = int(math.ceil(u * (3 + q) - 1e-9))
+        sup = int(math.ceil(u * .5 - 1e-9))
+        return dict(kind="quality", mats=split(main, q + 1) + [(r["support"], q + 1, sup)], uranit=q + 1,
+                    coins=int(math.ceil(500 * q ** 1.5 - 1e-9)))
+    return dict(kind="max")
+
+
+def enchant_range(eid, q):
+    """Zakres zaklęcia dla jakości q (rozdz. 14.5): przedział Q1 x mnożnik jakości."""
+    stat, pos, neg = B.ENCHANTS[eid]
+    m = B.ENCHANT_QUALITY_RANGE[int(q)]
+    return stat, (pos[0] * m, pos[1] * m), (neg[0] * m, neg[1] * m)
+
+
+# ------------------------------------------------------------------------------------------------
+#  STATYSTYKI POSTACI
+# ------------------------------------------------------------------------------------------------
+def _add(acc, k, v):
+    acc[k] = acc.get(k, 0.0) + v
+
+
+def char_stats(equipped):
+    """equipped: {slot: egzemplarz (dict: def, q, lvl, ench)}. Zwraca końcowe statystyki postaci, wartości przed capami,
+    źródła (wkład każdego przedmiotu, profilu archetypu, zestawów) oraz combatPower. Pet i drzewko - kolejne bety."""
+    flat = dict(armor=0.0, hp=0.0)
+    pct = {}
+    sources = []
+    weapons = {}
+    shield = None
+    arch_count, set_count = {}, {}
+    for slot in B.SLOTS:
+        it = equipped.get(slot)
+        if not it:
+            continue
+        d = DEFS.get(it["def"])
+        if d is None:
+            continue
+        st = item_stats(it["def"], it["q"], it.get("lvl", 0), it.get("ench", ()))
+        contrib = {}
+        for k in ("armor", "hp"):
+            if st["flat"].get(k):
+                flat[k] += st["flat"][k]
+                contrib[k] = st["flat"][k]
+        for k, v in expand(st["traits"]):
+            _add(pct, k, v)
+            _add(contrib, k, v)
+        if d["category"] == "weapon":
+            weapons[slot] = (d, st)
+            contrib.update(dmg=st["flat"]["dmg"], apsBase=st["flat"]["aps"])
+        if d["category"] == "offhand" and d["cls"] == "shield":
+            shield = st
+            contrib.update(block=st["flat"]["block"], blockRed=st["flat"]["blockRed"])
+        if d["category"] == "armor":
+            arch_count[d["arch"]] = arch_count.get(d["arch"], 0) + 1
+            set_count[d["set"]] = set_count.get(d["set"], 0) + 1
+        sources.append(dict(src=B.SLOT_NAMES[slot], name=d["name"], q=it["q"], lvl=it.get("lvl", 0), stats=contrib))
+    # profil archetypu zbroi (raz, od 3 z 5 części)
+    for arch, n in arch_count.items():
+        if n >= B.ARCHETYPE_MIN_PIECES:
+            a = B.ARCHETYPES[arch]
+            contrib = {}
+            for k, v in expand(a["profile"] + a["flaw"]):
+                _add(pct, k, v)
+                _add(contrib, k, v)
+            sources.append(dict(src="Profil zbroi", name=f"Zbroja {a['name'].lower()} ({n}/5)", stats=contrib))
+    # zestawy: 2/5, 4/5, 5/5 (efekt specjalny do pojedynków), wada od 2/5 - liczone raz
+    effects = []
+    for sid, n in set_count.items():
+        st_ = SETS[sid]
+        if n < 2:
+            continue
+        contrib = {}
+        bonus = list(st_["b2"]) + (list(st_["b4"]) if n >= 4 else [])
+        for k, v in expand(bonus + list(st_["flaw"])):
+            _add(pct, k, v)
+            _add(contrib, k, v)
+        if n >= 5:
+            effects.append(dict(name=st_["b5"]["name"], text=st_["b5"]["text"], set=st_["name"]))
+        sources.append(dict(src="Zestaw", name=f"{st_['name']} ({n}/5)", stats=contrib))
+    # broń
+    main = weapons.get("mainHand")
+    off = weapons.get("offHand")
+    if main:
+        dmg, aps_base, ranged = main[1]["flat"]["dmg"], main[1]["flat"]["aps"], main[0]["ranged"]
+        dmg_min, dmg_max = main[1]["flat"]["dmgMin"], main[1]["flat"]["dmgMax"]
+        wname = main[0]["name"]
+    else:
+        dmg, aps_base, ranged = B.FISTS["dmg"], B.FISTS["aps"], False
+        dmg_min, dmg_max, wname = dmg * .9, dmg * 1.1, B.FISTS["name"]
+    raw = dict(pct)
+    aps_bonus = pct.get("aps", 0.0) + (B.DUAL_WIELD_APS if main and off else 0.0)
+    raw["apsTotal"] = aps_bonus
+    caps = B.CAPS
+    atk = min(caps["atk"], pct.get("atk", 0.0))
+    aps_b = max(-0.5, min(caps["apsBonus"], aps_bonus))
+    aps = aps_base * (1 + aps_b)
+    dps = dmg * aps * (1 + atk) * (1 + (pct.get("dmgRanged", 0.0) if ranged else 0.0))
+    if main and off:
+        od = off[1]["flat"]
+        dps += B.OFFHAND_WEAPON_DPS * od["dmg"] * od["aps"] * (1 + aps_b) * (1 + atk)
+    elem = sum(pct.get(k, 0.0) for k in ("dmgFire", "dmgIce", "dmgPoison", "dmgLight", "dmgMagic", "dmgElem"))
+    dps_total = dps * (1 + max(0.0, elem))
+    max_hp = (B.BASE_CHAR["hp"] + flat["hp"]) * (1 + pct.get("hpPct", 0.0))
+    armor = max(0.0, flat["armor"] * (1 + pct.get("armorPct", 0.0)))
+    crit = min(caps["crit"], max(0.0, B.BASE_CHAR["crit"] + pct.get("crit", 0.0)))
+    crit_dmg = min(caps["critDmg"], max(1.0, B.BASE_CHAR["critDmg"] + pct.get("critDmg", 0.0)))
+    dodge = min(caps["dodge"], max(0.0, pct.get("dodge", 0.0)))
+    block_raw = (shield["flat"]["block"] if shield else 0.0) + pct.get("block", 0.0) + \
+        (pct.get("shieldBlock", 0.0) if shield else 0.0)
+    block = min(caps["block"], max(0.0, block_raw))
+    red_base = shield["flat"]["blockRed"] if shield else B.NO_SHIELD_BLOCK_RED
+    block_red = min(caps["blockRed"], max(0.0, red_base + pct.get("blockRed", 0.0))) if block > 0 else 0.0
+    res = {k: min(caps["res"], pct.get(k, 0.0)) for k in B.RES_KEYS}
+    lifesteal = min(caps["lifesteal"], max(0.0, pct.get("lifesteal", 0.0)))
+    cdr = min(caps["cdr"], max(0.0, pct.get("cdr", 0.0)))
+    armor_red = min(B.ARMOR_RED_MAX, B.ARMOR_RED_MAX * armor / (armor + B.ARMOR_RED_K)) if armor > 0 else 0.0
+    phys_red = min(caps["totalRed"], 1 - (1 - armor_red) * (1 - max(0.0, res["resPhys"])))
+    avg_res = sum(res.values()) / len(res)
+    w = B.CP_W
+    cp = (w["dps"] * dps_total + w["hp"] * max_hp + w["armor"] * armor + w["crit"] * crit + w["dodge"] * dodge
+          + w["block"] * block + w["res"] * avg_res)
+    final = dict(dps=dps_total, dpsPhys=dps, hit=dmg * (1 + atk), hitMin=dmg_min * (1 + atk), hitMax=dmg_max * (1 + atk),
+                 aps=aps, apsBase=aps_base, crit=crit, critDmg=crit_dmg, hp=max_hp, armor=armor, armorRed=armor_red,
+                 physRed=phys_red, block=block, blockRed=block_red, dodge=dodge, lifesteal=lifesteal, cdr=cdr,
+                 atk=atk, cp=cp, weapon=wname, ranged=ranged, dual=bool(main and off), **res)
+    specials = {k: v for k, v in pct.items() if B.STAT_META.get(k, ("", "", ""))[2] == "specjalne" and abs(v) > 1e-9}
+    capped = {}
+    for k, cap_key in (("crit", "crit"), ("dodge", "dodge"), ("atk", "atk"), ("lifesteal", "lifesteal"), ("cdr", "cdr")):
+        v = pct.get(k, 0.0) + (B.BASE_CHAR.get(k, 0.0) if k == "crit" else 0.0)
+        if v > caps[cap_key] + 1e-9:
+            capped[k] = (v, caps[cap_key])
+    if aps_bonus > caps["apsBonus"] + 1e-9:
+        capped["aps"] = (aps_bonus, caps["apsBonus"])
+    if B.BASE_CHAR["critDmg"] + pct.get("critDmg", 0.0) > caps["critDmg"] + 1e-9:
+        capped["critDmg"] = (B.BASE_CHAR["critDmg"] + pct.get("critDmg", 0.0), caps["critDmg"])
+    if block_raw > caps["block"] + 1e-9:
+        capped["block"] = (block_raw, caps["block"])
+    for k in B.RES_KEYS:
+        if pct.get(k, 0.0) > caps["res"] + 1e-9:
+            capped[k] = (pct[k], caps["res"])
+    return dict(final=final, raw=raw, flat=flat, sources=sources, effects=effects, specials=specials, capped=capped)
+
+
+# ------------------------------------------------------------------------------------------------
+#  PREZENTACJA
+# ------------------------------------------------------------------------------------------------
+def fmt_num(v, nd=1):
+    s = f"{v:.{nd}f}"
+    return s.rstrip("0").rstrip(".") if "." in s else s
+
+
+def fmt_stat(key, v, sign=True):
+    """Tekst wartości statystyki wg jej rodzaju (pp, %, płaska)."""
+    kind = B.STAT_META.get(key, ("", "pct", ""))[1]
+    sg = "+" if sign and v > 0 else ("−" if v < 0 else "")
+    av = abs(v)
+    if kind == "pp":
+        return f"{sg}{fmt_num(av * 100, 1)} pp"
+    if kind == "flat":
+        return f"{sg}{fmt_num(av, 1)}"
+    return f"{sg}{fmt_num(av * 100, 1)}%"
+
+
+def stat_label(key):
+    return B.STAT_META.get(key, (key, "", ""))[0]
+
+
+STAT_INFO = {
+    "dps": "Średnie obrażenia na sekundę: obrażenia broni × szybkość ataku × (1 + premia ataku); broń dystansowa "
+           "doda premię dystansową, a obrażenia żywiołów - dodatkową część od ognia, lodu, trucizny i błyskawic. "
+           "Druga broń jednoręczna dodaje 45% swojego DPS.",
+    "hit": "Średnie obrażenia jednego trafienia (losowane w walce od 90% do 110%).",
+    "aps": "Ataki na sekundę: bazowa szybkość klasy broni × (1 + premie szybkości), premia maks. +50%.",
+    "crit": "Szansa na trafienie krytyczne: bazowo 5%, maks. 40%.",
+    "critDmg": "Mnożnik obrażeń krytycznych: bazowo 150% obrażeń, maks. 250%.",
+    "hp": "Punkty życia: 100 + HP z wyposażenia, razy (1 + premie % HP).",
+    "armor": "Pancerz z wyposażenia razy (1 + premie % pancerza). Redukcja obrażeń fizycznych z pancerza rośnie coraz "
+             "wolniej: 0,7 × P / (P + 180), maks. 70%.",
+    "block": "Szansa bloku (głównie z tarczy), maks. 45%. Losowana po uniku.",
+    "blockRed": "Jaką część obrażeń zatrzymuje udany blok, maks. 70%.",
+    "dodge": "Szansa uniknięcia ciosu, maks. 30%.",
+    "res": "Odporność na dany rodzaj obrażeń, maks. 60%. Łączna redukcja z pancerzem i odpornością maks. 80%.",
+    "lifesteal": "Część zadanych obrażeń, która wraca jako HP, maks. 10%.",
+    "cp": "Ocena mocy bojowej - orientacyjny wskaźnik do porównań (DPS, HP, pancerz, krytyk, unik, blok, odporności). "
+          "O wyniku pojedynku decyduje walka, nie ta liczba.",
+}
+
+
+def panel_rows(final):
+    """Wiersze panelu statystyk (element 13 makiety)."""
+    f = final
+    p = lambda v: f"{fmt_num(v * 100, 1)}%"   # noqa: E731
+    rows = [("dps", "Obrażenia na sekundę (DPS)", fmt_num(f["dps"], 1)),
+            ("hit", "Obrażenia trafienia", f"{fmt_num(f['hit'], 1)} ({fmt_num(f['hitMin'], 1)}–{fmt_num(f['hitMax'], 1)})"),
+            ("aps", "Szybkość ataku", f"{f['aps']:.2f}/s"),
+            ("crit", "Szansa krytyczna", p(f["crit"])),
+            ("critDmg", "Obrażenia krytyczne", p(f["critDmg"])),
+            ("hp", "Punkty życia", str(int(round(f["hp"])))),
+            ("armor", "Pancerz", f"{fmt_num(f['armor'], 1)} (redukcja {p(f['armorRed'])})"),
+            ("block", "Szansa bloku", p(f["block"])),
+            ("blockRed", "Redukcja przy bloku", p(f["blockRed"])),
+            ("dodge", "Unik", p(f["dodge"])),
+            ("res", "Odporność fizyczna", p(f["resPhys"])),
+            ("res", "Odporność na ogień", p(f["resFire"])),
+            ("res", "Odporność na lód", p(f["resIce"])),
+            ("res", "Odporność na truciznę", p(f["resPoison"])),
+            ("res", "Odporność na błyskawice", p(f["resLight"])),
+            ("res", "Odporność na magię", p(f["resMagic"]))]
+    if f["lifesteal"] > 0:
+        rows.append(("lifesteal", "Kradzież życia", p(f["lifesteal"])))
+    rows.append(("cp", "Moc bojowa", str(int(round(f["cp"])))))
+    return [dict(key=k, label=l, value=v) for k, l, v in rows]
+
+
+def item_lines(def_id, q, level=0, enchants=()):
+    """Linie statystyk egzemplarza do karty przedmiotu (wartości płaskie, cechy natywne, zaklęcia)."""
+    d = DEFS[def_id]
+    st = item_stats(def_id, q, level, enchants)
+    f = st["flat"]
+    out = []
+    if "dmg" in f:
+        out.append(dict(t="base", text=f"Obrażenia {fmt_num(f['dmgMin'], 1)}–{fmt_num(f['dmgMax'], 1)} "
+                                         f"(średnio {fmt_num(f['dmg'], 1)})"))
+        out.append(dict(t="base", text=f"Szybkość ataku {f['aps']:.2f}/s · {'dwuręczna' if d['hands'] == 2 else 'jednoręczna'}"
+                                         f"{' · dystansowa' if d.get('ranged') else ''}"))
+    if f.get("armor"):
+        out.append(dict(t="base", text=f"Pancerz {fmt_num(f['armor'], 1)}"))
+    if f.get("hp"):
+        out.append(dict(t="base", text=f"Punkty życia +{fmt_num(f['hp'], 1)}"))
+    if f.get("block"):
+        out.append(dict(t="base", text=f"Szansa bloku {fmt_num(f['block'] * 100, 1)}% · skuteczność {fmt_num(f['blockRed'] * 100, 1)}%"))
+    n_nat = len(d.get("traits", []))
+    for i, (k, v) in enumerate(st["traits"]):
+        label = {"resElem": "Odporność na żywioły", "resAll": "Wszystkie odporności",
+                 "resMagicAll": "Odporności magiczne i żywiołów"}.get(k, stat_label(k))
+        out.append(dict(t="native" if i < n_nat else "enchant", neg=v < 0, text=f"{label} {fmt_stat(k, v)}"))
+    return out

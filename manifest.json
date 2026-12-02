@@ -1,0 +1,20 @@
+{
+  "id": "/fitrpg-app3.0Beta/",
+  "name": "FitRPG 3.0 Beta - trening jako gra RPG",
+  "short_name": "FitRPG Beta",
+  "description": "Testowa wersja FitRPG 3.0 z warstwą RPG: ekwipunek, przedmioty, handlarz. Dane osobno od FitRPG 2.3.3.",
+  "lang": "pl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0d0f15",
+  "theme_color": "#10121a",
+  "related_applications": [{"platform": "webapp", "url": "https://paniera.github.io/fitrpg-app3.0Beta/manifest.json"}],
+  "prefer_related_applications": false,
+  "icons": [
+    {"src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png"},
+    {"src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}

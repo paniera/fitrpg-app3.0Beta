@@ -1,0 +1,288 @@
+# -*- coding: utf-8 -*-
+"""
+FitRPG v3.0 - BALANS WARSTWY RPG (jedyne miejsce ze stałymi).
+
+Specyfikacja v3.0, rozdz. 26.5: wszystkie mnożniki, capy, szanse, ceny i koszty są tutaj. Logika (fitrpg_rpg_*.py)
+i interfejsy (telefon, komputer) czytają je stąd - nie wpisują liczb na sztywno.
+
+Jednostki (rozdz. 3.3): procenty przechowywane jako ułamki (5% = 0.05). Rodzaj statystyki (STAT_META) mówi, czy to
+punkty procentowe ("pp", np. szansa krytyczna), mnożnik procentowy ("pct", np. +3% ataku), wartość płaska ("flat")
+czy mnożnik krytyka ("mult"). Warstwa RPG NIE wpływa na XP, poziomy, rekordy, progres ani odznaki.
+"""
+
+BALANCE_VERSION = "3.0-beta-1.0"
+REWARD_SYSTEM_VERSION = 1           # część klucza idempotencji i ziarna łupu (rozdz. 22.9)
+CATALOG_VERSION = 1
+MERCHANT_VERSION = 1
+SCHEMA_VERSION = 1                  # wersja struktury data["rpg"]
+
+# ------------------------------------------------------------------------------------------------
+#  JAKOŚCI I POZIOMY (rozdz. 3)
+# ------------------------------------------------------------------------------------------------
+QUALITIES = [1, 2, 3, 4, 5, 6]
+LEVEL_MAX = 10
+QUALITY_NAMES = {1: "Pospolity", 2: "Niepospolity", 3: "Rzadki", 4: "Epicki", 5: "Legendarny", 6: "Elitarny"}
+QUALITY_SYMBOL = {1: "I", 2: "II", 3: "III", 4: "IV", 5: "V", 6: "VI"}      # kolor nigdy nie jest jedynym oznaczeniem
+QUALITY_COLOR = {1: "#9aa1ad", 2: "#4fc26b", 3: "#3d8bff", 4: "#a65cff", 5: "#f2c230", 6: "#ec3b48"}
+Q_BASE = 1.70                       # Q(q) = 1.70^(q-1)
+L_STEP = 0.045                      # L(level) = 1 + 0.045 x level
+S_FACTOR = 0.25                     # S = 1 + 0.25 x (M - 1) - bonusy procentowe rosną wolniej niż płaskie
+
+# ------------------------------------------------------------------------------------------------
+#  STATYSTYKI (rozdz. 2.5, 3.5, 4)
+# ------------------------------------------------------------------------------------------------
+# klucz: (nazwa, rodzaj, grupa w panelu)
+STAT_META = {
+    "armor": ("Pancerz", "flat", "obrona"),
+    "hp": ("Punkty życia", "flat", "obrona"),
+    "atk": ("Atak", "pct", "atak"),
+    "armorPct": ("Pancerz", "pct", "obrona"),
+    "hpPct": ("Maksymalne HP", "pct", "obrona"),
+    "aps": ("Szybkość ataku", "pct", "atak"),
+    "crit": ("Szansa krytyczna", "pp", "atak"),
+    "critDmg": ("Obrażenia krytyczne", "pct", "atak"),
+    "dodge": ("Unik", "pp", "obrona"),
+    "block": ("Szansa bloku", "pp", "obrona"),
+    "blockRed": ("Skuteczność bloku", "pct", "obrona"),
+    "resPhys": ("Odporność fizyczna", "pct", "odporność"),
+    "resFire": ("Odporność na ogień", "pct", "odporność"),
+    "resIce": ("Odporność na lód", "pct", "odporność"),
+    "resPoison": ("Odporność na truciznę", "pct", "odporność"),
+    "resLight": ("Odporność na błyskawice", "pct", "odporność"),
+    "resMagic": ("Odporność na magię", "pct", "odporność"),
+    "dmgFire": ("Obrażenia od ognia", "pct", "specjalne"),
+    "dmgIce": ("Obrażenia od lodu", "pct", "specjalne"),
+    "dmgPoison": ("Obrażenia od trucizny", "pct", "specjalne"),
+    "dmgLight": ("Obrażenia od błyskawic", "pct", "specjalne"),
+    "dmgMagic": ("Obrażenia magiczne", "pct", "specjalne"),
+    "dmgElem": ("Obrażenia żywiołów", "pct", "specjalne"),
+    "dmgRanged": ("Obrażenia dystansowe", "pct", "specjalne"),
+    "dmgHeavy": ("Obrażenia mocnego ciosu", "pct", "specjalne"),
+    "vsHeavy": ("Obrażenia przeciw ciężkiej zbroi", "pct", "specjalne"),
+    "armorPen": ("Obrażenia przeciw pancerzowi", "pct", "specjalne"),
+    "accuracy": ("Pewność ataku", "pct", "specjalne"),
+    "lifesteal": ("Kradzież życia", "pct", "atak"),
+    "regen": ("Regeneracja HP po rundzie", "pct", "specjalne"),
+    "postRegen": ("Regeneracja po walce", "pct", "specjalne"),
+    "cdr": ("Redukcja czasu odnowienia", "pct", "specjalne"),
+    "dmgShield": ("Obrażenia przeciw tarczy i blokowi", "pct", "specjalne"),
+    "fastCrit": ("Szansa krytyczna szybkiego ataku", "pp", "specjalne"),
+    "fastDmg": ("Obrażenia szybkiego ataku", "pct", "specjalne"),
+    "firstAtk": ("Atak w pierwszej rundzie", "pct", "specjalne"),
+    "shieldBlock": ("Blok z założoną tarczą", "pp", "specjalne"),
+}
+RES_KEYS = ["resPhys", "resFire", "resIce", "resPoison", "resLight", "resMagic"]
+ELEM_RES = ["resFire", "resIce", "resPoison", "resLight"]               # „wszystkie żywioły”
+# skróty w katalogu rozwijane na kilka statystyk
+STAT_GROUPS = {"resElem": ELEM_RES, "resAll": RES_KEYS, "resMagicAll": ELEM_RES + ["resMagic"]}
+
+BASE_CHAR = dict(hp=100.0, armor=0.0, crit=0.05, critDmg=1.50, dodge=0.0, block=0.0, blockRed=0.0)
+NO_SHIELD_BLOCK_RED = 0.25          # skuteczność bloku bez tarczy (np. blok z pierścienia albo peta)
+FISTS = dict(name="Pięści", dmg=4.0, aps=1.0)       # bez broni (statystyki bojowe nigdy nie wpływają na trening)
+
+CAPS = dict(crit=0.40, critDmg=2.50, apsBonus=0.50, dodge=0.30, block=0.45, blockRed=0.70, res=0.60,
+            totalRed=0.80, atk=1.00, lifesteal=0.10, cdr=0.25)
+ARMOR_RED_MAX, ARMOR_RED_K = 0.70, 180.0            # redukcja pancerza = min(0.7, 0.7 x P / (P + 180))
+OFFHAND_WEAPON_DPS = 0.45                           # druga broń jednoręczna: 45% jej DPS
+DUAL_WIELD_APS = 0.05                               # +5% szybkości ataku za dwie bronie
+CP_W = dict(dps=0.35, hp=0.025, armor=0.25, crit=100.0, dodge=60.0, block=60.0, res=50.0)   # combatPower (rozdz. 4.5)
+
+# ------------------------------------------------------------------------------------------------
+#  SLOTY, ZBROJE, BIŻUTERIA (rozdz. 2.2, 5, 7)
+# ------------------------------------------------------------------------------------------------
+SLOTS = ["helm", "chest", "gloves", "legs", "boots", "mainHand", "offHand", "neck", "ring1", "ring2"]
+SLOT_NAMES = {"helm": "Hełm", "chest": "Napierśnik", "gloves": "Rękawice", "legs": "Nogawice", "boots": "Buty",
+              "mainHand": "Prawa ręka", "offHand": "Lewa ręka", "neck": "Naszyjnik", "ring1": "Pierścień 1",
+              "ring2": "Pierścień 2"}
+ARMOR_SLOTS = ["helm", "chest", "gloves", "legs", "boots"]
+ARMOR_SLOT_BASE = {"helm": (7.0, 1.0), "chest": (17.0, 4.0), "gloves": (5.0, 1.0), "legs": (11.0, 2.0),
+                   "boots": (7.0, 2.0)}                                     # (pancerz, HP) Q1/L0 przed archetypem
+ARMOR_SLOT_TRAIT = {"helm": [("resMagic", 0.010)], "chest": [("hpPct", 0.020)], "gloves": [("atk", 0.015)],
+                    "legs": [("hpPct", 0.010)], "boots": [("dodge", 0.010)]}   # cechy natywne slotu (rosną wg S)
+ARCHETYPES = {
+    "light": dict(name="Lekka", armor=0.70, profile=[("dodge", 0.02), ("aps", 0.02)], flaw=[("resPhys", -0.02)]),
+    "medium": dict(name="Średnia", armor=1.00, profile=[("hpPct", 0.02), ("resAll", 0.01)], flaw=[("aps", -0.01)]),
+    "heavy": dict(name="Ciężka", armor=1.45, profile=[("blockRed", 0.04), ("hpPct", 0.03)],
+                  flaw=[("aps", -0.04), ("dodge", -0.03)]),
+}
+ARCHETYPE_MIN_PIECES = 3            # profil archetypu: min. 3 z 5 części (liczony raz)
+SET_TIERS = (2, 4, 5)               # progi bonusów zestawu
+SET_FLAW_FROM = 2                   # wada zestawu od 2/5 (liczona raz)
+JEWEL_ARMOR = {"neck": 2.0, "ring": 1.0}            # biżuteria: mały pancerz (wartość płaska wg M)
+
+# ------------------------------------------------------------------------------------------------
+#  BROŃ (rozdz. 6.1): klasa -> (nazwa, ręce, obrażenia, APS, dystansowa, cechy domyślne)
+# ------------------------------------------------------------------------------------------------
+WEAPON_CLASSES = {
+    "sztylet": ("Sztylet", 1, 7.0, 1.45, False, [("crit", 0.01)]),
+    "krotki_miecz": ("Krótki miecz", 1, 9.0, 1.25, False, []),
+    "miecz": ("Miecz", 1, 12.0, 1.00, False, []),
+    "rapier": ("Rapier", 1, 10.0, 1.15, False, [("crit", 0.02)]),
+    "katana": ("Katana", 1, 14.0, 1.05, False, [("critDmg", 0.03)]),
+    "buzdygan": ("Buzdygan", 1, 14.0, 0.88, False, [("vsHeavy", 0.02)]),
+    "topor": ("Topór", 1, 13.0, 0.92, False, [("atk", 0.02)]),
+    "miecz_dlugi": ("Miecz długi", 2, 18.0, 0.80, False, []),
+    "wielki_miecz": ("Wielki miecz", 2, 21.0, 0.72, False, [("dmgHeavy", 0.05)]),
+    "topor_bojowy": ("Topór bojowy", 2, 22.0, 0.68, False, [("dmgHeavy", 0.05)]),
+    "mlot": ("Młot bojowy", 2, 24.0, 0.62, False, [("armorPen", 0.03)]),
+    "halabarda": ("Halabarda", 2, 20.0, 0.72, False, [("accuracy", 0.02)]),
+    "wlocznia": ("Włócznia", 2, 15.0, 0.95, False, [("aps", 0.02)]),
+    "kosa": ("Kosa bojowa", 2, 18.0, 0.78, False, [("crit", 0.02)]),
+    "luk_krotki": ("Łuk krótki", 2, 9.0, 1.15, True, []),
+    "luk_dlugi": ("Łuk długi", 2, 17.0, 0.78, True, [("crit", 0.03)]),
+    "luk_refleks": ("Łuk refleksyjny", 2, 14.0, 0.95, True, [("aps", 0.02)]),
+    "kusza": ("Kusza", 2, 24.0, 0.55, True, [("dmgHeavy", 0.05)]),
+    "kusza_powt": ("Kusza powtarzalna", 2, 14.0, 0.95, True, []),
+    "laska": ("Laska bojowa", 2, 12.0, 0.82, False, [("resMagic", 0.02)]),
+    "rozdzka": ("Różdżka", 1, 8.0, 1.00, False, [("dmgElem", 0.03)]),
+}
+SHIELD_DEFAULT_BLOCK_RED = 0.40
+
+# ------------------------------------------------------------------------------------------------
+#  WARTOŚĆ SPRZEDAŻY I KOSZTY KOWALA (rozdz. 10.5, 12.2)
+# ------------------------------------------------------------------------------------------------
+SELL_BASE = {"weapon1": 35, "weapon2": 55, "offhand": 30, "helm": 20, "chest": 45, "gloves": 15, "legs": 30,
+             "boots": 20, "neck": 22, "ring": 20}
+SELL_ENCHANT_BONUS = 0.08           # +8% wartości za każde zaklęcie
+UPGRADE_BASE_UNITS = {"weapon1": 4, "weapon2": 6, "shield": 4, "catalyst": 3, "helm": 3, "chest": 6, "gloves": 2,
+                      "legs": 4, "boots": 3, "neck": 2, "ring": 1}
+ESSENCE_SELL = 250                  # Magiczna Esencja (zawsze Q4)
+SCROLL_SELL = 100                   # Magiczny Zwój: 100 x Q(jakość źródła)
+URANIT_SELL = 25                    # Uranit (zawsze Q3)
+EGG_SELL = 20                       # jajko: 20 x Q(q)
+ESSENCE_QUALITY, URANIT_QUALITY = 4, 3
+
+# ------------------------------------------------------------------------------------------------
+#  MONETY (rozdz. 10)
+# ------------------------------------------------------------------------------------------------
+COIN_XP_PER_COIN = 12.0             # 1 moneta za 12 XP z samych serii wpisu
+COIN_JITTER = (0.80, 1.20)
+QUEST_REWARDS = {                   # (monety, (min, max) surowców, rozkład jakości Q1..)
+    "daily": {1: (15, (1, 2), [1.00]), 2: (25, (1, 2), [0.80, 0.20]), 3: (40, (2, 2), [0.60, 0.35, 0.05])},
+    "weekly": {1: (60, (2, 2), [0.90, 0.10]), 2: (90, (2, 3), [0.60, 0.35, 0.05]),
+               3: (130, (3, 4), [0.35, 0.45, 0.20])},
+}
+QUEST_MAX_QUALITY = 3
+DUNGEON_COINS = [50, 90, 150, 240, 380, 550]        # Brąz ... Elita
+DUNGEON_COIN_JITTER = (0.90, 1.10)
+
+# ------------------------------------------------------------------------------------------------
+#  ŁUP Z DUNGEONÓW (rozdz. 11, 29.3) - indeks = poziom dungeonu (0 Brąz ... 5 Elita), listy szans dla Q1..Q6
+# ------------------------------------------------------------------------------------------------
+DG_EQUIP_QUALITY = [
+    [0.90, 0.10, 0, 0, 0, 0],
+    [0.65, 0.30, 0.05, 0, 0, 0],
+    [0.45, 0.35, 0.17, 0.03, 0, 0],
+    [0.30, 0.34, 0.24, 0.09, 0.03, 0],
+    [0.22, 0.28, 0.28, 0.15, 0.06, 0.01],
+    [0.15, 0.22, 0.28, 0.20, 0.12, 0.03],
+]
+DG_MAT_QUALITY = [
+    [0.75, 0.25, 0, 0, 0, 0],
+    [0.55, 0.35, 0.10, 0, 0, 0],
+    [0.38, 0.35, 0.22, 0.05, 0, 0],
+    [0.25, 0.30, 0.27, 0.15, 0.03, 0],
+    [0.16, 0.25, 0.28, 0.20, 0.09, 0.02],
+    [0.12, 0.20, 0.27, 0.23, 0.14, 0.04],
+]
+DG_EQUIP_CHANCE = [0.12, 0.18, 0.25, 0.32, 0.40, 0.48]
+DG_MAT_COUNT = [(2, 4), (3, 5), (4, 6), (5, 7), (6, 8), (7, 10)]
+DG_TREASURE_CHANCE = [0.08, 0.10, 0.12, 0.15, 0.18, 0.22]
+DG_EGG_CHANCE = [0.008, 0.012, 0.018, 0.025, 0.035, 0.045]
+DG_ENCHANT_CHANCE = [0.01, 0.03, 0.06, 0.10, 0.15, 0.20]
+DG_URANIT_CHANCE = [0.12, 0.16, 0.20, 0.25, 0.30, 0.35]
+DG_URANIT_COUNT = (1, 2)
+DG_ESSENCE_CHANCE = [0.0, 0.0, 0.005, 0.01, 0.02, 0.03]
+DG_GUARANTEE_ITEM = True            # rozdz. 30.6: gdy nie wypadnie ani wyposażenie, ani skarb - 1 skarb (jakość jak surowce)
+EQUIP_TYPE_WEIGHTS = [("armor", 0.35), ("weapon", 0.30), ("jewelry", 0.20), ("offhand", 0.15)]
+
+# ------------------------------------------------------------------------------------------------
+#  JAJKA (rozdz. 11.8, 13) - wyklucie peta w kolejnej becie; tu: zdobywanie i postęp
+# ------------------------------------------------------------------------------------------------
+EGG_GOALS = {   # jakość -> (powtórzenia, minuty cardio, wpisy treningowe, dungeony)
+    1: (60, 15, 3, 1), 2: (120, 30, 5, 2), 3: (220, 50, 8, 3),
+    4: (400, 90, 12, 5), 5: (700, 150, 18, 8), 6: (1100, 240, 25, 12),
+}
+EGG_GOAL_TYPES = ["reps", "cardio", "entries", "dungeons"]
+EGG_GOAL_NAMES = {   # odmiana: 1 / 2-4 / 5+ i dopisek
+    "reps": ("powtórzenie", "powtórzenia", "powtórzeń", " w ćwiczeniach na powtórzenia"),
+    "cardio": ("minuta cardio", "minuty cardio", "minut cardio", " (sesje od 3 min)"),
+    "entries": ("trening", "treningi", "treningów", " (wpisy min. 50 XP z ćwiczeń)"),
+    "dungeons": ("ukończony dungeon", "ukończone dungeony", "ukończonych dungeonów", ""),
+}
+EGG_ENTRY_MIN_XP = 50.0
+EGG_CARDIO_MIN_SESSION = 180.0      # s
+QUEST_EGG_CHANCE = 0.005            # 0,5% - jeden rzut z zadań dziennie
+QUEST_EGG_QUALITY = [0.70, 0.25, 0.05]
+
+# ------------------------------------------------------------------------------------------------
+#  HANDLARZ (rozdz. 10.7)
+# ------------------------------------------------------------------------------------------------
+MERCHANT_SLOTS = ["basic_mat", "basic_mat", "other_mat", "other_mat", "equip", "equip", "treasure", "special"]
+MERCHANT_PRICE_MULT = (3.0, 5.0)
+MERCHANT_QUALITY = [0.62, 0.28, 0.10]               # zwykła pula Q1-Q3
+MERCHANT_Q4_CHANCE = 0.01                           # do 1% szansy na Q4 w slocie
+MERCHANT_ESSENCE_CHANCE = 0.005                     # 0,5% na Magiczną Esencję w ofercie specjalnej
+MERCHANT_MAT_COUNT = (3, 6)                         # sztuk w ofercie surowca
+
+# ------------------------------------------------------------------------------------------------
+#  ZAKLĘCIA (rozdz. 14) - w Becie 1.0 tylko na wyposażeniu z łupu; zaklinacz w kolejnej becie
+# ------------------------------------------------------------------------------------------------
+ENCHANT_COUNT = [(0, 0.05), (1, 0.70), (2, 0.20), (3, 0.05)]
+ENCHANT_QUALITY_RANGE = {1: 1.00, 2: 1.25, 3: 1.55, 4: 1.90, 5: 2.30, 6: 2.80}
+ENCHANT_POSITIVE = 0.75
+ENCHANT_POWER = {1: [0.45, 0.35, 0.17, 0.03], 2: [0.35, 0.35, 0.23, 0.07], 3: [0.25, 0.35, 0.29, 0.11],
+                 4: [0.18, 0.32, 0.34, 0.16], 5: [0.10, 0.30, 0.40, 0.20]}       # niska / średnia / wysoka / maks.
+ENCHANTS = {    # id: (statystyka, (min+, max+), (min-, max-))  - zakresy Q1
+    "E01": ("atk", (0.010, 0.030), (-0.010, -0.025)),
+    "E02": ("armorPct", (0.020, 0.040), (-0.015, -0.030)),
+    "E03": ("hpPct", (0.020, 0.040), (-0.015, -0.030)),
+    "E04": ("crit", (0.005, 0.015), (-0.005, -0.012)),
+    "E05": ("critDmg", (0.030, 0.070), (-0.020, -0.050)),
+    "E06": ("aps", (0.010, 0.025), (-0.010, -0.020)),
+    "E07": ("dodge", (0.005, 0.015), (-0.005, -0.012)),
+    "E08": ("block", (0.005, 0.015), (-0.005, -0.010)),
+    "E09": ("blockRed", (0.020, 0.050), (-0.020, -0.040)),
+    "E10": ("resPhys", (0.010, 0.025), (-0.010, -0.020)),
+    "E11": ("resFire", (0.010, 0.030), (-0.010, -0.025)),
+    "E12": ("resIce", (0.010, 0.030), (-0.010, -0.025)),
+    "E13": ("resPoison", (0.010, 0.030), (-0.010, -0.025)),
+    "E14": ("resLight", (0.010, 0.030), (-0.010, -0.025)),
+    "E15": ("resMagic", (0.010, 0.025), (-0.010, -0.020)),
+    "E16": ("dmgFire", (0.010, 0.030), (-0.010, -0.020)),
+    "E17": ("dmgIce", (0.010, 0.030), (-0.010, -0.020)),
+    "E18": ("dmgPoison", (0.010, 0.030), (-0.010, -0.020)),
+    "E19": ("dmgLight", (0.010, 0.030), (-0.010, -0.020)),
+    "E20": ("lifesteal", (0.003, 0.008), (-0.003, -0.007)),
+    "E21": ("regen", (0.005, 0.015), (-0.005, -0.010)),
+    "E22": ("cdr", (0.010, 0.020), (-0.010, -0.015)),
+    "E23": ("dmgRanged", (0.010, 0.030), (-0.010, -0.025)),
+    "E24": ("dmgHeavy", (0.020, 0.040), (-0.015, -0.030)),
+    "E25": ("dmgShield", (0.020, 0.040), (-0.015, -0.030)),
+}
+_ALL_E = sorted(ENCHANTS)
+ENCHANT_POOLS = {   # rozdz. 14.7
+    "weapon": ["E01", "E04", "E05", "E06", "E16", "E17", "E18", "E19", "E20", "E23", "E24", "E25"],
+    "helm": ["E03", "E04", "E10", "E11", "E12", "E13", "E14", "E15", "E22"],
+    "chest": ["E02", "E03", "E10", "E11", "E12", "E13", "E14", "E15", "E21"],
+    "gloves": ["E01", "E04", "E06", "E09", "E24"],
+    "legs": ["E02", "E03", "E07", "E10", "E11", "E12", "E13", "E14", "E15"],
+    "boots": ["E03", "E06", "E07", "E10", "E11", "E12", "E13", "E14", "E15"],
+    "shield": ["E02", "E08", "E09", "E10", "E11", "E12", "E13", "E14", "E15", "E25"],
+    "catalyst": ["E01", "E04", "E05", "E16", "E17", "E18", "E19", "E20", "E21", "E22"],
+    "neck": [e for e in _ALL_E if e not in ("E08", "E09", "E25")],
+    "ring": ["E01", "E03", "E04", "E05", "E06", "E07"] + ["E%02d" % i for i in range(10, 25)],
+}
+
+# ------------------------------------------------------------------------------------------------
+#  WYGLĄD POSTACI (rozdz. 20.4) - bez wpływu na statystyki
+# ------------------------------------------------------------------------------------------------
+SKIN_TONES = ["#f6d7c3", "#eec4a6", "#e0ac86", "#c98e66", "#a8714c", "#8a5a3b", "#6b4430", "#4a2f22"]
+HAIR_COLORS = ["#1d1a19", "#3b2a20", "#5a3a22", "#7b4a26", "#a0662f", "#c9934b", "#e1c07a", "#efe3c2",
+               "#9a9a9a", "#b33a2a", "#3d5f9e", "#6b3f8f"]
+HAIR_STYLES = ["Krótkie", "Jeżyk", "Grzywka", "Na bok", "Kucyk", "Długie", "Warkocz", "Kok", "Irokez",
+               "Łysy", "Loki", "Kitka wojownika"]
+OUTFITS = ["Lniana tunika", "Kaftan podróżny", "Koszula wojownika", "Strój łowcy", "Szata ucznia", "Kurtka kowala",
+           "Strój zwiadowcy", "Odzież pielgrzyma"]
+ACCENTS = ["#c0392b", "#2e86de", "#27ae60", "#8e44ad", "#d68910", "#16a085", "#7f8c8d", "#2c3e50"]
+COSMETIC_DEFAULT = dict(skin=2, hairColor=2, hair=0, outfit=0, accent=0)
