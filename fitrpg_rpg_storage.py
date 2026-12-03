@@ -13,8 +13,13 @@ Dane RPG są w osobnym obiekcie data["rpg"] - dotychczasowe pola profilu (histor
   enchant  - zaklinacz (Beta 1.2): przelosowanie zaklęć, wyciągnięcie zaklęcia do zwoju, nałożenie zwoju,
   chest    - skrzynie (Beta 1.3): zakup za kryształy (partie FIFO) i otwarcie (zawartość zapisana w zdarzeniu),
   dev      - tryb developerski (Beta 1.3): przedmioty, surowce, monety i kryształy dodane ręcznie albo łup
-             z symulacji dungeonów - bez związku z historią treningów (nie cofają się i nie blokują cofania).
+             z symulacji dungeonów - bez związku z historią treningów (nie cofają się i nie blokują cofania),
+  pet      - pety (Beta 1.4, rozdz. 13): wyklucie jajka (jajko zużyte i nowy pet w jednym zdarzeniu), imię, usunięcie.
 Kryształy (Beta 1.3) to nagroda "reward" za dzień (src = "day:RRRR-MM-DD", rozdz. 31.3) w osobnej partii "cr-".
+XP peta (Beta 1.4, rozdz. 31.1) to pole "petxp" nagrody - partia "px-" przypisana do peta aktywnego w chwili zdarzenia
+(limit 50 dziennie, nic ponad poziom 30). Awans peta zużywa partie FIFO od razu, gdy XP wystarcza; zużyta partia
+blokuje cofnięcie wpisu. Postęp jajka to wkłady "hatch" nagród; po wykluciu wkłady potrzebne do osiągnięcia celu
+blokują cofnięcie swoich wpisów (rozdz. 31.2). Aktywny pet to mały stan rpg["pet"] z czasem zmiany (jak wyposażenie).
 Stan (ekwipunek, saldo, partie, odkrycia kolekcji, blokady cofania) jest wyliczany z dziennika - zawsze tak samo, także
 po połączeniu danych z dwóch telefonów (suma zdarzeń po id). Wyposażenie postaci i wygląd to małe stany z czasem zmiany
 (nowsza zmiana wygrywa przy łączeniu).
@@ -23,11 +28,15 @@ Moduł nie zmienia XP ani żadnych obliczeń silnika treningowego (fitrpg_core).
 """
 import copy
 import hashlib
+import random
 import secrets
 from datetime import datetime
 
 import fitrpg_rpg_balans as B
 import fitrpg_rpg_items as I
+import fitrpg_rpg_katalog as K
+
+PET_NAMES = {p[0]: p[1] for p in K.PETS}                 # domyślne imię peta = nazwa gatunku
 
 
 def now_iso():
@@ -49,7 +58,7 @@ def seed_for(uid, src):
 def new_rpg(now=None):
     return dict(schema=B.SCHEMA_VERSION, uid=secrets.token_hex(6), activatedAt=now or now_iso(), balance=B.BALANCE_VERSION,
                 events=[], equipment={}, cosmetics=dict(B.COSMETIC_DEFAULT, at=""), flags={}, merchant={"lastDate": ""},
-                conflicts=[])
+                conflicts=[], pet={"id": None, "at": ""})
 
 
 def ensure(data, now=None):
@@ -59,7 +68,7 @@ def ensure(data, now=None):
     if not isinstance(r, dict) or not r.get("uid"):
         data["rpg"] = r = new_rpg(now)
     for k, v in (("events", []), ("equipment", {}), ("cosmetics", dict(B.COSMETIC_DEFAULT, at="")), ("flags", {}),
-                 ("merchant", {"lastDate": ""}), ("conflicts", [])):
+                 ("merchant", {"lastDate": ""}), ("conflicts", []), ("pet", {"id": None, "at": ""})):
         r.setdefault(k, copy.deepcopy(v))
     return r
 
@@ -95,7 +104,7 @@ def touch(rpg):
 
 def _intact(e, items, lots):
     """Czy nagroda jest jeszcze w pierwotnej postaci w danej chwili przebiegu dziennika."""
-    for k in ("cn-", "cr-"):
+    for k in ("cn-", "cr-", "px-"):
         lot = lots.get(k + e["id"])
         if lot and lot["rem"] < lot["amt"]:
             return False
@@ -119,9 +128,14 @@ def _rebuild(rpg):
     składniki są dostępne - inaczej trafiają do konfliktów (składniki nie są zużyte)."""
     items, lots, rewards, reversed_, discovered = {}, {}, {}, set(), set()
     debt, sales, buys, upgrades, enchants, rev_conf, chests, devs = 0, [], [], [], [], [], [], []
+    pets, pet_evs, pets_found, egg_c, daypx = {}, [], set(), {}, {}         # v3.0 Beta 1.4
     events = sorted(rpg.get("events", []), key=_ev_key)
-    used_iids = {x for e in events if e.get("t") in ("sale", "upgrade", "enchant", "chest")
-                 for x in (e.get("iid"), e.get("scroll")) if isinstance(x, str) and x}
+    used_iids = {x for e in events if e.get("t") in ("sale", "upgrade", "enchant", "chest", "pet")
+                 for x in (e.get("iid"), e.get("scroll"), e.get("egg")) if isinstance(x, str) and x}
+    hatch_need = {}                                      # jajko -> wpisy, które telefon wyklucia uznał za potrzebne
+    for e in events:
+        if e.get("t") == "pet" and e.get("kind") == "hatch":
+            hatch_need.setdefault(e.get("egg"), set()).update(x for x in (e.get("need") or []) if isinstance(x, str))
     for o, e in enumerate(events):
         t = e.get("t")
         if t == "reward":
@@ -129,28 +143,39 @@ def _rebuild(rpg):
                 continue
             rewards[e["src"]] = e
             _grant(e, e["src"], o, items, lots, discovered)
+            _egg_add(e, e["src"], o, egg_c)
+            _petxp(e, e["src"], o, lots, pets, daypx)
         elif t == "dev":                                 # v3.0 Beta 1.3: tryb developerski (bez związku z historią)
             _grant(e, e["id"], o, items, lots, discovered, dev=True)
+            _egg_add(e, e["id"], o, egg_c)
+            _petxp(e, e["id"], o, lots, pets, daypx, dev=True)
             devs.append(e)
         elif t == "chest":                               # v3.0 Beta 1.3: zakup / otwarcie skrzyni
             ok, why = _apply_chest(e, o, items, lots, discovered)
             chests.append(dict(e, ok=ok, why=why))
+        elif t == "pet":                                 # v3.0 Beta 1.4: wyklucie, imię, usunięcie peta
+            ok, why = _apply_pet(e, items, pets, egg_c, pets_found)
+            pet_evs.append(dict(e, ok=ok, why=why))
         elif t == "reverse":
             src = next((s for s, r in rewards.items() if r["id"] == e.get("ref")), None)
             if src is None:
                 continue
             r = rewards[src]
-            if any(it["iid"] in used_iids for it in r.get("items", [])) or not _intact(r, items, lots):
+            if any(it["iid"] in used_iids for it in r.get("items", [])) or not _intact(r, items, lots) or \
+                    _hatch_blocks(r, src, items, hatch_need):
                 rev_conf.append(dict(src=src, why="nagroda została już użyta na drugim urządzeniu", at=e.get("at", "")))
                 continue
             reversed_.add(e.get("ref"))
             del rewards[src]
             lots.pop("cn-" + r["id"], None)
             lots.pop("cr-" + r["id"], None)
+            lots.pop("px-" + r["id"], None)
             for m in r.get("mats", []):
                 lots.pop(m["lot"], None)
             for it in r.get("items", []):
                 items.pop(it["iid"], None)
+            for hc in r.get("hatch", []):                # wkład w jajko znika razem z wpisem (rozdz. 31.2)
+                egg_c[hc["egg"]] = [x for x in egg_c.get(hc["egg"], []) if x[0] != src]
         elif t == "upgrade":
             ok, why = _apply_upgrade(e, o, items, lots, debt, discovered)
             upgrades.append(dict(e, ok=ok, why=why))
@@ -185,16 +210,16 @@ def _rebuild(rpg):
             buys.append(e)
     coins = sum(l["rem"] for l in lots.values() if l["kind"] == "coin") - debt
     crystals = sum(l["rem"] for l in lots.values() if l["kind"] == "crystal")
-    # jajka: postęp wyklucia z wkładów nagród (tylko niecofniętych)
-    hatch = {}
-    for r in rewards.values():
-        for hc in r.get("hatch", []):
-            hatch.setdefault(hc["egg"], []).append((r["src"], float(hc["n"])))
+    # jajka: postęp wyklucia z wkładów nagród (tylko niecofniętych); wyklute mają stan z chwili wyklucia
     for it in items.values():
-        if it.get("egg"):
-            got = hatch.get(it["iid"], [])
-            it["eggProgress"] = min(float(it["egg"]["target"]), sum(n for _, n in got))
-            it["eggSources"] = [s for s, _ in got]
+        if it.get("egg") and not it.get("hatched"):
+            got = egg_c.get(it["iid"], [])
+            it["eggProgress"] = min(float(it["egg"]["target"]), sum(n for _, n, _ in got))
+            it["eggSources"] = [s for s, _, _ in got]
+    for p in pets.values():                              # niewykorzystane XP peta (do następnego poziomu)
+        p["xp"] = sum(l["rem"] for l in lots.values() if l["kind"] == "petxp" and l["pet"] == p["id"])
+    ap = (rpg.get("pet") or {}).get("id")
+    pet_active = ap if ap in pets and pets[ap]["state"] == "ok" else None
     eq = {}
     for slot, v in (rpg.get("equipment") or {}).items():
         iid = (v or {}).get("iid")
@@ -206,7 +231,159 @@ def _rebuild(rpg):
                 debt=debt, sales=sales, buys=buys, equipment=eq, upgrades=upgrades,
                 upgrade_conflicts=[u for u in upgrades if not u["ok"]], reverse_conflicts=rev_conf,
                 enchants=enchants, enchant_conflicts=[x for x in enchants if not x["ok"]],
-                crystals=crystals, chests=chests, chest_conflicts=[x for x in chests if not x["ok"]], devs=devs)
+                crystals=crystals, chests=chests, chest_conflicts=[x for x in chests if not x["ok"]], devs=devs,
+                pets=pets, pet_active=pet_active, pet_events=pet_evs, pet_conflicts=[x for x in pet_evs if not x["ok"]],
+                pets_found=pets_found, petxp_day=daypx)
+
+
+# ------------------------------------------------------------------------------------------------
+#  PETY W DZIENNIKU (v3.0 Beta 1.4, rozdz. 13, 31.1-31.2)
+# ------------------------------------------------------------------------------------------------
+def pet_id(egg_iid):
+    return "pt-" + h12("pet", egg_iid)
+
+
+def pet_species(egg):
+    """Gatunek z ziarna zapisanego w jajku przy zdobyciu (rozdz. 13.5: równo z 9 gatunków). Losowanie zawsze daje ten
+    sam wynik dla tego samego jajka - na każdym telefonie i po każdym przeliczeniu (gatunek losowany tylko raz)."""
+    return B.PET_SPECIES[random.Random(f"pet:{egg.get('seed')}").randrange(len(B.PET_SPECIES))]
+
+
+def pet_level_cost(lvl):
+    """XP peta potrzebne do awansu z poziomu lvl na lvl+1 (rozdz. 13.7): 35 + 7 x lvl."""
+    return B.PET_LEVEL_COST[0] + B.PET_LEVEL_COST[1] * int(lvl)
+
+
+def pet_xp_to_max(lvl):
+    return sum(pet_level_cost(L) for L in range(int(lvl), B.PET_LEVEL_MAX))
+
+
+def clean_name(name):
+    s = " ".join(str(name or "").split())
+    return s[:B.PET_NAME_MAX]
+
+
+def _egg_add(e, src, o, egg_c):
+    for hc in e.get("hatch", []):
+        n = float(hc.get("n", 0) or 0)
+        if n > 0:
+            egg_c.setdefault(hc["egg"], []).append((src, n, o))
+
+
+def _pet_lots(lots, pid):
+    return sorted((l for l in lots.values() if l["kind"] == "petxp" and l["pet"] == pid and l["rem"] > 0),
+                  key=lambda l: (l["ord"], l["id"]))
+
+
+def _petxp(e, src, o, lots, pets, daypx, dev=False):
+    """Partia XP peta z nagrody (rozdz. 31.1): tylko dla peta, który był aktywny w chwili zdarzenia (zapisany w nagrodzie)
+    i nadal istnieje. Limit 50 dziennie na profil (nie dotyczy trybu developerskiego) i nic ponad to, czego pet
+    potrzebuje do poziomu 30. Potem od razu awans, jeśli XP wystarcza (partie zużywane FIFO)."""
+    px = e.get("petxp")
+    if not isinstance(px, dict):
+        return
+    pet = pets.get(px.get("pet"))
+    n = int(px.get("n", 0) or 0)
+    if not pet or pet["state"] != "ok" or n <= 0:
+        return
+    day = e.get("day", "")
+    if not dev:
+        n = min(n, B.PET_XP_DAY_CAP - daypx.get(day, 0))
+    n = min(n, pet_xp_to_max(pet["lvl"]) - sum(l["rem"] for l in _pet_lots(lots, pet["id"])))
+    if n <= 0:
+        return
+    if not dev:
+        daypx[day] = daypx.get(day, 0) + n
+    lid = "px-" + e["id"]
+    lots[lid] = dict(id=lid, kind="petxp", pet=pet["id"], amt=n, rem=n, src=src, at=e.get("at", ""), ord=o, used=[])
+    while pet["lvl"] < B.PET_LEVEL_MAX:                  # awans: zużycie partii FIFO (rozdz. 31.1)
+        cost, pool = pet_level_cost(pet["lvl"]), _pet_lots(lots, pet["id"])
+        if sum(l["rem"] for l in pool) < cost:
+            break
+        tag = f"lv:{pet['id']}:{pet['lvl'] + 1}"
+        for l in pool:
+            take = min(cost, l["rem"])
+            l["rem"] -= take
+            l["used"].append(tag)
+            cost -= take
+            if cost <= 0:
+                break
+        pet["lvl"] += 1
+        pet["levels"].append(dict(lvl=pet["lvl"], at=e.get("at", ""), by=e["id"]))
+
+
+def _apply_pet(e, items, pets, egg_c, pets_found):
+    """hatch  - jajko gotowe (postęp >= cel) znika (stan „consumed”) i powstaje pet tej samej jakości z gatunkiem z ziarna
+                jajka - jedno zdarzenie (rozdz. 31.2). Zapamiętuje wkłady potrzebne do osiągnięcia celu (blokada cofania).
+       rename - nowe imię (późniejsze zdarzenie wygrywa),
+       delete - pet usunięty na zawsze (zdarzenie zostaje w dzienniku, więc stary stan z drugiego telefonu go nie
+                przywróci)."""
+    kind, at = e.get("kind"), e.get("at", "")
+    if kind == "hatch":
+        egg = items.get(e.get("egg"))
+        if not egg or not egg.get("egg") or egg["state"] != "inventory":
+            return False, "jajka nie ma już w ekwipunku (wyklute, sprzedane albo cofnięte na innym urządzeniu)"
+        pid = e.get("pet")
+        if pid != pet_id(egg["iid"]) or pid in pets or int(e.get("q", 0) or 0) != int(egg["q"]) or \
+                e.get("species") != pet_species(egg["egg"]):
+            return False, "nieprawidłowe wyklucie"
+        target = float(egg["egg"]["target"])
+        got = sorted(egg_c.get(egg["iid"], []), key=lambda x: x[2])
+        if sum(n for _, n, _ in got) < target - 1e-9:
+            return False, "jajko nie było jeszcze gotowe do wyklucia"
+        need, acc = [], 0.0
+        for s, n, _ in got:                              # wkłady potrzebne do przekroczenia progu (rozdz. 31.2)
+            if acc >= target - 1e-9:
+                break
+            need.append(s)
+            acc += n
+        egg.update(state="consumed", consumedBy=e["id"], hatched=True, hatchNeeded=need, petId=pid,
+                   eggProgress=target, eggSources=[s for s, _, _ in got])
+        sp = e["species"]
+        pets[pid] = dict(id=pid, species=sp, q=int(egg["q"]), egg=egg["iid"], at=at, name=PET_NAMES.get(sp, sp), lvl=0,
+                         levels=[], state="ok", hatchedBy=e["id"], dev=bool(egg.get("dev")), xp=0)
+        pets_found.add((sp, int(egg["q"])))
+        return True, None
+    pet = pets.get(e.get("pet"))
+    if not pet or pet["state"] != "ok":
+        return False, "tego peta już nie ma (usunięty na innym urządzeniu)"
+    if kind == "rename":
+        name = clean_name(e.get("name"))
+        if not name:
+            return False, "puste imię"
+        pet["name"] = name
+        return True, None
+    if kind == "delete":
+        pet["state"], pet["deletedAt"] = "deleted", at
+        return True, None
+    return False, "nieznana czynność peta"
+
+
+def _hatch_blocks(r, src, items, hatch_need):
+    """Czy cofnięcie nagrody r odebrałoby wkład potrzebny do wyklucia jajka: wyklutego już (wkład niezbędny do progu)
+    albo wyklutego na innym urządzeniu, które ten wpis uznało za potrzebny (wyklucie ma pierwszeństwo przed
+    cofnięciem - jak sprzedaż). Cofnięcie zrobione na tym samym telefonie przed wykluciem nie jest blokowane, bo
+    wyklucie liczyło już postęp bez tego wpisu."""
+    for hc in r.get("hatch", []):
+        egg = items.get(hc["egg"])
+        if egg and egg.get("hatched"):
+            if src in (egg.get("hatchNeeded") or []):
+                return True
+        elif src in hatch_need.get(hc["egg"], ()):
+            return True
+    return False
+
+
+def hatch_need(egg_item, st):
+    """Wpisy potrzebne do osiągnięcia celu jajka (kolejność zdarzeń) - zapisywane w zdarzeniu wyklucia."""
+    target = float(egg_item["egg"]["target"])
+    need, acc = [], 0.0
+    for r in sorted(st["rewards"].values(), key=_ev_key):
+        for hc in r.get("hatch", []):
+            if hc["egg"] == egg_item["iid"] and acc < target - 1e-9 and float(hc.get("n", 0) or 0) > 0:
+                need.append(r["src"])
+                acc += float(hc["n"])
+    return need
 
 
 def _lot(lots, lid, kind, n, src, at, o, def_=None, q=None):
@@ -529,6 +706,16 @@ def reward_lock(st, src):
     if lot and lot["rem"] < lot["amt"]:
         return (f"kryształy za dzień {e.get('day', '')} zostały wydane na skrzynię, a bez tego wpisu ten dzień "
                 f"nie dawałby kryształów")
+    lot = st["lots"].get("px-" + e["id"])                # v3.0 Beta 1.4: XP peta zużyte na awans (rozdz. 31.1)
+    if lot and lot["rem"] < lot["amt"]:
+        p = st.get("pets", {}).get(lot["pet"])
+        return f"XP peta z tego wpisu zostało już zużyte na awans peta {p['name'] if p else ''}".rstrip()
+    for hc in e.get("hatch", []):                        # v3.0 Beta 1.4: wkład potrzebny do wyklucia (rozdz. 31.2)
+        egg = st["items"].get(hc["egg"])
+        if egg and egg.get("hatched") and src in (egg.get("hatchNeeded") or []):
+            p = st.get("pets", {}).get(egg.get("petId"))
+            return ("ten wpis był potrzebny do wyklucia jajka" +
+                    (f" - wykluł się z niego pet {p['name']}" if p else ""))
     for m in e.get("mats", []):
         l = st["lots"].get(m["lot"])
         if l and l["rem"] < l["amt"]:
@@ -546,8 +733,12 @@ def reward_lock(st, src):
         if cur["state"] == "sold":
             return "przedmiot z tej nagrody został sprzedany"
         if cur["state"] == "consumed":
+            by = str(cur.get("consumedBy", ""))
+            if by.startswith("ph:"):                     # v3.0 Beta 1.4
+                p = st.get("pets", {}).get(cur.get("petId"))
+                return "jajko z tej nagrody zostało wyklute" + (f" (pet {p['name']})" if p else "")
             return ("przedmiot z tej nagrody został zniszczony przy wyciąganiu zaklęcia do zwoju"
-                    if str(cur.get("consumedBy", "")).startswith("en:") else "przedmiot z tej nagrody został zużyty")
+                    if by.startswith("en:") else "przedmiot z tej nagrody został zużyty")
         if cur.get("hist"):
             kinds = {h.get("kind") for h in cur["hist"]}
             if kinds <= {"level", "quality"}:
@@ -628,6 +819,9 @@ def merge(local, remote):
     lc, rc = local.get("cosmetics") or {}, out.get("cosmetics") or {}
     if lc.get("at", "") > rc.get("at", ""):
         out["cosmetics"] = copy.deepcopy(lc)
+    lp, rp = local.get("pet") or {}, out.get("pet") or {}       # v3.0 Beta 1.4: aktywny pet - nowsza zmiana wygrywa
+    if lp.get("at", "") > rp.get("at", ""):
+        out["pet"] = copy.deepcopy(lp)
     out["flags"] = {**(local.get("flags") or {}), **{k: v for k, v in (out.get("flags") or {}).items() if v}}
     out["merchant"]["lastDate"] = max(local.get("merchant", {}).get("lastDate", ""), out["merchant"].get("lastDate", ""))
     seen_c = {(c.get("src"), c.get("why")) for c in out.get("conflicts", [])}
@@ -659,6 +853,12 @@ def collection_summary(rpg):
         found = [q for q in qs if (d["id"], q) in disc]
         c["q_found"] += len(found)
         c["defs_found"] += 1 if found else 0
+    # v3.0 Beta 1.4: pety (rozdz. 17.2) - 9 gatunków w 6 jakościach, odkrycie przy wykluciu (osobno od jajka)
+    pf = st.get("pets_found", set())
+    sp_found = {sp for sp, _ in pf}
+    cats["pet"] = dict(defs=len(B.PET_SPECIES), defs_found=len(sp_found), q=len(B.PET_SPECIES) * len(B.QUALITIES),
+                       q_found=len(pf))
+    total_q += cats["pet"]["q"]
     found_q = sum(c["q_found"] for c in cats.values())
-    return dict(defs=len(I.DEFS), defs_found=sum(c["defs_found"] for c in cats.values()), q=total_q, q_found=found_q,
-                pct=100.0 * found_q / total_q if total_q else 0.0, cats=cats)
+    return dict(defs=len(I.DEFS) + len(B.PET_SPECIES), defs_found=sum(c["defs_found"] for c in cats.values()), q=total_q,
+                q_found=found_q, pct=100.0 * found_q / total_q if total_q else 0.0, cats=cats)

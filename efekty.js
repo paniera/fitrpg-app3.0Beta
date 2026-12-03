@@ -74,6 +74,10 @@ const FX = (() => {
     knock: (t, o) => { tone(t, 140, .08, o, { gain: .5, to: 90 }); tone(t, 520, .05, o, { type: "triangle", gain: .12, to: 380 }); },
     chestOpen: (t, o) => { tone(t, 180, .28, o, { type: "sawtooth", gain: .06, to: 260 }); arp(t + .18, [1047, 1319, 1568, 2093, 2637], .06, .32, o, { type: "triangle", gain: .26 }); tone(t + .5, 3136, .6, o, { gain: .1 }); },
     crystal: (t, o) => { tone(t, 2349, .12, o, { gain: .22 }); tone(t + .05, 3136, .22, o, { gain: .16 }); tone(t + .1, 3951, .3, o, { type: "triangle", gain: .1 }); },
+    // v3.0 Beta 1.4: pety - pęknięcie skorupki, wyklucie (jasna melodia), awans peta (krótki, cichszy od awansu postaci)
+    crack: (t, o) => { tone(t, 2600, .03, o, { type: "square", gain: .08, to: 1400 }); tone(t + .02, 900, .05, o, { type: "triangle", gain: .2, to: 500 }); },
+    hatch: (t, o) => { tone(t, 1200, .06, o, { type: "square", gain: .06, to: 600 }); arp(t + .1, [784, 988, 1175, 1568, 1976], .07, .3, o, { type: "triangle", gain: .3 }); tone(t + .45, 2349, .5, o, { gain: .12 }); },
+    petLevel: (t, o) => { arp(t, [1175, 1480, 1760], .06, .22, o, { type: "triangle", gain: .3 }); tone(t + .18, 2349, .3, o, { gain: .12 }); },
     save: (t, o) => { tone(t, 784, .18, o, { type: "triangle", gain: .5 }); tone(t + .09, 1175, .32, o, { type: "triangle", gain: .45 }); },
     quest: (t, o) => { tone(t, 988, .14, o, { type: "triangle", gain: .5 }); tone(t + .1, 1319, .34, o, { type: "triangle", gain: .5 }); },
     record: (t, o) => { arp(t, [1047, 1319, 1568, 2093], .06, .22, o, { type: "triangle", gain: .4 }); tone(t + .26, 2637, .45, o, { gain: .2 }); },
@@ -129,6 +133,8 @@ const FX = (() => {
     forge: { cols: ["#ffd447", "#ff8a1f", "#fff3c4", "#ff5a1f"], n: 26, shape: "dot", sp: [2.5, 8], g: .3, life: [18, 38], size: [1.5, 3.2] },   // v3.0 Beta 1.1: iskry kuźni
     magic: { cols: ["#c79bff", "#a65cff", "#5ccfee", "#ffffff"], n: 30, shape: "star", sp: [1.5, 5], g: -.02, life: [40, 70], size: [3, 6] },   // v3.0 Beta 1.2: zaklinacz
     chest: { cols: ["#ffd056", "#fff1c2", "#9be8ff", "#ffffff", "#f6bd47"], n: 44, shape: "star", sp: [2.5, 8], g: .1, life: [50, 85], size: [3, 7], tw: true },   // v3.0 Beta 1.3: skrzynia
+    hatch: { cols: ["#fff1c2", "#f3ead7", "#ffd056", "#ffffff", "#c9a27e"], n: 40, shape: "shard", sp: [2.5, 7.5], g: .16, life: [45, 80], size: [3, 6] },   // v3.0 Beta 1.4: skorupki
+    pet: { cols: ["#f6bd47", "#ffffff", "#4fd88a", "#fff1c2"], n: 24, shape: "star", sp: [1.5, 5], g: .06, life: [40, 70], size: [3, 6] },   // awans peta
   };
   let cv = null, g2 = null, parts = [], raf = 0, last = 0, dpr = 1;
   function canvas() {

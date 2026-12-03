@@ -10,7 +10,7 @@ punkty procentowe ("pp", np. szansa krytyczna), mnożnik procentowy ("pct", np. 
 czy mnożnik krytyka ("mult"). Warstwa RPG NIE wpływa na XP, poziomy, rekordy, progres ani odznaki.
 """
 
-BALANCE_VERSION = "3.0-beta-1.3"    # zapisywana w każdej nowej nagrodzie (pole "bal")
+BALANCE_VERSION = "3.0-beta-1.4"    # zapisywana w każdej nowej nagrodzie (pole "bal")
 REWARD_SYSTEM_VERSION = 1           # część klucza idempotencji i ziarna łupu (rozdz. 22.9)
 CATALOG_VERSION = 1
 MERCHANT_VERSION = 1
@@ -218,7 +218,7 @@ DG_GUARANTEE_ITEM = True            # rozdz. 30.6: gdy nie wypadnie ani wyposaż
 EQUIP_TYPE_WEIGHTS = [("armor", 0.35), ("weapon", 0.30), ("jewelry", 0.20), ("offhand", 0.15)]
 
 # ------------------------------------------------------------------------------------------------
-#  JAJKA (rozdz. 11.8, 13) - wyklucie peta w kolejnej becie; tu: zdobywanie i postęp
+#  JAJKA (rozdz. 11.8, 13) - zdobywanie i postęp wyklucia (od Bety 1.0), wyklucie peta od Bety 1.4
 # ------------------------------------------------------------------------------------------------
 EGG_GOALS = {   # jakość -> (powtórzenia, minuty cardio, wpisy treningowe, dungeony)
     1: (60, 15, 3, 1), 2: (120, 30, 5, 2), 3: (220, 50, 8, 3),
@@ -235,6 +235,46 @@ EGG_ENTRY_MIN_XP = 50.0
 EGG_CARDIO_MIN_SESSION = 180.0      # s
 QUEST_EGG_CHANCE = 0.005            # 0,5% - jeden rzut z zadań dziennie
 QUEST_EGG_QUALITY = [0.70, 0.25, 0.05]
+
+# ------------------------------------------------------------------------------------------------
+#  PETY (rozdz. 13, 31.1-31.2) - od Bety 1.4
+#  Gatunek losowany przy wykluciu (równo z 9) z ziarna zapisanego w jajku - zawsze ten sam wynik dla danego jajka.
+#  Pet ma jakość jajka. Premia = baza x PET_QUALITY_MULT[Q] x (1 + 0.01 x poziom), potem globalne capy (rozdz. 3.5).
+#  XP peta tylko dla AKTYWNEGO peta: wpis ćwiczenia floor(XP / 20), ukończony dungeon +10, zadanie +3, maks. 50
+#  dziennie na profil. Awans L -> L+1 kosztuje 35 + 7 x L XP (od poziomu 0), maks. poziom 30.
+# ------------------------------------------------------------------------------------------------
+PET_SPECIES = ["P01", "P02", "P03", "P04", "P05", "P06", "P07", "P08", "P09"]
+PET_BONUS = {                       # premie bazowe (Q1, poziom 0): pp = punkty procentowe, reszta = mnożnik %
+    "P01": [("dodge", 0.04), ("crit", 0.02), ("aps", 0.02)],                              # Kot - unik / krytyk
+    "P02": [("hpPct", 0.05), ("armorPct", 0.03), ("resPhys", 0.02)],                      # Pies - obrona
+    "P03": [("aps", 0.05), ("dodge", 0.03), ("hpPct", 0.02)],                             # Koń - mobilność
+    "P04": [("aps", 0.04), ("dodge", 0.03), ("crit", 0.02)],                              # Małpa - tempo
+    "P05": [("atk", 0.07), ("armorPct", 0.04), ("dodge", -0.01)],                         # Goryl - siła
+    "P06": [("hpPct", 0.09), ("armorPct", 0.04), ("block", 0.03)],                        # Niedźwiedź - wytrzymałość
+    "P07": [("hpPct", 0.10), ("armorPct", 0.05), ("resPoison", 0.02), ("aps", -0.02)],   # Troll - ciężka obrona
+    "P08": [("atk", 0.05), ("crit", 0.03), ("critDmg", 0.03)],                            # Gryf - precyzja
+    "P09": [("atk", 0.06), ("hpPct", 0.07), ("crit", 0.03), ("critDmg", 0.04), ("resFire", 0.03)],   # Smok
+}
+PET_QUALITY_MULT = {1: 1.00, 2: 1.20, 3: 1.45, 4: 1.75, 5: 2.10, 6: 2.50}
+PET_LEVEL_STEP = 0.01               # mnożnik poziomu: 1 + 0.01 x poziom
+PET_LEVEL_MAX = 30
+PET_LEVEL_COST = (35, 7)            # koszt awansu L -> L+1: 35 + 7 x L XP peta
+PET_XP_EXERCISE_DIV = 20            # wpis ćwiczenia: floor(XP z serii / 20)
+PET_XP_DUNGEON = 10                 # ukończony dungeon (dodatkowo do wpisów etapów)
+PET_XP_QUEST = 3                    # wykonane zadanie
+PET_XP_DAY_CAP = 50                 # maks. XP peta dziennie na profil
+PET_NAME_MAX = 20                   # znaków w imieniu
+PET_ABILITY = {                     # aktywna zdolność w pojedynkach (rozdz. 13.6a) - pojedynki w kolejnej becie
+    "P01": ("Zasadzka", "atak ×1,20 i +20 pp szansy krytycznej", 3),
+    "P02": ("Wierna osłona", "o 25% mniej otrzymanych obrażeń w tej rundzie i tarcza 4% maks. HP", 3),
+    "P03": ("Szarża", "atak ×1,30, przeciwnik ma −10% szybkości ataku w następnej rundzie", 3),
+    "P04": ("Zwód", "atak ×0,80 i +20 pp uniku do następnego otrzymanego ataku", 3),
+    "P05": ("Roztrzaskanie", "atak ×1,45", 3),
+    "P06": ("Ryk", "odzyskuje 5% maks. HP i zadaje 0,5× zwykłych obrażeń", 3),
+    "P07": ("Twarda regeneracja", "odzyskuje 7% maks. HP, bez obrażeń", 4),
+    "P08": ("Pikowanie", "atak ×1,25, ignoruje 20% pancerza przeciwnika", 3),
+    "P09": ("Smoczy oddech", "atak ×1,20 i dodatkowe 12% obrażeń od ognia", 4),
+}
 
 # ------------------------------------------------------------------------------------------------
 #  HANDLARZ (rozdz. 10.7)

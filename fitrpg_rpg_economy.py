@@ -13,6 +13,7 @@ nienaruszone). Nie zmienia XP ani niczego w dotychczasowych danych - czyta tylko
   ukończenie dungeonu (wpis w historii) -> monety, surowce, szansa na wyposażenie, skarb, Uranit, esencję, jajko;
                                            pierwszy dungeon od aktywacji - gwarantowane jajko Q1,
   dzień treningowy przy regularności x1.20 -> 5 kryształów raz na dzień (Beta 1.3, rozdz. 15.1, 31.3).
+Od Bety 1.4 nagroda za wpis, zadanie i dungeon niesie też XP aktywnego peta (pole "petxp", rozdz. 13.7).
 """
 import bisect
 import math
@@ -24,6 +25,7 @@ import fitrpg_core as C
 import fitrpg_rpg_balans as B
 import fitrpg_rpg_items as I
 import fitrpg_rpg_katalog as K
+import fitrpg_rpg_pets as P
 import fitrpg_rpg_storage as R
 
 
@@ -309,6 +311,13 @@ def make_reward(data, rpg, h, kind, st):
         n = _egg_contrib(h, kind, egg)
         if n > 0:
             ev["hatch"].append({"egg": it["iid"], "n": round(n, 3)})
+    # v3.0 Beta 1.4: XP peta (rozdz. 13.7, 31.1) - tylko dla peta aktywnego w chwili zdarzenia; dzienny limit 50 i limit
+    # poziomu 30 nakłada dziennik (R._petxp), więc wynik jest ten sam także po połączeniu danych z dwóch telefonów
+    pid = st.get("pet_active")
+    if pid:
+        n = P.xp_for(h, kind)
+        if n > 0:
+            ev["petxp"] = {"pet": pid, "n": n}
     return ev
 
 

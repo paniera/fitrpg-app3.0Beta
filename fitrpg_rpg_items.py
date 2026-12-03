@@ -361,9 +361,11 @@ def _add(acc, k, v):
     acc[k] = acc.get(k, 0.0) + v
 
 
-def char_stats(equipped):
+def char_stats(equipped, pet=None):
     """equipped: {slot: egzemplarz (dict: def, q, lvl, ench)}. Zwraca końcowe statystyki postaci, wartości przed capami,
-    źródła (wkład każdego przedmiotu, profilu archetypu, zestawów) oraz combatPower. Pet i drzewko - kolejne bety."""
+    źródła (wkład każdego przedmiotu, profilu archetypu, zestawów i aktywnego peta) oraz combatPower.
+    pet (v3.0 Beta 1.4): aktywny pet z premiami już przeliczonymi wg jakości i poziomu (fitrpg_rpg_pets.stat_pet) -
+    dochodzą do sumy przed globalnymi capami, tak jak premie wyposażenia. Drzewko umiejętności - kolejna beta."""
     flat = dict(armor=0.0, hp=0.0)
     pct = {}
     sources = []
@@ -419,6 +421,13 @@ def char_stats(equipped):
         if n >= 5:
             effects.append(dict(name=st_["b5"]["name"], text=st_["b5"]["text"], set=st_["name"]))
         sources.append(dict(src="Zestaw", name=f"{st_['name']} ({n}/5)", stats=contrib))
+    if pet:                                              # v3.0 Beta 1.4: aktywny pet (rozdz. 13.6)
+        contrib = {}
+        for k, v in pet["bonus"]:
+            _add(pct, k, v)
+            _add(contrib, k, v)
+        sources.append(dict(src="Pet", name=f"{pet['name']} ({pet['spname']}, {B.QUALITY_NAMES[int(pet['q'])]}, "
+                                            f"poziom {pet['lvl']})", stats=contrib))
     # broń
     main = weapons.get("mainHand")
     off = weapons.get("offHand")

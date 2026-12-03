@@ -34,12 +34,27 @@ function itemIcon(def, q, o = {}) {
 function charSvg(layers) {
   return `<svg class="char" viewBox="0 0 160 220" aria-label="Postać">${lowPoly(layers.map(l => [l.p, l.c]))}</svg>`;
 }
+/* v3.0 Beta 1.4: pet (pole 64 x 64) - części ruchome (ogon, skrzydło, oczy, ucho, dym) w osobnych grupach z punktem
+   obrotu; subtelną animację dodaje CSS (.pet .pg-*), wyłączaną z animacjami RPG i systemowym „Ogranicz ruch”. */
+function petSvg(art, cls = "", label = "Pet") {
+  const piv = art.pivots || {};
+  let o = "", cur = null, buf = [];
+  const flush = () => {
+    if (!buf.length) return;
+    const pv = piv[cur];
+    o += cur === "body" ? lowPoly(buf) : `<g class="pg pg-${cur}"${pv ? ` style="transform-origin:${pv[0]}px ${pv[1]}px"` : ""}>${lowPoly(buf)}</g>`;
+    buf = [];
+  };
+  for (const x of art.parts) { if (x.g !== cur) { flush(); cur = x.g; } buf.push([x.p, x.c]); }
+  flush();
+  return `<svg class="pet ${cls}" viewBox="0 0 64 64" role="img" aria-label="${esc(label)}">${o}</svg>`;
+}
 
 /* ---------------- RPG: wejście, podstrony ---------------- */
 function rpgNav() {
   const t = (k, icn, label) => `<button data-rs="${k}" class="${(S.rsub || "char") === k ? "on" : ""}">${ic(icn, 18)}${label}</button>`;
-  return `<div class="rnav" id="rnav">${t("char", "rpg", "Postać")}${t("dungeons", "swords", "Dungeony")}${t("smith", "hammer", "Kowal")}${t("ench", "enchant", "Zaklinacz")}${t("merchant", "shop", "Handlarz")}${t("collection", "book", "Kolekcja")}</div>
-    <div class="rsoon muted small"><span>${ic("paw", 14)}Pety ·</span><span>${ic("tree", 14)}Drzewko ·</span><span>${ic("duel", 14)}Pojedynki</span><span>- w kolejnych wersjach beta</span></div>`;
+  return `<div class="rnav" id="rnav">${t("char", "rpg", "Postać")}${t("dungeons", "swords", "Dungeony")}${t("smith", "hammer", "Kowal")}${t("ench", "enchant", "Zaklinacz")}${t("merchant", "shop", "Handlarz")}${t("pets", "paw", "Pety")}${t("collection", "book", "Kolekcja")}</div>
+    <div class="rsoon muted small"><span>${ic("tree", 14)}Drzewko ·</span><span>${ic("duel", 14)}Pojedynki</span><span>- w kolejnych wersjach beta</span></div>`;
 }
 /* v3.0 Beta 1.0.1: zakładki RPG obsługuje jeden stały odbiornik kliknięć na całym dokumencie - nie zależy
    od tego, czy podstrona narysowała się bez błędu, i nie da się go „zgubić” przy przerysowaniu ekranu.
@@ -63,7 +78,7 @@ function renderRPG() {
     const sub = getRun() ? "dungeons" : (S.rsub || "char");
     S.rsub = sub;
     if (sub === "dungeons") { renderDungeons(); main().insertAdjacentHTML("afterbegin", rpgNav()); return; }
-    ({ char: renderRpgChar, smith: renderSmith, ench: renderEnch, merchant: renderMerchant, collection: renderCollection })[sub]();
+    ({ char: renderRpgChar, smith: renderSmith, ench: renderEnch, merchant: renderMerchant, pets: renderPets, collection: renderCollection })[sub]();
     rpgFirstEntry(sub);
   } catch (e) {                                       // podstrona się nie narysowała - zakładki nadal działają
     console.error("RPG", e);
@@ -73,7 +88,7 @@ function renderRPG() {
 /* Rozdz. 1.5: przy pierwszym wejściu - informacja o warstwie RPG i cofaniu wpisów (można wyłączyć na stałe),
    krótkie wprowadzenie do pominięcia. Wersja Beta: okienko „Funkcja eksperymentalna” przy każdej nowej podstronie. */
 function rpgFirstEntry(sub) {
-  const labels = { char: "RPG - postać i ekwipunek", smith: "Kowal", ench: "Zaklinacz", merchant: "Handlarz", collection: "Kolekcja" };
+  const labels = { char: "RPG - postać i ekwipunek", smith: "Kowal", ench: "Zaklinacz", merchant: "Handlarz", pets: "Pety", collection: "Kolekcja" };
   betaInfo("rpg_" + sub, labels[sub] || "RPG", () => {
     // Beta 1.3: okienko Handlarza zastępuje okienko skrzyń - po „Rozumiem” pokaż też to drugie
     if (sub === "merchant" && RPG.mtab === "chest") return betaInfo("rpg_chests", "Kryształy i skrzynie");
@@ -96,6 +111,7 @@ function rpgFirstEntry(sub) {
 function rpgTutorial() {
   const steps = [["rpg", "Postać i ekwipunek", "Postać ma 10 miejsc na wyposażenie: zbroję (5 części), broń w prawej i lewej ręce, naszyjnik i dwa pierścienie. Dotknij pustego miejsca, żeby zobaczyć pasujące przedmioty, albo przedmiotu - żeby go założyć, zdjąć lub porównać."],
                  ["coin", "Monety i łup", "Każdy trening daje monety (1 za ok. 12 XP z serii). Zadania dają monety i surowce, a ukończony dungeon - monety, surowce i szansę na wyposażenie, skarb, Uranit, Magiczną Esencję lub jajko. Pierwszy dungeon od teraz daje jajko na pewno. Regularny trening (premia ×1.20) daje też 5 kryształów dziennie - na skrzynie."],
+                 ["paw", "Pety", "Jajko wykluwa się, gdy wykonasz zapisany na nim cel (powtórzenia, minuty cardio, treningi albo dungeony) - liczą się treningi po zdobyciu jajka. Aktywny pet daje premie bojowe i rośnie razem z Twoimi treningami (maks. 50 XP peta dziennie, poziom do 30)."],
                  ["shop", "Handlarz i kolekcja", "Handlarz codziennie o północy ma 8 nowych towarów i skupuje wszystko z ekwipunku, a w zakładce Skrzynie sprzedaje skrzynie za kryształy. Kolekcja pokazuje każdy przedmiot gry w 6 jakościach i 11 poziomach - zdobyte w kolorze, pozostałe w szarości."]];
   let k = 0;
   const show = () => {
@@ -128,7 +144,9 @@ function renderRpgChar() {
   ${st.conflicts && st.conflicts.length ? `<div class="card small lockwhy">${ic("lock", 14)}Po połączeniu danych z drugim telefonem: ${esc(st.conflicts.map(c => c.text || ("nagroda wpisu nie mogła zostać cofnięta - " + c.why)).join("; "))}.</div>` : ""}
   <div class="rchar">
     <div class="rslots">${RSLOTS_L.map(s => slotBtn(st, s)).join("")}</div>
-    <div class="rprev"><button class="rcust" id="rcust" aria-label="Wygląd postaci" title="Wygląd postaci">${ic("brush", 20)}</button>${charSvg(st.character)}</div>
+    <div class="rprev"><button class="rcust" id="rcust" aria-label="Wygląd postaci" title="Wygląd postaci">${ic("brush", 20)}</button>${charSvg(st.character)}
+      ${st.pet ? `<button class="rpetfig" id="rpet" style="--qc:${st.pet.qcolor}" aria-label="Pet: ${esc(st.pet.name)}">${petSvg(st.pet.art, "", st.pet.name)}<span class="pnm">${esc(st.pet.name)} · ${st.pet.lvl}</span></button>`
+        : `<button class="rpetslot" id="rpet" aria-label="Miejsce na peta">${ic("paw", 20)}${st.eggs_ready ? `<i class="dot"></i>` : ""}</button>`}</div>
     <div class="rslots">${RSLOTS_R.map(s => slotBtn(st, s)).join("")}</div>
   </div>
   <div class="card"><h3>STATYSTYKI BOJOWE</h3>
@@ -145,7 +163,7 @@ function renderRpgChar() {
     const ws = words(f.text);
     const items = st.inventory.filter(e => (!f.slot ? (!f.cat || e.cat === f.cat) : (e.fits || []).includes(f.slot)) && ws.every(w => norm(e.name).includes(w)));
     $("#rig").innerHTML = items.map(e => `<button class="rcell${e.equipped ? " eq" : ""}" data-key="${esc(e.key)}">${itemIcon(e.def_id, e.q, { lvl: e.lvl, ench: e.ench, n: e.n })}
-      <span class="nm">${esc(e.name)}</span>${e.egg ? `<span class="pbar thin"><i style="width:${Math.min(100, 100 * e.egg.progress / e.egg.target)}%"></i></span>` : ""}${e.equipped ? `<span class="eqm">założone</span>` : ""}</button>`).join("")
+      <span class="nm">${esc(e.name)}</span>${e.egg ? (e.egg.ready ? `<span class="eqm ready">gotowe!</span>` : `<span class="pbar thin"><i style="width:${Math.min(100, 100 * e.egg.progress / e.egg.target)}%"></i></span>`) : ""}${e.equipped ? `<span class="eqm">założone</span>` : ""}</button>`).join("")
       || `<div class="muted small" style="padding:8px">${f.slot ? "Nie masz jeszcze przedmiotu do tego miejsca. Zdobywaj łup w dungeonach albo kup go u handlarza." : "Brak przedmiotów. Monety dostajesz za każdy trening, a przedmioty i surowce - za zadania i dungeony."}</div>`;
   };
   fill();
@@ -168,6 +186,7 @@ function renderRpgChar() {
   };
   $("#rsrc").onclick = sourcesSheet;
   $("#rcust").onclick = customSheet;
+  $("#rpet").onclick = () => (st.pet ? petSheet(st.pet.id) : (S.rsub = "pets", render(), window.scrollTo(0, 0)));
   $("#rcrys").onclick = () => { S.rsub = "merchant"; RPG.mtab = "chest"; render(); window.scrollTo(0, 0); };
   if ($("#rdev")) $("#rdev").onclick = devMenu;
 }
@@ -183,7 +202,8 @@ function itemSheet(key, wantSlot = "") {
       ${x.compare.map(r => `<div class="row small"><span class="grow">${esc(r.label)}</span><b class="${r.good ? "pos" : "neg"}">${esc(r.text)}</b></div>`).join("")}</div>` : "";
   const egg = x.egg ? `<div class="card small">Cel wyklucia: <b>${esc(x.egg.goal)}</b> · postęp ${x.egg.progress} / ${x.egg.target}
       <div class="pbar"><i style="width:${Math.min(100, 100 * x.egg.progress / x.egg.target)}%"></i></div>
-      <div class="muted">Liczą się tylko treningi po zdobyciu jajka. Wyklucie peta - w kolejnej wersji beta.</div></div>` : "";
+      <div class="muted">${x.egg.ready ? `<b class="pos">Jajko jest gotowe do wyklucia!</b> Gatunek peta poznasz przy wykluciu, a jego jakość będzie taka jak jakość jajka.` : "Liczą się tylko treningi po zdobyciu jajka. Gdy osiągniesz cel, jajko będzie gotowe do wyklucia."}</div>
+      ${x.egg.ready ? `<div class="btns"><button class="primary" id="ihatch">${ic("paw", 16)}Wykluj peta</button></div>` : ""}</div>` : "";
   const scr = x.scroll ? `<div class="card small"><div class="${x.scroll.neg ? "neg" : "pos"}">${ic("sparkle", 12)}<b>${esc(x.scroll.text)}</b></div>
       <div class="muted">Z przedmiotu: ${esc(x.scroll.src)} · można nałożyć na przedmiot jakości ${esc(x.scroll.qmax)} albo niższej.</div>
       <div class="muted">Pasuje do: ${esc(x.scroll.fits)}.</div></div>` : "";
@@ -219,6 +239,7 @@ function itemSheet(key, wantSlot = "") {
     if ($("#ien", s)) $("#ien", s).onclick = () => enchSheet(key, 1);
     if ($("#isc", s)) $("#isc", s).onclick = () => scrollSheet(key);
     if ($("#iopen", s)) $("#iopen", s).onclick = () => chestOpen(key);
+    if ($("#ihatch", s)) $("#ihatch", s).onclick = () => petHatch(key);
   });
 }
 function sourcesSheet() {
@@ -261,7 +282,7 @@ function renderCollection() {
     <div class="muted small">Jakości: ${sm.q_found} z ${sm.q} · przedmiot w kolorze = zdobyty w danej jakości, w szarości - jeszcze nie</div>
     ${sm.cats.map(x => `<div class="row small" style="margin-top:4px"><span class="grow">${esc(x.name)}</span><span class="muted">${x.q_found}/${x.q}</span></div><div class="pbar thin"><i style="width:${x.q ? 100 * x.q_found / x.q : 0}%"></i></div>`).join("")}
     <input id="cq" type="search" placeholder="Szukaj w kolekcji…" value="${esc(f.text)}" style="margin-top:8px">
-    <div class="chips">${INV_CATS.map(([k, l]) => `<button class="chip ${f.cat === k ? "on" : ""}" data-cc="${k}">${l}</button>`).join("")}
+    <div class="chips">${[...INV_CATS, ["pet", "Pety"]].map(([k, l]) => `<button class="chip ${f.cat === k ? "on" : ""}" data-cc="${k}">${l}</button>`).join("")}
       <button class="chip ${f.only ? "on" : ""}" id="conly">Tylko odkryte</button></div></div>
     <div class="vgrid" id="cgrid"><div class="vin" id="cin"></div></div>`;
   let items = [], last = "", raf = 0;
@@ -307,7 +328,7 @@ function renderCollection() {
     if (cc) { f.cat = cc.dataset.cc; return renderCollection(); }
     if (e.target.closest("#conly")) { f.only = !f.only; return renderCollection(); }
     const d = e.target.closest("[data-def]");
-    if (d) defSheet(d.dataset.def, null, 0);
+    if (d) return d.dataset.def.startsWith("pet_") ? petDefSheet(d.dataset.def.slice(4), null, 0) : defSheet(d.dataset.def, null, 0);
   };
   filt();
 }
@@ -848,7 +869,7 @@ function enchDone(r) {
    AKTYWNEGO profilu jako zdarzenia „dev” (fitrpg_rpg_dev.py): bez XP, bez wpisów w historii, bez wpływu na cofanie. */
 const KEY_DEV = "fitrpg_v3beta_dev";
 const devOn = () => localStorage.getItem(KEY_DEV) === "1";
-const DEV = { cat: "", text: "", sel: null, q: 1, n: 1, lvl: 0, ench: "none", tier: 5, dn: 10, info: null };
+const DEV = { cat: "", text: "", sel: null, q: 1, n: 1, lvl: 0, ench: "none", tier: 5, dn: 10, info: null, ready: true };
 const DEV_CATS = [["", "Wszystko"], ["currency", "Waluty"], ["weapon", "Broń"], ["armor", "Zbroje"], ["offhand", "Lewa ręka"],
                   ["jewelry", "Biżuteria"], ["material", "Surowce"], ["treasure", "Skarby"], ["special", "Specjalne"]];
 function devInfo() { if (!DEV.info) DEV.info = call("dev_info"); return DEV.info; }
@@ -856,7 +877,7 @@ function devMenu() {
   sheet(`<h2>${ic("dev", 22)}Tryb developerski</h2>
     <div class="muted small">Zmienia dane RPG aktywnego profilu. Nie daje XP i nie dodaje wpisów do historii treningów. Najlepiej testuj na osobnym profilu albo po zrobieniu kopii zapasowej.</div>
     <div class="list menu" style="margin-top:8px">
-      <div class="item tap" id="dva"><span class="mic">${ic("chest", 24)}</span><div class="nm"><b>Dodaj przedmiot</b><span class="muted small">dowolny przedmiot, surowiec, monety lub kryształy w wybranej ilości</span></div><span class="muted">›</span></div>
+      <div class="item tap" id="dva"><span class="mic">${ic("chest", 24)}</span><div class="nm"><b>Dodaj przedmiot</b><span class="muted small">dowolny przedmiot, surowiec, monety, kryształy, XP peta albo jajko gotowe do wyklucia</span></div><span class="muted">›</span></div>
       <div class="item tap" id="dvs"><span class="mic">${ic("swords", 24)}</span><div class="nm"><b>Symuluj dungeony</b><span class="muted small">łup z dowolnej liczby dungeonów dowolnego poziomu jednym dotknięciem</span></div><span class="muted">›</span></div></div>
     <div class="btns"><button id="dvx">Zamknij</button></div>`, s => {
     $("#dvx", s).onclick = closeSheet;
@@ -869,7 +890,7 @@ function devAddSheet() {
   const info = devInfo();
   rpgIcons(info.catalog.filter(x => x.cat !== "currency").map(x => x.id));
   const sel = DEV.sel && info.catalog.find(x => x.id === DEV.sel);
-  const icon = x => x.cat === "currency" ? `<span class="qi q1 curr">${ic(x.id === "dev_COINS" ? "coin" : "crystal", 30)}</span>` : itemIcon(x.id, x.qs.includes(DEV.q) ? DEV.q : x.qs[0], { nosym: true });
+  const icon = x => x.cat === "currency" ? `<span class="qi q1 curr">${ic(x.id === "dev_COINS" ? "coin" : x.id === "dev_PETXP" ? "paw" : "crystal", 30)}</span>` : itemIcon(x.id, x.qs.includes(DEV.q) ? DEV.q : x.qs[0], { nosym: true });
   const list = () => {
     const ws = words(DEV.text);
     const it = info.catalog.filter(x => (!DEV.cat || x.cat === DEV.cat) && ws.every(w => norm(x.name).includes(w)));
@@ -877,11 +898,13 @@ function devAddSheet() {
       + (it.length > 80 ? `<div class="muted small" style="padding:6px">…i ${it.length - 80} więcej - zawęź wyszukiwanie.</div>` : "")
       || `<div class="item muted">Nic nie pasuje.</div>`;
   };
-  const curr = sel && sel.cat === "currency", max = curr ? info.max_coins : info.max_n;
+  const curr = sel && sel.cat === "currency", petxp = sel && sel.id === "dev_PETXP";
+  const max = curr && !petxp ? info.max_coins : info.max_n;
   if (sel && !curr && !sel.qs.includes(DEV.q)) DEV.q = sel.qs[0];
-  const quick = curr ? [100, 1000, 10000, 100000] : [1, 5, 10, 100, 1000];
+  const quick = petxp ? [35, 100, 500, 1000, 4095] : curr ? [100, 1000, 10000, 100000] : [1, 5, 10, 100, 1000];
   const form = !sel ? `<div class="muted small" style="margin:6px 0">Wybierz pozycję z listy.</div>` : `<div class="card devform">
-      <div class="ihead">${icon(sel)}<div class="grow"><b>${esc(sel.name)}</b><div class="muted small">${curr ? "dodaje do salda" : sel.stack ? "stos (jedna partia)" : "osobne egzemplarze"}</div></div></div>
+      <div class="ihead">${icon(sel)}<div class="grow"><b>${esc(sel.name)}</b><div class="muted small">${petxp ? "dla aktywnego peta, bez limitu dziennego (4095 XP = poziom 0 → 30)" : curr ? "dodaje do salda" : sel.stack ? "stos (jedna partia)" : "osobne egzemplarze"}</div></div></div>
+      ${sel.id === "special_EGG" ? `<div class="chips"><button class="chip ${DEV.ready ? "on" : ""}" data-dr="1">${ic("paw", 12)}Gotowe do wyklucia</button><button class="chip ${DEV.ready ? "" : "on"}" data-dr="0">Z celem do wykonania</button></div>` : ""}
       ${curr ? "" : `<div class="small muted">Jakość</div><div class="chips">${info.qualities.filter(q => sel.qs.includes(q.q)).map(q => `<button class="chip ${q.q === DEV.q ? "on" : ""}" data-dq="${q.q}"><i class="qdot" style="background:${q.qcolor}"></i>${q.qsym} ${esc(q.qname)}</button>`).join("")}</div>`}
       <div class="small muted" style="margin-top:6px">Ilość (maks. ${max.toLocaleString("pl-PL")})</div>
       <div class="row"><input id="dvn" inputmode="numeric" value="${DEV.n}" style="flex:1"></div>
@@ -910,10 +933,12 @@ function devAddSheet() {
       const q = e.target.closest("[data-dq]"); if (q) { DEV.q = +q.dataset.dq; return devAddSheet(); }
       const dn = e.target.closest("[data-dn]"); if (dn) { DEV.n = +dn.dataset.dn; return devAddSheet(); }
       const de = e.target.closest("[data-de]"); if (de) { DEV.ench = de.dataset.de; return devAddSheet(); }
+      const dr = e.target.closest("[data-dr]"); if (dr) { DEV.ready = dr.dataset.dr === "1"; return devAddSheet(); }
     };
     const go = $("#dvgo", s);
-    if (go) go.onclick = () => devRun(() => call("dev_add", sel.id, DEV.q, devNum(n.value, max), DEV.lvl, DEV.ench, smithToken()), r => {
-      FX.play("loot"); FX.vibrate(20); toast(r.text, 3500); devAddSheet();
+    if (go) go.onclick = () => devRun(() => call("dev_add", sel.id, DEV.q, devNum(n.value, max), DEV.lvl, DEV.ench, smithToken(), sel.id === "special_EGG" && DEV.ready), r => {
+      if (r.pet_up) { FX.play("petLevel"); FX.burst("pet"); } else FX.play("loot");
+      FX.vibrate(20); toast(r.text, 3500); devAddSheet();
     });
   });
 }
@@ -969,4 +994,200 @@ function devSimDone(r) {
     $("#dr1", s).onclick = devSimSheet;
   });
   FX.play("loot"); FX.vibrate([20, 40, 20]);
+}
+
+/* ---------------- PETY (v3.0 Beta 1.4, rozdz. 13) ----------------
+   Premie, XP peta, poziomy, gatunek i blokady cofania liczy rdzeń (fitrpg_rpg_pets.py, dziennik w fitrpg_rpg_storage.py).
+   Tu: ekran Pety, karta peta, wyklucie (animacja pękania jajka), imię, usuwanie z dwoma potwierdzeniami. */
+const petBonus = rows => rows.map(b => `<div class="small ${b.neg ? "neg" : "pos"}">${esc(b.text)}</div>`).join("");
+function petXpBar(p) {
+  return p.max ? `<div class="small gold">Poziom maksymalny (${p.lvl_max})</div>`
+    : `<div class="row small petxp"><span class="grow">XP do poziomu ${p.lvl + 1}</span><b>${p.xp} / ${p.cost}</b></div><div class="pbar"><i style="width:${Math.min(100, 100 * p.xp / p.cost)}%"></i></div>`;
+}
+function renderPets() {
+  const d = RPG.pets = call("rpg_pets"), act = d.pets.find(p => p.active);
+  rpgIcons([...d.eggs.map(e => e.def_id), ...d.pets.map(p => "pet_" + p.species)]);
+  const conf = d.conflicts.map(c => `<div class="card small lockwhy">${ic("info", 14)}Po połączeniu danych z drugim telefonem: ${esc(c.text)}
+      <div class="btns"><button data-pack="${esc(c.id)}">Rozumiem</button></div></div>`).join("");
+  const top = act ? `<div class="card petcard" style="--qc:${act.qcolor}">
+      <div class="petstage tap" data-pt="${esc(act.id)}">${petSvg(act.art, "big", act.name)}</div>
+      <div class="row"><b class="grow" style="color:${act.qcolor};font-size:17px">${esc(act.name)}</b><span class="tag on">aktywny</span></div>
+      <div class="muted small">${esc(act.spname)} · ${esc(act.spec)} · ${act.qsym} ${esc(act.qname)} · poziom ${act.lvl} / ${act.lvl_max}</div>
+      ${petXpBar(act)}
+      <div class="small" style="margin-top:6px"><b>Premie</b> <span class="muted">(${esc(act.mult)})</span></div>${petBonus(act.bonus)}
+      <div class="btns"><button data-pt="${esc(act.id)}">${ic("info", 15)}Szczegóły</button><button id="poff">Zdejmij</button></div></div>`
+    : `<div class="card small">${ic("paw", 16)}<b>Brak aktywnego peta.</b> ${d.pets.length ? "Wybierz peta z listy poniżej - tylko aktywny pet daje premie i zdobywa XP." : d.eggs.length ? "Wykluj peta z jajka - gdy osiągniesz cel zapisany na jajku." : "Jajko zdobędziesz w dungeonie - pierwszy ukończony dungeon daje jajko na pewno, potem jajka wypadają rzadziej (także z zadań)."}</div>`;
+  const others = d.pets.filter(p => !p.active);
+  const list = others.map(p => `<div class="item tap" data-pt="${esc(p.id)}">${itemIcon("pet_" + p.species, p.q, { nosym: false })}
+      <div class="nm"><b style="color:${p.qcolor}">${esc(p.name)}</b><span class="muted small blk">${esc(p.spname)} · poziom ${p.lvl}${p.max ? " (maks.)" : ""}</span></div>
+      <button class="small-btn" data-pon="${esc(p.id)}">Ustaw</button></div>`).join("");
+  const eggs = d.eggs.map(e => `<div class="item tap" data-ek="${esc(e.key)}">${itemIcon(e.def_id, e.q)}
+      <div class="nm"><b style="color:${e.qcolor}">Jajko peta · ${esc(e.qname)}</b><span class="muted small blk">${esc(e.egg.goal)}</span>
+      ${e.egg.ready ? `<span class="small pos blk">Gotowe do wyklucia!</span>` : `<span class="small blk">${esc(e.egg.text)}</span><div class="pbar thin"><i style="width:${Math.min(100, 100 * e.egg.progress / e.egg.target)}%"></i></div>`}</div>
+      ${e.egg.ready ? `<button class="primary small-btn" data-hatch="${esc(e.key)}">Wykluj</button>` : `<span class="muted">›</span>`}</div>`).join("");
+  main().innerHTML = rpgNav() + `
+  <div class="rtop"><span class="coins">${ic("paw", 18)}<b>${d.pets.length}</b> ${plW(d.pets.length, "pet", "pety", "petów")}</span><span class="cp">XP peta dziś <b>${d.xp_today} / ${d.xp_cap}</b></span></div>
+  ${conf}${top}
+  ${others.length ? `<div class="card"><h3>${act ? "POZOSTAŁE PETY" : "TWOJE PETY"} (${others.length})</h3><div class="list">${list}</div></div>` : ""}
+  <div class="card"><h3>JAJKA (${d.eggs.length})</h3>${eggs ? `<div class="list">${eggs}</div>` : `<div class="muted small">Nie masz jajek. Jajka wypadają z dungeonów (pierwszy ukończony dungeon - na pewno) i rzadko z zadań.</div>`}</div>
+  <details class="card small pool"><summary>Jak działają pety?</summary>
+    <div>• Aktywny może być <b>jeden pet</b> - tylko on daje premie bojowe i zdobywa XP peta. Zmiana aktywnego peta nic nie kosztuje.</div>
+    <div>• XP peta za nowe treningi: wpis ćwiczenia - 1 XP za każde ${d.rules.ex} XP z serii, ukończony dungeon +${d.rules.dg}, zadanie +${d.rules.quest}. Maks. ${d.xp_cap} XP peta dziennie.</div>
+    <div>• Awans kosztuje ${d.rules.cost0} XP na poziomie 0 i o ${d.rules.step} więcej na każdym kolejnym. Maks. poziom ${d.rules.lvl_max}.</div>
+    <div>• Premie rosną z jakością (×1,00 dla I do ×2,50 dla VI) i poziomem (+1% za poziom). Obowiązują limity statystyk postaci.</div>
+    <div>• Jajko wykluwa peta tej samej jakości. Gatunek (1 z 9) poznasz przy wykluciu.</div>
+    <div>• Cofnięcie wpisu jest zablokowane, gdy jego XP peta zużyto na awans albo był potrzebny do wyklucia jajka.</div>
+    <div>• Peta nie można sprzedać. Usunięcie peta jest nieodwracalne. XP peta nie wpływa na XP postaci ani trening.</div></details>`;
+  main().onclick = e => {
+    const a = e.target.closest("[data-pack]"); if (a) { call("rpg_pet_ack", a.dataset.pack); return renderPets(); }
+    const h = e.target.closest("[data-hatch]"); if (h) return petHatch(h.dataset.hatch);
+    const on = e.target.closest("[data-pon]"); if (on) return petSetActive(on.dataset.pon);
+    if (e.target.closest("#poff")) return petSetActive("");
+    const p = e.target.closest("[data-pt]"); if (p) return petSheet(p.dataset.pt);
+    const k = e.target.closest("[data-ek]"); if (k) return itemSheet(k.dataset.ek);
+  };
+}
+function petSetActive(pid) {
+  const r = call("rpg_pet_active", pid);
+  if (!r.ok) return toast(r.error, 3500);
+  FX.play("equip"); FX.vibrate(15);
+  toast(pid ? "Pet jest teraz aktywny." : "Pet zdjęty - żaden pet nie jest aktywny.");
+  closeSheet(); render();
+}
+function petSheet(pid) {
+  const p = call("rpg_pet", pid);
+  if (!p.ok) return toast(p.error, 3500);
+  sheet(`<div class="petstage sheetpet" style="--qc:${p.qcolor}">${petSvg(p.art, "big", p.name)}</div>
+    <h2 style="color:${p.qcolor};text-align:center">${esc(p.name)}</h2>
+    <div class="muted small" style="text-align:center">${esc(p.spname)} · ${esc(p.spec)} · ${p.qsym} ${esc(p.qname)} · poziom ${p.lvl} / ${p.lvl_max}${p.active ? ` · <span class="pos">aktywny</span>` : ""}</div>
+    <div class="card">${petXpBar(p)}<div class="small" style="margin-top:6px"><b>Premie</b> <span class="muted">(baza × jakość × poziom = ${esc(p.mult)})</span></div>${petBonus(p.bonus)}
+      ${p.active ? "" : `<div class="muted small">Premie działają, gdy pet jest aktywny.</div>`}</div>
+    <div class="card small"><b>${esc(p.ability.name)}</b> - ${esc(p.ability.text)}; odnowienie ${p.ability.cd} rundy.<div class="muted">Zdolność w pojedynkach - pojedynki dojdą w kolejnej becie.</div></div>
+    <div class="lore small">${esc(p.desc)}</div>
+    <div class="muted small">Wykluty ${esc(p.at)}${p.dev ? " · z trybu developerskiego" : ""} · nie do sprzedania</div>
+    <div class="btns">${p.active ? `<button id="ps0">Zdejmij</button>` : `<button class="primary" id="ps1">${ic("paw", 15)}Ustaw jako aktywnego</button>`}<button id="psn">Zmień imię</button></div>
+    <div class="btns"><button id="psc">${ic("book", 15)}W kolekcji</button><button class="danger" id="psd">Usuń peta…</button></div>
+    <div class="btns"><button id="psx">Zamknij</button></div>`, s => {
+    $("#psx", s).onclick = closeSheet;
+    if ($("#ps0", s)) $("#ps0", s).onclick = () => petSetActive("");
+    if ($("#ps1", s)) $("#ps1", s).onclick = () => petSetActive(pid);
+    $("#psn", s).onclick = () => petRename(p);
+    $("#psd", s).onclick = () => petDelete(p);
+    $("#psc", s).onclick = () => { closeSheet(); S.rsub = "collection"; render(); petDefSheet(p.species, p.q, p.lvl); };
+  });
+}
+function petRename(p, after) {
+  sheet(`<h2>${ic("paw", 22)}Imię peta</h2><div class="muted small">${esc(p.spname)} · ${esc(p.qname)} · maks. 20 znaków</div>
+    <input id="pnm" maxlength="20" value="${esc(p.name)}" autocomplete="off">
+    <div class="btns"><button id="pn0">Anuluj</button><button class="primary" id="pn1">Zapisz imię</button></div>`, s => {
+    const inp = $("#pnm", s); inp.focus(); inp.select();
+    $("#pn0", s).onclick = () => (after ? after() : petSheet(p.id));
+    $("#pn1", s).onclick = async () => {
+      S.saveFailed = false;
+      const r = call("rpg_pet_rename", p.id, inp.value, smithToken());
+      if (!r.ok) return toast(r.error, 3500);
+      try { await S.saving; } catch (e) { S.saveFailed = true; }
+      if (S.saveFailed) { call("rpg_pet_rollback", r.id); return infoSheet("Nie udało się zapisać", "Imię nie zostało zmienione."); }
+      toast(`Imię zapisane: ${r.name}.`); render();
+      if (after) after(); else petSheet(p.id);
+    };
+  });
+}
+/* Usunięcie - dwa potwierdzenia (rozdz. 13.1): nieodwracalne, pet nie wróci także przy łączeniu danych. */
+function petDelete(p) {
+  confirmSheet("Usunąć peta?", `${p.name} (${p.spname}, ${p.qname}, poziom ${p.lvl}) zniknie na zawsze.\n\nPeta nie da się odzyskać - ani z jajka, ani z kopii z drugiego telefonu. Jego XP i poziom przepadną.`, "Dalej…", () => {
+    sheet(`<h2 class="neg">Na pewno usunąć peta „${esc(p.name)}”?</h2>
+      <div class="dangerbox small">${ic("lock", 14)}<b>To jest nieodwracalne.</b> Usunięty pet „${esc(p.name)}” już nie wróci.</div>
+      <div class="btns"><button class="primary" id="pd0">Nie usuwaj</button><button class="danger" id="pd1">Usuń na zawsze</button></div>`, s => {
+      $("#pd0", s).onclick = () => petSheet(p.id);
+      $("#pd1", s).onclick = async () => {
+        S.saveFailed = false;
+        const r = call("rpg_pet_delete", p.id);
+        if (!r.ok) return toast(r.error, 3500);
+        try { await S.saving; } catch (e) { S.saveFailed = true; }
+        if (S.saveFailed) { call("rpg_pet_rollback", r.id); return infoSheet("Nie udało się zapisać", "Pet nie został usunięty."); }
+        closeSheet(); toast(`Pet „${p.name}” został usunięty.`, 3500); render();
+      };
+    });
+  });
+}
+/* Wyklucie: zapis zdarzenia → dopiero po potwierdzonym zapisie animacja (jajko drży, pęka, błysk, pojawia się pet)
+   i karta nowego peta z możliwością nadania imienia. Bez „Animacji RPG” - karta od razu. */
+async function petHatch(key) {
+  if (RPG.hatching) return;
+  RPG.hatching = true;
+  try {
+    S.saveFailed = false;
+    const r = call("rpg_pet_hatch", key);
+    if (!r.ok) return toast(r.error, 4000);
+    try { await S.saving; } catch (e) { S.saveFailed = true; }
+    if (S.saveFailed) { call("rpg_pet_rollback", r.id); return infoSheet("Nie udało się zapisać", "Wyklucie zostało anulowane - jajko jest nadal w ekwipunku."); }
+    rpgIcons(["special_EGG", "pet_" + r.pet.species]);
+    hatchAnim(r.egg_q, r.pet, () => hatchDone(r));
+  } finally { RPG.hatching = false; }
+}
+function hatchAnim(q, pet, then) {
+  if (!smithAnimOK()) { FX.play("hatch"); return then(); }
+  const qc = (S.rq || {})[q] || "#f6bd47";
+  const egg = RPG.icons.special_EGG || [];
+  sheet(`<div class="hatchanim" aria-label="Wyklucie peta" style="--qc:${qc}"><svg viewBox="0 0 200 180" aria-hidden="true">
+      <g class="rays">${Array.from({ length: 12 }, (_, i) => `<polygon points="100,100 ${(100 + 100 * Math.cos(i * Math.PI / 6)).toFixed(1)},${(100 + 100 * Math.sin(i * Math.PI / 6)).toFixed(1)} ${(100 + 100 * Math.cos(i * Math.PI / 6 + .16)).toFixed(1)},${(100 + 100 * Math.sin(i * Math.PI / 6 + .16)).toFixed(1)}" fill="var(--qc)" opacity=".3"/>`).join("")}</g>
+      <g class="newpet">${petSvg(pet.art, "", pet.name).replace("<svg ", '<svg x="52" y="40" width="96" height="96" ')}</g>
+      <g class="egg"><svg x="52" y="34" width="96" height="96" viewBox="0 0 64 64">${lowPoly(egg)}</svg>
+        <g class="cracks" fill="none" stroke="#5a4632" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round">
+          <polyline class="c1" points="78,86 88,96 96,88 106,99 114,90 122,98"/><polyline class="c2" points="96,88 92,74 98,64"/><polyline class="c3" points="114,90 120,108 113,118"/></g></g>
+    </svg><div class="muted small">Jajko pęka…</div></div>`);
+  const svg = $("#sheet .hatchanim svg");
+  [200, 650, 1050].forEach((t, i) => setTimeout(() => { FX.play("crack"); FX.vibrate(12 + 6 * i); }, t));
+  setTimeout(() => {
+    FX.play("hatch"); FX.vibrate([20, 30, 50]);
+    if (svg) { const b = svg.getBoundingClientRect(); FX.burst("hatch", { x: b.left + b.width / 2, y: b.top + b.height * .55, color: qc }); }
+  }, 1500);
+  setTimeout(then, 2500);
+}
+function hatchDone(r) {
+  const p = r.pet;
+  sheet(`<div class="petstage sheetpet pop" style="--qc:${p.qcolor}">${petSvg(p.art, "big", p.name)}</div>
+    <h2 style="text-align:center">Wykluł się ${esc(p.spname.toLowerCase())}!</h2>
+    <div class="small" style="text-align:center"><b style="color:${p.qcolor}">${p.qsym} · ${esc(p.qname)}</b> · ${esc(p.spec)}${r.activated ? ` · <span class="pos">ustawiony jako aktywny</span>` : ""}</div>
+    <div class="card"><div class="small"><b>Premie na poziomie 0</b></div>${petBonus(p.bonus)}</div>
+    <div class="lore small">${esc(p.desc)}</div>
+    <div class="small"><b>Nadaj imię</b> <span class="muted">(możesz zmienić później)</span></div>
+    <input id="hnm" maxlength="20" value="${esc(p.name)}" autocomplete="off">
+    <div class="btns"><button id="hn0">Zostaw „${esc(p.name)}”</button><button class="primary" id="hn1">Zapisz imię</button></div>`, s => {
+    $("#hn0", s).onclick = () => { closeSheet(); render(); };
+    $("#hn1", s).onclick = async () => {
+      const v = $("#hnm", s).value;
+      if (!v.trim() || v.trim() === p.name) { closeSheet(); return render(); }
+      S.saveFailed = false;
+      const x = call("rpg_pet_rename", p.id, v, smithToken());
+      if (!x.ok) return toast(x.error, 3500);
+      try { await S.saving; } catch (e) { S.saveFailed = true; }
+      if (S.saveFailed) { call("rpg_pet_rollback", x.id); return infoSheet("Nie udało się zapisać", "Imię nie zostało zmienione (pet jest już Twój)."); }
+      closeSheet(); toast(`Witaj, ${x.name}!`, 3000); render();
+    };
+  });
+}
+/* Karta peta w kolekcji: każda jakość i poziom 0-30 bez posiadania. */
+function petDefSheet(species, q, lvl) {
+  const x = call("rpg_pet_def", species, q || 0, lvl || 0);
+  if (!x.ok) return toast(x.error, 3000);
+  rpgIcons([x.id]);
+  const gray = !x.found.includes(x.q);
+  sheet(`<div class="ihead">${itemIcon(x.id, x.q, { gray, cls: "big" })}<div class="grow"><h2 style="color:${x.qcolor}">${esc(x.name)}</h2>
+      <div class="small"><b style="color:${x.qcolor}">${x.qsym} · ${esc(x.qname)}</b> · poziom ${x.lvl}/${x.lvl_max} · mnożnik ${esc(x.mult)}</div>
+      <div class="muted small">Pet · ${esc(x.spec)}${gray ? " · jeszcze nie wykluty w tej jakości" : ""}</div></div></div>
+    <div class="chips">${x.qualities.map(qq => `<button class="chip ${qq === x.q ? "on" : ""}" data-q="${qq}"><i class="qdot" style="background:${S.rq[qq]}"></i>${["", "I", "II", "III", "IV", "V", "VI"][qq]}</button>`).join("")}</div>
+    <div class="setrow"><div class="row"><span class="grow">Poziom peta</span><b id="pdl">${x.lvl}</b></div><input type="range" id="pdlv" min="0" max="${x.lvl_max}" step="1" value="${x.lvl}" style="--v:${100 * x.lvl / x.lvl_max}%"></div>
+    <div class="card"><div class="small"><b>Premie</b></div>${petBonus(x.bonus)}</div>
+    <div class="card small"><b>${esc(x.ability.name)}</b> - ${esc(x.ability.text)}; odnowienie ${x.ability.cd} rundy. <span class="muted">(pojedynki - kolejna beta)</span></div>
+    <div class="lore small">${esc(x.desc)}</div>
+    <div class="muted small">Pety nie mają ceny - nie można ich sprzedać. Pet wykluwa się z jajka tej samej jakości.</div>
+    <div class="btns"><button id="pdx">Zamknij</button></div>`, s => {
+    $("#pdx", s).onclick = closeSheet;
+    s.querySelectorAll("[data-q]").forEach(b => (b.onclick = () => petDefSheet(species, +b.dataset.q, x.lvl)));
+    const r = $("#pdlv", s);
+    r.oninput = () => { $("#pdl", s).textContent = r.value; r.style.setProperty("--v", 100 * r.value / x.lvl_max + "%"); };
+    r.onchange = () => petDefSheet(species, x.q, +r.value);
+  });
 }

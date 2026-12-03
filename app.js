@@ -5,12 +5,12 @@
    (animowany kod QR - fitrpg_przekaz.py, odczyt aparatem: BarcodeDetector albo jsqr.js). Trwający dungeon jest
    zapamiętany osobno (można go dokończyć po zamknięciu aplikacji). */
 "use strict";
-const APP_VERSION = "3.0-beta-1.3-mobile-20261203-76b64989";            // podmieniane przez zbuduj_mobile.py
+const APP_VERSION = "3.0-beta-1.4-mobile-20261203-4e506b30";            // podmieniane przez zbuduj_mobile.py
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/";
 const PY_FILES = ["fitrpg_core.py", "fitrpg_sync.py", "fitrpg_qrkod.py", "fitrpg_przekaz.py", "fitrpg_rpg_balans.py",
                   "fitrpg_rpg_katalog.py", "fitrpg_rpg_items.py", "fitrpg_rpg_grafika.py", "fitrpg_rpg_storage.py",
                   "fitrpg_rpg_economy.py", "fitrpg_rpg_blacksmith.py", "fitrpg_rpg_enchanting.py", "fitrpg_rpg_chests.py",
-                  "fitrpg_rpg_dev.py", "fitrpg_web.py"];
+                  "fitrpg_rpg_dev.py", "fitrpg_rpg_pets.py", "fitrpg_web.py"];
 /* v3.0 Beta: OSOBNA PRZESTRZEŃ DANYCH. Beta działa pod tym samym adresem co stabilna 2.3.3 (paniera.github.io), a
    przeglądarka dzieli pamięć (IndexedDB, localStorage, Cache) w obrębie adresu - dlatego beta ma własną bazę, własny
    magazyn, prefiks wszystkich kluczy i własny kanał między kartami. Nigdy nie czyta ani nie zmienia danych 2.3.3. */
@@ -541,6 +541,12 @@ function reward({ xp, lines, up, head }) {
   if (up && snd !== "level") setTimeout(() => FX.play("level"), 1000);
   if (lines.some(([t]) => t.startsWith("RPG:"))) setTimeout(() => FX.play("coin"), 450);          // v3.0: monety
   if (lines.some(([t]) => /^(Łup|Jajko|Skarb|Uranit)/.test(t))) setTimeout(() => FX.play("loot"), 800);   // v3.0: łup
+  const petUp = lines.findIndex(([t]) => t.startsWith("▲ Pet "));                 // v3.0 Beta 1.4: awans peta
+  if (petUp >= 0) setTimeout(() => {
+    FX.play("petLevel");
+    const el = document.querySelectorAll("#sheet .rline")[petUp];
+    if (el) { el.classList.add("petup"); const rc = el.getBoundingClientRect(); FX.burst("pet", { x: rc.left + 40, y: rc.top + rc.height / 2 }); }
+  }, 1250);
   setTimeout(() => {                                  // cząsteczki z miejsca „+XP” (po wysunięciu okna)
     const b = $("#rxp"); if (!b) return;
     const rc = b.getBoundingClientRect(), o = { x: rc.left + rc.width / 2, y: rc.top + rc.height / 2 };

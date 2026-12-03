@@ -28,6 +28,7 @@ import fitrpg_rpg_economy as RE
 import fitrpg_rpg_enchanting as RN
 import fitrpg_rpg_grafika as RG
 import fitrpg_rpg_items as RI
+import fitrpg_rpg_pets as RP
 import fitrpg_rpg_storage as RS
 import fitrpg_sync as SY
 
@@ -151,8 +152,11 @@ def _progress():
         lines.append([f"★ Nowa odznaka: {b['name']} - {C.TIERS[t][0]}", C.TIERS[t][1] if t != 5 else "#ff4d55"])
     ql, qxp = C.award_quests(en, d, date.today())
     lines += [[t, c] for t, c in ql]
+    r = RS.ensure(d)
+    before = RP.levels_snapshot(RS.state(r))   # v3.0 Beta 1.4: poziomy petów przed nagrodami (awans w oknie nagrody)
     new = RE.sync_rewards(d)      # v3.0: nagrody RPG za nowe wpisy (XP i dotychczasowe nagrody bez zmian)
     lines += _rpg_lines(new)
+    lines += RP.reward_lines(r, new, before)
     if lines or new:
         S["store"].save()
     return lines, qxp
@@ -1231,7 +1235,7 @@ def _inv_entry_item(it, slot_of):
     if it.get("egg"):
         eg = it["egg"]
         e["egg"] = dict(goal=RE.egg_goal_text(eg["goal"], eg["target"]), target=eg["target"],
-                        progress=round(it.get("eggProgress", 0), 1))
+                        progress=round(it.get("eggProgress", 0), 1), ready=RP.egg_ready(it))
     if it.get("scroll"):                                 # v3.0 Beta 1.2: Magiczny Zwój - zaklęcie w nazwie
         sc = it["scroll"]
         e["scroll"] = dict(text=RI.enchant_text(sc), neg=float(sc["v"]) < 0, e=sc["e"])
@@ -1271,14 +1275,18 @@ def rpg_state():
     r = _rpg()
     st = RS.state(r)
     eq = RS.equipped_map(r)
-    cs = RI.char_stats(eq)
+    cs = RI.char_stats(eq, RP.stat_pet(st))
     slot_of = {iid: s for s, iid in st["equipment"].items()}
     slots = {}
     for s in RB.SLOTS:
         it = eq.get(s)
         slots[s] = _inv_entry_item(it, slot_of) if it else None
     lock = RS.two_handed_lock(r)
+    ap = RP.active(st)
     return _j(dict(coins=st["coins"], crystals=st["crystals"], activated=r.get("activatedAt", ""), flags=r.get("flags", {}),
+                   pet=_pet_entry(ap, st) if ap else None,
+                   pets_n=sum(1 for p in st["pets"].values() if p["state"] == "ok"),
+                   eggs_ready=sum(1 for it in RS.owned_items(st).values() if RP.egg_ready(it)),
                    cosmetics={k: r["cosmetics"].get(k, v) for k, v in RB.COSMETIC_DEFAULT.items()},
                    slots=slots, slot_names=RB.SLOT_NAMES, lock2h=lock,
                    stats=RI.panel_rows(cs["final"]), cp=int(round(cs["final"]["cp"])), effects=cs["effects"],
@@ -1289,15 +1297,28 @@ def rpg_state():
                    cats=[[k, v] for k, v in RI.CATEGORY_NAMES.items()]))
 
 
+def _pet_icon(def_id):
+    """v3.0 Beta 1.4: pet jako ikona (lista [[punkty], kolor]) - id „pet_P01” … „pet_P09”."""
+    return [[x["p"], x["c"]] for x in RG.pet_icon(def_id[4:])["parts"]]
+
+
 def rpg_icons(ids_json):
     """Geometria ikon low-poly (pole 64 x 64) dla listy definicji - JavaScript buduje z niej SVG i zapamiętuje."""
-    return _j({i: RG.icon(i) for i in json.loads(ids_json or "[]") if i in RI.DEFS})
+    out = {}
+    for i in json.loads(ids_json or "[]"):
+        if i in RI.DEFS:
+            out[i] = RG.icon(i)
+        elif str(i).startswith("pet_") and i[4:] in RB.PET_BONUS:
+            out[i] = _pet_icon(i)
+    return _j(out)
 
 
 def rpg_icons_all():
     """v3.0 Beta 1.0.1: wszystkie ikony naraz (ok. 0,3 MB, raz na uruchomienie) - przewijanie Kolekcji i ekwipunku nie
-    wywołuje już Pythona dla każdej nowej ikony."""
-    return _j({i: RG.icon(i) for i in RI.DEFS})
+    wywołuje już Pythona dla każdej nowej ikony. Od Bety 1.4 także 9 petów."""
+    out = {i: RG.icon(i) for i in RI.DEFS}
+    out.update({"pet_" + sp: _pet_icon("pet_" + sp) for sp in RB.PET_SPECIES})
+    return _j(out)
 
 
 def _set_info(d, eq_counts):
@@ -1339,7 +1360,8 @@ def _compare(r, iid, slot):
     d = RI.DEFS[it["def"]]
     if slot == "mainHand" and d.get("hands") == 2:
         new.pop("offHand", None)
-    a, b = RI.char_stats(cur)["final"], RI.char_stats(new)["final"]
+    pet = RP.stat_pet(st)                                # v3.0 Beta 1.4: z aktywnym petem po obu stronach
+    a, b = RI.char_stats(cur, pet)["final"], RI.char_stats(new, pet)["final"]
     rows = []
     for k, lab, kind in (("dps", "DPS", "n"), ("hp", "Punkty życia", "n"), ("armor", "Pancerz", "n"), ("aps", "Szybkość ataku", "a"),
                          ("crit", "Szansa krytyczna", "p"), ("critDmg", "Obrażenia krytyczne", "p"), ("dodge", "Unik", "p"),
@@ -1426,8 +1448,9 @@ def rpg_unequip(slot):
 
 
 def rpg_sources():
-    """„Skąd pochodzą statystyki?” - wkład każdego źródła (przedmioty, profil zbroi, zestawy) i capy."""
-    cs = RI.char_stats(RS.equipped_map(_rpg()))
+    """„Skąd pochodzą statystyki?” - wkład każdego źródła (przedmioty, profil zbroi, zestawy, aktywny pet) i capy."""
+    r = _rpg()
+    cs = RI.char_stats(RS.equipped_map(r), RP.stat_pet(RS.state(r)))
     src = []
     for s in cs["sources"]:
         stats = []
@@ -1447,7 +1470,7 @@ def rpg_sources():
     specials = [f"{RI.stat_label(k)} {RI.fmt_stat(k, v)}" for k, v in sorted(cs["specials"].items())]
     return _j(dict(sources=src, capped=capped, specials=specials, effects=cs["effects"],
                    base="Postać bez wyposażenia: 100 HP, szansa krytyczna 5%, obrażenia krytyczne 150%, pięści 4 obrażeń, "
-                        "1 atak/s. Pet i drzewko umiejętności dojdą w kolejnych betach."))
+                        "1 atak/s. Premie daje też aktywny pet. Drzewko umiejętności dojdzie w kolejnej becie."))
 
 
 def rpg_stat_info(key):
@@ -1490,16 +1513,21 @@ def rpg_flag(name, value=True):
 def rpg_collection():
     """Kolekcja: wszystkie definicje (szare, dopóki nie zdobyte), postęp odkryć."""
     r = _rpg()
-    disc = RS.state(r)["discovered"]
+    st = RS.state(r)
+    disc = st["discovered"]
     items = []
     for d in RI.DEFS.values():
         items.append(dict(id=d["id"], name=d["name"], cat=d["category"],
                           sub=d.get("slot") or d.get("group") or "", qs=d["qualities"],
                           found=[q for q in d["qualities"] if (d["id"], q) in disc]))
+    for sp in RB.PET_SPECIES:                            # v3.0 Beta 1.4: pety - odkryte przy wykluciu
+        items.append(dict(id="pet_" + sp, name=RP.INFO[sp]["name"], cat="pet", sub="", qs=list(RB.QUALITIES),
+                          found=[q for q in RB.QUALITIES if (sp, q) in st["pets_found"]]))
     sm = RS.collection_summary(r)
     return _j(dict(items=items, summary=dict(defs=sm["defs"], defs_found=sm["defs_found"], q=sm["q"], q_found=sm["q_found"],
                                               pct=round(sm["pct"], 1),
-                                              cats=[dict(cat=k, name=RI.CATEGORY_NAMES[k], **v) for k, v in sm["cats"].items()]),
+                                              cats=[dict(cat=k, name=RI.CATEGORY_NAMES.get(k, "Pety"), **v)
+                                                    for k, v in sm["cats"].items()]),
                    qualities=[_qinfo(q) for q in RB.QUALITIES]))
 
 
@@ -1975,21 +2003,33 @@ def _dev_result(r, ev):
     return dict(ok=True, id=ev["id"], kind=ev["kind"], summary=sm, coins=st["coins"], crystals=st["crystals"])
 
 
-def dev_add(def_id, q, n, lvl=0, enchants="none", token=""):
+def dev_add(def_id, q, n, lvl=0, enchants="none", token="", ready=False):
     r = _rpg()
-    ok, res = RD.grant(r, str(def_id), int(q or 1), int(n or 1), int(lvl or 0), str(enchants or "none"), token or None)
+    before = RP.levels_snapshot(RS.state(r))
+    ok, res = RD.grant(r, str(def_id), int(q or 1), int(n or 1), int(lvl or 0), str(enchants or "none"), token or None,
+                       ready=bool(ready))
     res, err = _save_or_rollback(r, ok, res, "dodawanie")
     if err:
         return err
     out = _dev_result(r, res)
-    if str(def_id) in (RD.COINS, RD.CRYSTALS):
+    if str(def_id) == RD.PETXP:                          # v3.0 Beta 1.4
+        st = RS.state(r)
+        pid, got = RP.granted(st, res["id"])
+        p = st["pets"].get(pid) if pid else RP.active(st)
+        name = p["name"] if p else "pet"
+        out["text"] = (f"Dodano: {got} XP peta ({name}) - poziom {p['lvl']}" +
+                       (f" (było {before.get(p['id'], p['lvl'])})" if p and p["lvl"] > before.get(p["id"], p["lvl"]) else "") +
+                       ("." if got else ". Pet ma już poziom maksymalny.")) if p else "Dodano XP peta."
+        out["pet_up"] = bool(p and p["lvl"] > before.get(p["id"], p["lvl"]))
+    elif str(def_id) in (RD.COINS, RD.CRYSTALS):
         out["text"] = f"Dodano: {RE.monet(res['coins'])}." if res["coins"] else f"Dodano: {RE.krysztalow(res['crystals'])}."
     else:
         d = RI.DEFS[str(def_id)]
         nm = RB.CHEST_NAMES[res["q"]] if d["id"] == RC.CHEST else d["name"]
         out["text"] = f"Dodano: {nm} ×{res['count']} ({RB.QUALITY_NAMES[res['q']]})" + \
             (f", poziom {res['lvl']}" if RI.is_equipment(d) and res.get("lvl") else "") + \
-            (", z losowymi zaklęciami" if RI.is_equipment(d) and res.get("enchants") == "random" else "") + "."
+            (", z losowymi zaklęciami" if RI.is_equipment(d) and res.get("enchants") == "random" else "") + \
+            (", gotowe do wyklucia (RPG → Pety)" if res.get("ready") else "") + "."
     return _j(out)
 
 
@@ -2003,3 +2043,144 @@ def dev_sim(tier, n, token=""):
     out = _dev_result(r, res)
     out.update(tier=C.TIER_NAMES[res["tier"]], n=res["count"], secs=round(time.time() - t0, 2))
     return _j(out)
+
+
+# --------------------------------------------------------------------------------------
+#  v3.0 Beta 1.4 - PETY (rozdz. 13). Logika: fitrpg_rpg_pets.py, dziennik: fitrpg_rpg_storage.py, grafika:
+#  fitrpg_rpg_grafika.pet (części ruchome z punktami obrotu - animację dodaje interfejs).
+# --------------------------------------------------------------------------------------
+_PET_PREV = {}                   # id zdarzenia -> aktywny pet sprzed czynności (do wycofania po nieudanym zapisie)
+
+
+def _pet_bonus_rows(sp, q, lvl):
+    return [dict(text=f"{RI.stat_label(k)} {RI.fmt_stat(k, v)}", neg=v < 0) for k, v in RP.bonuses(sp, q, lvl)]
+
+
+def _pet_entry(p, st):
+    info, li, ab = RP.INFO[p["species"]], RP.level_info(p), RB.PET_ABILITY[p["species"]]
+    return dict(id=p["id"], name=p["name"], species=p["species"], spname=info["name"], spec=info["spec"],
+                desc=info["desc"], lvl=li["lvl"], xp=li["xp"], cost=li["cost"], max=li["max"], lvl_max=RB.PET_LEVEL_MAX,
+                mult=f"×{RP.mult(p['q'], p['lvl']):.2f}".replace(".", ","), bonus=_pet_bonus_rows(p["species"], p["q"], p["lvl"]),
+                ability=dict(name=ab[0], text=ab[1], cd=ab[2]), active=st["pet_active"] == p["id"], dev=bool(p.get("dev")),
+                at=str(p.get("at", ""))[:10], art=RG.pet_icon(p["species"]), **_qinfo(p["q"]))
+
+
+def _egg_entry(it):
+    e = _inv_entry_item(it, {})
+    e["egg"]["text"] = f"{RP.fmt_progress(it.get('eggProgress', 0))} / {it['egg']['target']}"
+    return e
+
+
+def rpg_pets():
+    """Ekran Pety: posiadane pety (aktywny na górze), jajka z postępem wyklucia, dzisiejsze XP peta, zasady."""
+    r = _rpg()
+    st = RS.state(r)
+    pets = [_pet_entry(p, st) for p in st["pets"].values() if p["state"] == "ok"]
+    pets.sort(key=lambda x: (not x["active"], -x["q"], -x["lvl"], x["name"]))
+    eggs = [_egg_entry(it) for it in RS.owned_items(st).values() if it.get("egg")]
+    eggs.sort(key=lambda e: (not e["egg"]["ready"], -e["q"], -e["egg"]["progress"] / max(1, e["egg"]["target"])))
+    conf = [dict(id=x["id"], text=f"{'wyklucie jajka' if x.get('kind') == 'hatch' else 'zmiana peta'} z "
+                                  f"{str(x.get('at', ''))[:16].replace('T', ' ')} nie zostało wykonane: {x['why']}.")
+            for x in RP.conflicts(r)]
+    return _j(dict(pets=pets, eggs=eggs, active=st["pet_active"], xp_today=RP.today_xp(st, date.today().isoformat()),
+                   xp_cap=RB.PET_XP_DAY_CAP, conflicts=conf,
+                   rules=dict(ex=RB.PET_XP_EXERCISE_DIV, dg=RB.PET_XP_DUNGEON, quest=RB.PET_XP_QUEST,
+                              lvl_max=RB.PET_LEVEL_MAX, cost0=RS.pet_level_cost(0), step=RB.PET_LEVEL_COST[1])))
+
+
+def rpg_pet(pid):
+    st = RS.state(_rpg())
+    p = st["pets"].get(str(pid))
+    if not p or p["state"] != "ok":
+        return _j(dict(ok=False, error="Nie masz tego peta."))
+    return _j(dict(ok=True, **_pet_entry(p, st)))
+
+
+def _pet_save(r, ok, res, what, prev):
+    out, err = _save_or_rollback(r, ok, res, what)
+    if err:
+        r["pet"] = prev                                  # zapis się nie udał - aktywny pet jak przed czynnością
+        RS.touch(r)
+    elif ok:
+        _PET_PREV[res["id"]] = prev
+    return out, err
+
+
+def rpg_pet_hatch(egg_iid):
+    """Wyklucie gotowego jajka - nowy pet (do animacji pękania i karty nowego peta)."""
+    r = _rpg()
+    prev = copy.deepcopy(r.get("pet") or {"id": None, "at": ""})
+    ok, res = RP.hatch(r, str(egg_iid))
+    res, err = _pet_save(r, ok, res, "wyklucie", prev)
+    if err:
+        return err
+    st = RS.state(r)
+    return _j(dict(ok=True, id=res["id"], activated=bool(res.get("activated")), egg_q=res["q"],
+                   pet=_pet_entry(st["pets"][res["pet"]], st)))
+
+
+def rpg_pet_rollback(event_id):
+    """Nieudany zapis w telefonie (sprawdzane po stronie interfejsu) - wycofanie zdarzenia i aktywnego peta."""
+    r = _rpg()
+    RK.rollback(r, str(event_id))
+    prev = _PET_PREV.pop(str(event_id), None)
+    if prev is not None:
+        r["pet"] = prev
+        RS.touch(r)
+    try:
+        S["store"].save()
+    except Exception:
+        pass
+    return _j(dict(ok=True))
+
+
+def rpg_pet_active(pid=""):
+    """Ustawia aktywnego peta (pusty = zdejmij). Bez kosztu - tylko aktywny pet daje premie i zdobywa XP."""
+    r = _rpg()
+    ok, why = RP.set_active(r, str(pid) or None)
+    if not ok:
+        return _j(dict(ok=False, error=why))
+    S["store"].save()
+    st = RS.state(r)
+    return _j(dict(ok=True, active=st["pet_active"]))
+
+
+def rpg_pet_rename(pid, name, token=""):
+    r = _rpg()
+    prev = copy.deepcopy(r.get("pet") or {"id": None, "at": ""})
+    ok, res = RP.rename(r, str(pid), str(name or ""), token or None)
+    res, err = _pet_save(r, ok, res, "zmiana imienia", prev)
+    if err:
+        return err
+    return _j(dict(ok=True, id=res["id"], name=res["name"]))
+
+
+def rpg_pet_delete(pid):
+    r = _rpg()
+    prev = copy.deepcopy(r.get("pet") or {"id": None, "at": ""})
+    ok, res = RP.delete(r, str(pid))
+    res, err = _pet_save(r, ok, res, "usuwanie", prev)
+    if err:
+        return err
+    return _j(dict(ok=True, id=res["id"]))
+
+
+def rpg_pet_ack(event_id):
+    return rpg_flag("ack:" + str(event_id), True)
+
+
+def rpg_pet_def(species, q=1, lvl=0):
+    """Karta peta w kolekcji: dowolna jakość i poziom 0-30 bez posiadania (premie liczy rdzeń)."""
+    sp = str(species)
+    if sp not in RB.PET_BONUS:
+        return _j(dict(ok=False, error="Nie ma takiego peta."))
+    st = RS.state(_rpg())
+    found = [x for x in RB.QUALITIES if (sp, x) in st["pets_found"]]
+    q = int(q) if int(q or 0) in RB.QUALITIES else (max(found) if found else 1)     # 0 = najlepsza odkryta jakość
+    lvl = max(0, min(RB.PET_LEVEL_MAX, int(lvl)))
+    info, ab = RP.INFO[sp], RB.PET_ABILITY[sp]
+    return _j(dict(ok=True, species=sp, id="pet_" + sp, name=info["name"], spec=info["spec"], desc=info["desc"], lvl=lvl,
+                   lvl_max=RB.PET_LEVEL_MAX, mult=f"×{RP.mult(q, lvl):.2f}".replace(".", ","),
+                   bonus=_pet_bonus_rows(sp, q, lvl), ability=dict(name=ab[0], text=ab[1], cd=ab[2]),
+                   found=found, qualities=list(RB.QUALITIES),
+                   **_qinfo(q)))

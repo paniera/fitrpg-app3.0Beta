@@ -469,3 +469,18 @@ SPECIALS = [
     ("EGG", "Jajko peta", "Ciepłe jajko, które wykluje się, gdy wykonasz zapisany na nim cel treningowy. Gatunek poznasz dopiero przy wykluciu."),
     ("CHEST", "Skrzynia", "Okuta skrzynia kupiona za kryształy z regularnych treningów. Zawsze kryje surowce swojej jakości, a czasem także przedmiot wyposażenia."),
 ]
+
+# ------------------------------------------------------------------------------------------------
+#  PETY (rozdz. 13.6) - 9 gatunków: (id, nazwa, specjalizacja, opis fantasy). Premie w fitrpg_rpg_balans.PET_BONUS.
+# ------------------------------------------------------------------------------------------------
+PETS = [
+    ("P01", "Kot", "unik i krytyk", "Cichy łowca, który znika w cieniu, zanim przeciwnik zdąży mrugnąć. Uczy swojego wojownika czekać na właściwą chwilę."),
+    ("P02", "Pies", "obrona i równowaga", "Wierny strażnik, który nie odstąpi na krok. Jego czujność sprawia, że żaden cios nie spada niespodziewanie."),
+    ("P03", "Koń", "mobilność", "Rącze zwierzę z dalekich stepów. Kto biega u jego boku, sam staje się szybszy i trudniejszy do trafienia."),
+    ("P04", "Małpa", "tempo i zręczność", "Psotny akrobata z dżungli południa. Pokazuje, jak uderzać szybko i odskakiwać, zanim padnie odpowiedź."),
+    ("P05", "Goryl", "siła", "Władca górskich lasów o pięściach jak głazy. Daje ogromną siłę, choć nie lubi uników."),
+    ("P06", "Niedźwiedź", "wytrzymałość", "Potężny opiekun leśnych ostępów. Przy nim wojownik wytrzymuje więcej, a tarcza trzyma pewniej."),
+    ("P07", "Troll", "ciężka obrona", "Kamiennoskóry stwór spod mostów północy. Twardy jak skała i równie niespieszny."),
+    ("P08", "Gryf", "atak precyzyjny", "Pół orzeł, pół lew. Z wysoka wypatruje słabego punktu i spada na niego jak błyskawica."),
+    ("P09", "Smok", "wszechstronność", "Młody smok z wygasłego wulkanu. Wszystkiego po trochu: siła, żywotność, ogień - ale w żadnej dziedzinie nie jest najlepszy."),
+]
