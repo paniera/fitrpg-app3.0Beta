@@ -36,8 +36,8 @@ function charSvg(layers) {
 /* ---------------- RPG: wejście, podstrony ---------------- */
 function rpgNav() {
   const t = (k, icn, label) => `<button data-rs="${k}" class="${(S.rsub || "char") === k ? "on" : ""}">${ic(icn, 18)}${label}</button>`;
-  return `<div class="rnav" id="rnav">${t("char", "rpg", "Postać")}${t("dungeons", "swords", "Dungeony")}${t("smith", "hammer", "Kowal")}${t("merchant", "shop", "Handlarz")}${t("collection", "book", "Kolekcja")}</div>
-    <div class="rsoon muted small">${ic("enchant", 14)}Zaklinacz · ${ic("paw", 14)}Pety · ${ic("tree", 14)}Drzewko · ${ic("duel", 14)}Pojedynki - w kolejnych wersjach beta</div>`;
+  return `<div class="rnav" id="rnav">${t("char", "rpg", "Postać")}${t("dungeons", "swords", "Dungeony")}${t("smith", "hammer", "Kowal")}${t("ench", "enchant", "Zaklinacz")}${t("merchant", "shop", "Handlarz")}${t("collection", "book", "Kolekcja")}</div>
+    <div class="rsoon muted small"><span>${ic("paw", 14)}Pety ·</span><span>${ic("tree", 14)}Drzewko ·</span><span>${ic("duel", 14)}Pojedynki</span><span>- w kolejnych wersjach beta</span></div>`;
 }
 /* v3.0 Beta 1.0.1: zakładki RPG obsługuje jeden stały odbiornik kliknięć na całym dokumencie - nie zależy
    od tego, czy podstrona narysowała się bez błędu, i nie da się go „zgubić” przy przerysowaniu ekranu.
@@ -61,7 +61,7 @@ function renderRPG() {
     const sub = getRun() ? "dungeons" : (S.rsub || "char");
     S.rsub = sub;
     if (sub === "dungeons") { renderDungeons(); main().insertAdjacentHTML("afterbegin", rpgNav()); return; }
-    ({ char: renderRpgChar, smith: renderSmith, merchant: renderMerchant, collection: renderCollection })[sub]();
+    ({ char: renderRpgChar, smith: renderSmith, ench: renderEnch, merchant: renderMerchant, collection: renderCollection })[sub]();
     rpgFirstEntry(sub);
   } catch (e) {                                       // podstrona się nie narysowała - zakładki nadal działają
     console.error("RPG", e);
@@ -71,7 +71,7 @@ function renderRPG() {
 /* Rozdz. 1.5: przy pierwszym wejściu - informacja o warstwie RPG i cofaniu wpisów (można wyłączyć na stałe),
    krótkie wprowadzenie do pominięcia. Wersja Beta: okienko „Funkcja eksperymentalna” przy każdej nowej podstronie. */
 function rpgFirstEntry(sub) {
-  const labels = { char: "RPG - postać i ekwipunek", smith: "Kowal", merchant: "Handlarz", collection: "Kolekcja" };
+  const labels = { char: "RPG - postać i ekwipunek", smith: "Kowal", ench: "Zaklinacz", merchant: "Handlarz", collection: "Kolekcja" };
   betaInfo("rpg_" + sub, labels[sub] || "RPG", () => {
     if (sub !== "char" || RPG.infoShown) return;
     const st = RPG.st || call("rpg_state");
@@ -91,7 +91,7 @@ function rpgFirstEntry(sub) {
 }
 function rpgTutorial() {
   const steps = [["rpg", "Postać i ekwipunek", "Postać ma 10 miejsc na wyposażenie: zbroję (5 części), broń w prawej i lewej ręce, naszyjnik i dwa pierścienie. Dotknij pustego miejsca, żeby zobaczyć pasujące przedmioty, albo przedmiotu - żeby go założyć, zdjąć lub porównać."],
-                 ["coin", "Monety i łup", "Każdy trening daje monety (1 za ok. 12 XP z serii). Zadania dają monety i surowce, a ukończony dungeon - monety, surowce i szansę na wyposażenie, skarb, Uranit lub jajko. Pierwszy dungeon od teraz daje jajko na pewno."],
+                 ["coin", "Monety i łup", "Każdy trening daje monety (1 za ok. 12 XP z serii). Zadania dają monety i surowce, a ukończony dungeon - monety, surowce i szansę na wyposażenie, skarb, Uranit, Magiczną Esencję lub jajko. Pierwszy dungeon od teraz daje jajko na pewno."],
                  ["shop", "Handlarz i kolekcja", "Handlarz codziennie o północy ma 8 nowych towarów i skupuje wszystko z ekwipunku. Kolekcja pokazuje każdy przedmiot gry w 6 jakościach i 11 poziomach - zdobyte w kolorze, pozostałe w szarości."]];
   let k = 0;
   const show = () => {
@@ -178,6 +178,9 @@ function itemSheet(key, wantSlot = "") {
   const egg = x.egg ? `<div class="card small">Cel wyklucia: <b>${esc(x.egg.goal)}</b> · postęp ${x.egg.progress} / ${x.egg.target}
       <div class="pbar"><i style="width:${Math.min(100, 100 * x.egg.progress / x.egg.target)}%"></i></div>
       <div class="muted">Liczą się tylko treningi po zdobyciu jajka. Wyklucie peta - w kolejnej wersji beta.</div></div>` : "";
+  const scr = x.scroll ? `<div class="card small"><div class="${x.scroll.neg ? "neg" : "pos"}">${ic("sparkle", 12)}<b>${esc(x.scroll.text)}</b></div>
+      <div class="muted">Z przedmiotu: ${esc(x.scroll.src)} · można nałożyć na przedmiot jakości ${esc(x.scroll.qmax)} albo niższej.</div>
+      <div class="muted">Pasuje do: ${esc(x.scroll.fits)}.</div></div>` : "";
   let acts = "";
   if (x.kind === "item" && x.equipable) {
     if (x.equipped) acts += `<button id="iun">Zdejmij</button>`;
@@ -188,12 +191,11 @@ function itemSheet(key, wantSlot = "") {
       <h2 style="color:${x.qcolor}">${esc(x.name)}${x.kind === "stack" && x.n > 1 ? ` <span class="muted">×${x.n}</span>` : ""}</h2>
       <div class="small"><b style="color:${x.qcolor}">${x.qsym} · ${esc(x.qname)}</b>${x.kind === "item" && x.equipable ? ` · poziom ${x.lvl}/10` : ""}${x.equipped ? ` · <span class="pos">założone</span>` : ""}</div>
       <div class="muted small">${esc(x.head)}</div></div></div>
-    ${lines ? `<div class="card">${lines}</div>` : ""}${set}${cmp}${egg}
+    ${lines ? `<div class="card">${lines}</div>` : ""}${set}${cmp}${egg}${scr}
     <div class="lore small">${esc(x.desc)}</div>
     <div class="muted small">Wartość u handlarza: ${monet(x.value)}${x.kind === "stack" ? " za sztukę" : ""}${x.origin ? ` · pochodzenie: ${esc(x.origin)}` : ""}</div>
     ${acts ? `<div class="btns">${acts}</div>` : ""}
-    <div class="btns">${x.equipable ? `<button id="iup">${ic("hammer", 15)}Ulepsz</button><button disabled title="w kolejnej becie">${ic("enchant", 15)}Zaklnij</button>` : ""}<button id="icol">${ic("book", 15)}Pokaż w kolekcji</button></div>
-    ${x.equipable ? `<div class="muted small">Zaklinacz pojawi się w kolejnej wersji beta.</div>` : ""}
+    <div class="btns">${x.equipable ? `<button id="iup">${ic("hammer", 15)}Ulepsz</button>` : ""}${x.enchantable ? `<button id="ien">${ic("enchant", 15)}Zaklnij</button>` : ""}${x.scroll ? `<button id="isc">${ic("enchant", 15)}Nałóż u zaklinacza</button>` : ""}<button id="icol">${ic("book", 15)}Pokaż w kolekcji</button></div>
     <div class="btns"><button id="ix">Zamknij</button></div>`, s => {
     $("#ix", s).onclick = closeSheet;
     s.querySelectorAll("[data-eq]").forEach(b => (b.onclick = () => {
@@ -204,6 +206,8 @@ function itemSheet(key, wantSlot = "") {
     if ($("#iun", s)) $("#iun", s).onclick = () => { call("rpg_unequip", x.equipped); FX.play("equip"); closeSheet(); render(); };
     $("#icol", s).onclick = () => { closeSheet(); S.rsub = "collection"; render(); defSheet(x.def_id, x.q, x.lvl || 0); };
     if ($("#iup", s)) $("#iup", s).onclick = () => smithSheet(key);
+    if ($("#ien", s)) $("#ien", s).onclick = () => enchSheet(key, 1);
+    if ($("#isc", s)) $("#isc", s).onclick = () => scrollSheet(key);
   });
 }
 function sourcesSheet() {
@@ -513,4 +517,211 @@ function smithMatSheet(key, k) {
         }), false);
     };
   });
+}
+
+/* ---------------- ZAKLINACZ (v3.0 Beta 1.2, rozdz. 14) ----------------
+   Losowanie, zakresy, koszty i zapis liczy rdzeń (fitrpg_rpg_enchanting.py) - tu wyświetlanie, potwierdzenie
+   i animacja (krąg runiczny, zaklęcia pojawiające się po kolei). Każda czynność: podgląd z kosztem → potwierdzenie →
+   zapis → dopiero po potwierdzonym zapisie animacja i wynik. Nieudany zapis wycofuje czynność (nic nie zużyte). */
+const essW = n => plW(n, "esencja", "esencje", "esencji");
+function enchRows(rows, empty = "Brak zaklęć.") {
+  return rows && rows.length ? rows.map(r => `<div class="small erow ${r.neg ? "neg" : "pos"}">${ic("sparkle", 12)}${esc(r.text)}</div>`).join("")
+    : `<div class="small muted">${esc(empty)}</div>`;
+}
+function enchCost(x) {
+  return `<div class="row small sline ${x.ess_ok ? "" : "miss"}">${itemIcon("special_ESSENCE", 4, { nosym: true, cls: "tiny" })}<span class="grow">Magiczna Esencja</span><b>${x.ess_have} / ${x.k || 1}</b></div>
+    <div class="row small sline ${x.coins_ok ? "" : "miss"}"><span class="tinyc">${ic("coin", 18)}</span><span class="grow">Monety</span><b>${x.coins_have} / ${x.coins}</b></div>`;
+}
+function renderEnch() {
+  const k = call("rpg_ench"), seg = RPG.etab || "eq";
+  rpgIcons([...k.items.map(e => e.def_id), "special_ESSENCE", "special_SCROLL"]);
+  const conf = k.conflicts.map(c => `<div class="card small lockwhy">${ic("info", 14)}Po połączeniu danych z drugim telefonem: ${esc(c.text)}
+      <div class="btns"><button data-eack="${esc(c.id)}">Rozumiem</button></div></div>`).join("");
+  const eq = k.items.map(e => `<div class="item tap" data-en="${esc(e.key)}">${itemIcon(e.def_id, e.q, { lvl: e.lvl, ench: e.ench })}
+      <div class="nm"><b>${esc(e.name)}</b><span class="muted small blk">${esc(e.qname)} · poziom ${e.lvl}${e.equipped ? " · założone" : ""}</span>
+      <div class="ench-list">${enchRows(e.rows, "bez zaklęć")}</div></div><span class="muted">›</span></div>`).join("")
+    || `<div class="item muted">Nie masz jeszcze wyposażenia. Zdobywaj je w dungeonach albo kup u handlarza.</div>`;
+  const sc = k.scrolls.map(e => `<div class="item tap" data-sc="${esc(e.key)}">${itemIcon(e.def_id, e.q)}
+      <div class="nm"><b class="${e.scroll.neg ? "neg" : "pos"}">${esc(e.scroll.text)}</b><span class="muted small blk">Magiczny Zwój · ${esc(e.qname)}</span>
+      <span class="small blk ${e.targets ? "pos" : "muted"}">${e.targets ? `pasuje do ${e.targets} ${e.targets === 1 ? "przedmiotu" : "przedmiotów"}` : "nie pasuje do żadnego Twojego przedmiotu"}</span></div><span class="muted">›</span></div>`).join("")
+    || `<div class="item muted">Nie masz zwojów. Zwój powstaje, gdy wyciągniesz zaklęcie z przedmiotu (wyposażenie → przedmiot z zaklęciem → „Wyciągnij do zwoju”).</div>`;
+  main().innerHTML = rpgNav() + `
+  <div class="rtop"><span class="coins">${ic("coin", 20)}<b>${k.coins}</b> ${monetW(k.coins)}</span>
+    <span class="coins">${itemIcon("special_ESSENCE", 4, { nosym: true, cls: "tiny" })}<b class="ess">${k.essences}</b> ${essW(k.essences)}</span></div>
+  ${conf}
+  <div class="seg"><button data-es="eq" class="${seg === "eq" ? "on" : ""}">Wyposażenie</button><button data-es="sc" class="${seg === "sc" ? "on" : ""}">Zwoje${k.scrolls.length ? ` (${k.scrolls.length})` : ""}</button></div>
+  ${seg === "eq" ? `<div class="list">${eq}</div>
+    <div class="muted small" style="padding:6px">Przelosowanie: 1-5 Magicznych Esencji + 50 monet × jakość × liczba esencji. Nowe losowanie zastępuje wszystkie zaklęcia: 0 zaklęć (5%), 1 (70%), 2 (20%) albo 3 (5%), każde może być ujemne (25%). Więcej esencji = wyższe wartości zaklęć dodatnich. Wartości zależą od jakości przedmiotu, nie od poziomu. Esencje wypadają w dungeonach (od Bety 1.2 w każdym, częściej w trudniejszych).</div>`
+  : `<div class="list">${sc}</div>
+    <div class="muted small" style="padding:6px">Nałożenie zwoju: 1 esencja + 100 monet × jakość przedmiotu. Zwój pasuje tylko do przedmiotów, które mogą mieć to zaklęcie, i o jakości nie wyższej niż jakość zwoju. Zaklęcie zachowuje dokładną wartość.</div>`}`;
+  main().onclick = e => {
+    const t = e.target.closest("[data-es]");
+    if (t) { RPG.etab = t.dataset.es; return renderEnch(); }
+    const a = e.target.closest("[data-eack]");
+    if (a) { call("rpg_ench_ack", a.dataset.eack); return renderEnch(); }
+    const en = e.target.closest("[data-en]");
+    if (en) return enchSheet(en.dataset.en, 1);
+    const s = e.target.closest("[data-sc]");
+    if (s) return scrollSheet(s.dataset.sc);
+  };
+}
+function enchSheet(iid, k) {
+  const x = call("rpg_ench_item", iid, k);
+  if (!x.ok) return toast(x.error, 4000);
+  rpgIcons([x.def_id, "special_ESSENCE"]);
+  const token = smithToken();
+  const kp = [1, 2, 3, 4, 5].map(n => `<button data-k="${n}" class="${n === x.k ? "on" : ""}${n > x.ess_have ? " short" : ""}" aria-label="${n} ${essW(n)}">${n}</button>`).join("");
+  const pw = ["Niska", "Średnia", "Wysoka", "Maks."].map((l, i) => `<div><b>${x.power[i]}%</b><span>${l}</span></div>`).join("");
+  sheet(`<div class="ihead">${itemIcon(x.def_id, x.q, { lvl: x.lvl, ench: x.rows.length, cls: "big" })}<div class="grow"><h2 style="color:${x.qcolor}">${esc(x.name)}</h2>
+      <div class="small"><b style="color:${x.qcolor}">${x.qsym} · ${esc(x.qname)}</b> · poziom ${x.lvl}/10${x.equipped ? ` · <span class="pos">założone</span>` : ""}</div><div class="muted small">${esc(x.head)}</div></div></div>
+    <div class="card"><b class="small">Obecne zaklęcia (${x.rows.length}/3)</b><div class="ench-list">${enchRows(x.rows)}</div></div>
+    <div class="card"><b>${ic("enchant", 16)}Przelosuj zaklęcia</b>
+      <div class="small muted" style="margin-top:4px">Ile esencji użyć? (masz ${x.ess_have})</div>
+      <div class="kpick">${kp}</div>
+      <div class="small muted">Moc rzutu zaklęć dodatnich (esencje: ${x.k}):</div><div class="power">${pw}</div>
+      <div class="small muted" style="margin:6px 0 2px">Koszt (masz / potrzeba)</div>${enchCost(x)}</div>
+    <div class="small lockwhy">${ic("info", 14)}Wszystkie obecne zaklęcia zostaną zastąpione nowym losowaniem - także jeśli wypadnie 0 zaklęć (5%). Każde nowe zaklęcie może być ujemne (25%). Tego nie da się cofnąć.</div>
+    <details class="small pool"><summary>Możliwe zaklęcia dla jakości ${x.qsym} (${x.pool.length})</summary>${x.pool.map(p => `<div>${esc(p.label)}: <span class="pos">${esc(p.pos[0])} do ${esc(p.pos[1])}</span> · <span class="neg">ujemne ${esc(p.neg[0])} do ${esc(p.neg[1])}</span></div>`).join("")}</details>
+    <div class="muted small">Zaklinanie blokuje cofnięcie wpisów, z których pochodzą przedmiot i zużyte esencje.</div>
+    ${!x.can ? `<div class="small neg" style="margin-top:6px">${esc(x.why)}</div>` : ""}
+    <div class="btns"><button id="e0">Zamknij</button>${x.rows.length ? `<button id="e2">Wyciągnij do zwoju</button>` : ""}<button class="primary" id="e1" ${x.can ? "" : "disabled"}>${ic("enchant", 15)}Przelosuj</button></div>`, s => {
+    s.querySelectorAll("[data-k]").forEach(b => (b.onclick = () => enchSheet(iid, +b.dataset.k)));
+    $("#e0", s).onclick = () => { closeSheet(); render(); };
+    if ($("#e2", s)) $("#e2", s).onclick = () => extractSheet(iid, 0);
+    $("#e1", s).onclick = () => {
+      if (!x.can) return;
+      confirmSheet("Przelosować zaklęcia?", `${x.name} (${x.qname})\n\nZużyjesz:\n• Magiczna Esencja ×${x.k}\n• ${monet(x.coins)}\n\n${x.rows.length ? `Obecne zaklęcia (${x.rows.length}) znikną. ` : ""}Może wypaść 0 zaklęć albo zaklęcie ujemne.`, "Przelosuj", () =>
+        enchRun(() => call("rpg_ench_reroll", iid, x.k, token, JSON.stringify(x.frm)), r => enchDone(r)), false);
+    };
+  });
+}
+function extractSheet(iid, idx) {
+  const x = call("rpg_ench_extract", iid, idx);
+  if (!x.ok) return toast(x.error, 4000);
+  const token = smithToken();
+  sheet(`<h2>${ic("enchant", 22)}Wyciągnij zaklęcie do zwoju</h2>
+    <div class="ihead">${itemIcon(x.def_id, x.q, { ench: x.rows.length })}<div class="grow"><b style="color:${x.qcolor}">${esc(x.name)}</b><div class="small"><b style="color:${x.qcolor}">${x.qsym} · ${esc(x.qname)}</b></div></div></div>
+    <div class="small muted" style="margin:6px 0 2px">Które zaklęcie przenieść do zwoju?</div>
+    ${x.rows.map(r => `<button class="epick${r.i === x.idx ? " on" : ""}" data-i="${r.i}"><span class="dot"></span><span class="${r.neg ? "neg" : "pos"}">${esc(r.text)}</span></button>`).join("")}
+    <div class="dangerbox small">${ic("lock", 14)}<b>Przedmiot zostanie zniszczony</b> - zniknie na zawsze${x.equipped ? " (także z postaci - jest założony)" : ""}, razem z pozostałymi zaklęciami i poziomem. Teraz jest wart ${monet(x.value)} u handlarza. Powstanie jeden Magiczny Zwój z wybranym zaklęciem - o dokładnie tej wartości i znaku.</div>
+    <div class="card"><div class="small muted" style="margin-bottom:2px">Koszt (masz / potrzeba)</div>${enchCost(x)}</div>
+    ${!x.can ? `<div class="small neg">${esc(x.why)}</div>` : ""}
+    <div class="btns"><button id="x0">Wróć</button><button class="danger" id="x1" ${x.can ? "" : "disabled"}>Zniszcz i wyciągnij</button></div>`, s => {
+    s.querySelectorAll("[data-i]").forEach(b => (b.onclick = () => extractSheet(iid, +b.dataset.i)));
+    $("#x0", s).onclick = () => enchSheet(iid, 1);
+    $("#x1", s).onclick = () => {
+      if (!x.can) return;
+      confirmSheet("Zniszczyć przedmiot?", `${x.name} (${x.qname}) zostanie zniszczony.\n\nZwój: ${x.pick}\n\nZużyjesz:\n• Magiczna Esencja ×1\n• ${monet(x.coins)}\n\nTego nie da się cofnąć.`, "Zniszcz i wyciągnij", () =>
+        enchRun(() => call("rpg_ench_extract_do", iid, x.idx, token, JSON.stringify(x.frm)), r => enchDone(r)), true);
+    };
+  });
+}
+function scrollSheet(sid) {
+  const x = call("rpg_ench_scroll", sid);
+  if (!x.ok) return toast(x.error, 4000);
+  rpgIcons(["special_SCROLL", ...x.targets.map(t => t.def_id)]);
+  sheet(`<div class="ihead">${itemIcon("special_SCROLL", x.q, { cls: "big" })}<div class="grow"><h2 class="${x.scroll.neg ? "neg" : "pos"}">${esc(x.scroll.text)}</h2>
+      <div class="small"><b style="color:${x.qcolor}">Magiczny Zwój · ${x.qsym} · ${esc(x.qname)}</b></div><div class="muted small">Z przedmiotu: ${esc(x.scroll.src)}</div></div></div>
+    <div class="muted small">Pasuje do: ${esc(x.scroll.fits)} - jakości ${esc(x.scroll.qmax)} albo niższej. Nałożenie: 1 esencja (masz ${x.essences}) + 100 monet × jakość przedmiotu.</div>
+    <div class="small muted" style="margin:8px 0 2px">Wybierz przedmiot</div>
+    <div class="list">${x.targets.map(t => `<div class="item ${t.why ? "dim" : "tap"}"${t.why ? "" : ` data-tg="${esc(t.key)}"`}>${itemIcon(t.def_id, t.q, { lvl: t.lvl, ench: t.ench })}
+      <div class="nm"><b>${esc(t.name)}</b><span class="muted small blk">${esc(t.qname)}${t.equipped ? " · założone" : ""} · zaklęcia ${t.ench}/3</span>${t.why ? `<span class="small blk neg">${esc(t.why)}</span>` : ""}</div>${t.why ? "" : `<span class="muted">›</span>`}</div>`).join("")
+      || `<div class="item muted">Nie masz wyposażenia.</div>`}</div>
+    <div class="btns"><button id="w0">Zamknij</button></div>`, s => {
+    $("#w0", s).onclick = () => { closeSheet(); render(); };
+    s.querySelectorAll("[data-tg]").forEach(b => (b.onclick = () => applySheet(sid, b.dataset.tg, -2)));
+  });
+}
+function applySheet(sid, iid, rep) {
+  let x = call("rpg_ench_apply", sid, iid, rep < -1 ? -1 : rep);
+  if (!x.ok) return toast(x.error, 4000);
+  if (rep < -1 && x.same != null) x = call("rpg_ench_apply", sid, iid, x.same);   // ten sam rodzaj - tylko zastąpienie
+  const token = smithToken(), full = x.rows.length >= 3;
+  const canAdd = !full && x.same == null;
+  const opts = (canAdd ? `<button class="epick new${x.replace === -1 ? " on" : ""}" data-r="-1"><span class="dot"></span><span>Dodaj jako nowe zaklęcie (${x.rows.length + 1}/3)</span></button>` : "") +
+    x.rows.map(r => `<button class="epick${x.replace === r.i ? " on" : ""}" data-r="${r.i}" ${x.same != null && r.i !== x.same ? "disabled" : ""}><span class="dot"></span><span>Zastąp: <span class="${r.neg ? "neg" : "pos"}">${esc(r.text)}</span></span></button>`).join("");
+  const chosen = x.replace >= 0 || canAdd;
+  sheet(`<h2>${ic("enchant", 22)}Nałóż zwój</h2>
+    <div class="small">Zwój: <b class="${x.sc.neg ? "neg" : "pos"}">${esc(x.sc.text)}</b> <span class="muted">(${esc(x.sc.qmax)})</span></div>
+    <div class="ihead">${itemIcon(x.def_id, x.q, { lvl: x.lvl, ench: x.rows.length })}<div class="grow"><b style="color:${x.qcolor}">${esc(x.name)}</b><div class="small"><b style="color:${x.qcolor}">${x.qsym} · ${esc(x.qname)}</b> · zaklęcia ${x.rows.length}/3</div></div></div>
+    <div class="small muted" style="margin:6px 0 2px">${x.same != null ? "Przedmiot ma już zaklęcie tego rodzaju - zwój może zastąpić tylko je:" : full ? "Przedmiot ma 3 zaklęcia - wybierz, które zastąpić:" : x.rows.length ? "Dodaj zaklęcie albo świadomie zastąp istniejące:" : "Zaklęcie zostanie dodane:"}</div>
+    ${opts}
+    ${chosen ? `<div class="card"><b class="small">Po nałożeniu</b><div class="ench-list">${enchRows(x.after)}</div></div>` : ""}
+    <div class="card"><div class="small muted" style="margin-bottom:2px">Koszt (masz / potrzeba)</div>${enchCost(x)}</div>
+    <div class="muted small">Zwój zostanie zużyty.${x.replace >= 0 ? " Zastąpione zaklęcie znika na zawsze." : ""}</div>
+    ${!x.can ? `<div class="small neg" style="margin-top:6px">${esc(x.why)}</div>` : ""}
+    <div class="btns"><button id="a0">Wróć</button><button class="primary" id="a1" ${x.can ? "" : "disabled"}>${ic("enchant", 15)}Nałóż</button></div>`, s => {
+    s.querySelectorAll("[data-r]").forEach(b => (b.onclick = () => applySheet(sid, iid, +b.dataset.r)));
+    $("#a0", s).onclick = () => scrollSheet(sid);
+    $("#a1", s).onclick = () => {
+      if (!x.can) return;
+      const old = x.replace >= 0 ? `Zastąpione zaklęcie: ${x.rows[x.replace].text}\n` : "";
+      confirmSheet("Nałożyć zwój?", `${x.name} (${x.qname})\n\n${old}Nowe zaklęcie: ${x.sc.text}\n\nZużyjesz:\n• Magiczny Zwój\n• Magiczna Esencja ×1\n• ${monet(x.coins)}`, "Nałóż", () =>
+        enchRun(() => call("rpg_ench_apply_do", sid, iid, x.replace, token, JSON.stringify(x.frm)), r => enchDone(r)), false);
+    };
+  });
+}
+async function enchRun(doCall, done) {
+  S.saveFailed = false;
+  const r = doCall();
+  if (!r.ok) return toast(r.error, 4500);
+  try { await S.saving; } catch (e) { S.saveFailed = true; }
+  if (S.saveFailed) {                                  // zapis w pamięci telefonu nieudany - wycofanie (nic nie zużyte)
+    call("rpg_ench_rollback", r.id);
+    return infoSheet("Nie udało się zapisać", "Czynność u zaklinacza została anulowana - nic nie zostało zużyte. Spróbuj ponownie albo pobierz kopię danych (Ustawienia → Kopie zapasowe).");
+  }
+  enchAnim(r.anim || r.def_id, () => done(r));
+}
+/* Krąg runiczny i unoszący się przedmiot (ok. 1,1 s) - z ustawieniem „Animacje RPG” wyłączonym wynik jest od razu. */
+function enchAnim(defId, then) {
+  if (!smithAnimOK()) return then();
+  rpgIcons([defId]);
+  const pt = (r, a) => `${(100 + r * Math.cos(a)).toFixed(1)},${(100 + r * Math.sin(a)).toFixed(1)}`;
+  const runes = Array.from({ length: 8 }, (_, i) => {
+    const a = i * Math.PI / 4, [x, y] = pt(78, a).split(",").map(Number);
+    return `<polygon points="${x},${y - 6} ${x + 5},${y} ${x},${y + 6} ${x - 5},${y}" fill="${i % 2 ? "#5ccfee" : "#c79bff"}"/>`;
+  }).join("");
+  const tri = off => [0, 1, 2].map(j => pt(56, off + j * 2 * Math.PI / 3)).join(" ");
+  sheet(`<div class="altar" aria-label="Zaklinacz pracuje"><svg viewBox="0 0 200 200" aria-hidden="true">
+      <g class="glow"><circle cx="100" cy="100" r="78" fill="none" stroke="#a65cff" stroke-width="3" opacity=".75"/>
+        <circle cx="100" cy="100" r="64" fill="none" stroke="#5ccfee" stroke-width="1.5" stroke-dasharray="6 5"/></g>
+      <g class="ring">${runes}</g>
+      <g class="ring2"><polygon points="${tri(-Math.PI / 2)}" fill="none" stroke="#c79bff" stroke-width="2"/><polygon points="${tri(Math.PI / 2)}" fill="none" stroke="#c79bff" stroke-width="2"/></g>
+      <g transform="translate(70,70) scale(.94)"><g class="lift">${lowPoly(RPG.icons[defId] || [])}</g></g>
+    </svg><div class="muted small">Zaklinacz pracuje…</div></div>`);
+  FX.play("magic"); FX.vibrate(10);
+  const svg = $("#sheet .altar svg");
+  setTimeout(() => { if (svg) { const b = svg.getBoundingClientRect(); FX.burst("magic", { x: b.left + b.width / 2, y: b.top + b.height / 2 }); } }, 650);
+  setTimeout(then, 1150);
+}
+function enchDone(r) {
+  const anim = smithAnimOK(), d0 = 150, step = 450;
+  if (r.op === "extract") {
+    sheet(`<h2>${ic("enchant", 22)}Powstał Magiczny Zwój</h2>
+      <div class="ihead">${itemIcon("special_SCROLL", r.q, { cls: "big upq" })}<div class="grow"><b class="${r.scroll.neg ? "neg" : "pos"}">${esc(r.scroll.text)}</b>
+        <div class="small"><b style="color:${r.qcolor}">${r.qsym} · ${esc(r.qname)}</b></div><div class="muted small">${esc(r.src)} - zniszczony.</div></div></div>
+      <div class="muted small">Zwój możesz nałożyć na: ${esc(r.scroll.fits)} - jakości ${esc(r.scroll.qmax)} albo niższej.</div>
+      <div class="btns"><button id="d0">Zamknij</button><button class="primary" id="d1">${ic("enchant", 15)}Pokaż zwój</button></div>`, s => {
+      $("#d0", s).onclick = () => { closeSheet(); render(); };
+      $("#d1", s).onclick = () => { render(); scrollSheet(r.key); };
+    });
+    FX.play(r.scroll.neg ? "runeBad" : "runeGood"); FX.vibrate([20, 40, 20]);
+    return;
+  }
+  const zero = !r.rows.length;
+  const rows = zero ? `<div class="small muted">Losowanie dało 0 zaklęć - przedmiot nie ma teraz zaklęć.</div>`
+    : r.rows.map((x, i) => `<div class="small erow ${x.neg ? "neg" : "pos"}${anim ? ` eappear ${x.neg ? "neg" : "pos"}` : ""}" style="animation-delay:${d0 + i * step}ms,${d0 + i * step}ms">${ic("sparkle", 12)}${esc(x.text)}</div>`).join("");
+  sheet(`<h2>${ic("enchant", 22)}${r.op === "apply" ? "Nałożono zwój" : zero ? "Brak zaklęć" : "Zaklęto!"}</h2>
+    <div class="ihead${zero && anim ? " efade" : ""}">${itemIcon(r.def_id, r.q, { ench: r.rows.length, cls: "big" })}<div class="grow"><b style="color:${r.qcolor}">${esc(r.name)}</b>
+      <div class="small"><b style="color:${r.qcolor}">${r.qsym} · ${esc(r.qname)}</b>${r.op === "reroll" ? ` · użyto ${r.k} ${essW(r.k)}` : ""}</div></div></div>
+    <div class="card"><b class="small">Zaklęcia teraz (${r.rows.length}/3)</b><div class="ench-list">${rows}</div></div>
+    ${r.frm && r.frm.length ? `<div class="card muted"><b class="small">Poprzednio</b><div class="ench-list">${enchRows(r.frm)}</div></div>` : ""}
+    <div class="btns"><button id="d0">Zamknij</button><button class="primary" id="d1">${ic("enchant", 15)}Dalej u zaklinacza</button></div>`, s => {
+    $("#d0", s).onclick = () => { closeSheet(); render(); };
+    $("#d1", s).onclick = () => { render(); enchSheet(r.key, 1); };
+  });
+  if (zero) FX.play("fizzle");
+  else if (anim) r.rows.forEach((x, i) => setTimeout(() => FX.play(x.neg ? "runeBad" : "runeGood"), d0 + i * step));
+  else FX.play(r.rows.some(x => !x.neg) ? "runeGood" : "runeBad");
+  FX.vibrate([20, 40, 20]);
 }

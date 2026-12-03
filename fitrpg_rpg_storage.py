@@ -8,7 +8,9 @@ Dane RPG są w osobnym obiekcie data["rpg"] - dotychczasowe pola profilu (histor
              egzemplarze przedmiotów, wkład w wyklucie jajek; id = "rw:" + eid wpisu (idempotencja),
   reverse  - cofnięcie nagrody (wpis cofnięty w historii, nagrody nietknięte),
   sale     - sprzedaż u handlarza (egzemplarz albo część stosu) -> nowa partia monet,
-  buy      - zakup u handlarza (monety z partii FIFO) -> egzemplarz albo partia surowca.
+  buy      - zakup u handlarza (monety z partii FIFO) -> egzemplarz albo partia surowca,
+  upgrade  - kowal (Beta 1.1): poziom / jakość egzemplarza, przemiana surowca,
+  enchant  - zaklinacz (Beta 1.2): przelosowanie zaklęć, wyciągnięcie zaklęcia do zwoju, nałożenie zwoju.
 Stan (ekwipunek, saldo, partie, odkrycia kolekcji, blokady cofania) jest wyliczany z dziennika - zawsze tak samo, także
 po połączeniu danych z dwóch telefonów (suma zdarzeń po id). Wyposażenie postaci i wygląd to małe stany z czasem zmiany
 (nowsza zmiana wygrywa przy łączeniu).
@@ -111,9 +113,10 @@ def _rebuild(rpg):
     Ulepszenia u kowala są stosowane tylko, gdy przedmiot jest wtedy w stanie „sprzed” ulepszenia i wszystkie
     składniki są dostępne - inaczej trafiają do konfliktów (składniki nie są zużyte)."""
     items, lots, rewards, reversed_, discovered = {}, {}, {}, set(), set()
-    debt, sales, buys, upgrades, rev_conf = 0, [], [], [], []
+    debt, sales, buys, upgrades, enchants, rev_conf = 0, [], [], [], [], []
     events = sorted(rpg.get("events", []), key=_ev_key)
-    used_iids = {e.get("iid") for e in events if e.get("t") in ("sale", "upgrade") and e.get("iid")}
+    used_iids = {x for e in events if e.get("t") in ("sale", "upgrade", "enchant")
+                 for x in (e.get("iid"), e.get("scroll")) if isinstance(x, str) and x}
     for o, e in enumerate(events):
         t = e.get("t")
         if t == "reward":
@@ -149,6 +152,9 @@ def _rebuild(rpg):
         elif t == "upgrade":
             ok, why = _apply_upgrade(e, o, items, lots, debt, discovered)
             upgrades.append(dict(e, ok=ok, why=why))
+        elif t == "enchant":
+            ok, why = _apply_enchant(e, o, items, lots, debt, discovered)
+            enchants.append(dict(e, ok=ok, why=why))
         elif t == "sale":
             ok = False
             if e.get("iid"):
@@ -195,7 +201,8 @@ def _rebuild(rpg):
             eq[slot] = iid
     return dict(items=items, lots=lots, rewards=rewards, reversed=reversed_, discovered=discovered, coins=coins,
                 debt=debt, sales=sales, buys=buys, equipment=eq, upgrades=upgrades,
-                upgrade_conflicts=[u for u in upgrades if not u["ok"]], reverse_conflicts=rev_conf)
+                upgrade_conflicts=[u for u in upgrades if not u["ok"]], reverse_conflicts=rev_conf,
+                enchants=enchants, enchant_conflicts=[x for x in enchants if not x["ok"]])
 
 
 def _avail(lots, kind, def_=None, q=None):
@@ -252,6 +259,88 @@ def _apply_upgrade(e, o, items, lots, debt, discovered):
         lots[out["lot"]] = dict(id=out["lot"], kind="stack", def_=out["def"], q=int(out["q"]), amt=int(out["n"]),
                                 rem=int(out["n"]), src=e["id"], at=e.get("at", ""), ord=o, used=[])
         discovered.add((out["def"], int(out["q"])))
+    return True, None
+
+
+ESSENCE = ("special_ESSENCE", B.ESSENCE_QUALITY)
+
+
+def ench_key(ench):
+    """Porównywalna postać listy zaklęć: [(rodzaj, wartość zaokrąglona)]."""
+    return [(x.get("e"), round(float(x.get("v", 0)), 5)) for x in (ench or [])]
+
+
+def _apply_enchant(e, o, items, lots, debt, discovered):
+    """Zaklinacz (rozdz. 14, v3.0 Beta 1.2) w przebiegu dziennika - wszystko albo nic (rozdz. 22.8).
+    reroll  - pełne przelosowanie: k esencji (1-5), wynik losowania zapisany w zdarzeniu (ziarno + zaklęcia),
+    extract - zaklęcie nr idx do Magicznego Zwoju: 1 esencja, przedmiot zniszczony (stan „consumed”), nowy zwój,
+    apply   - nałożenie zwoju: 1 esencja, zwój zużyty, zaklęcie dodane albo zastępuje wybrane.
+    Przedmiot musi mieć zaklęcia „sprzed” (zmienione na drugim telefonie = konflikt, nic nie jest zużyte)."""
+    kind, k = e.get("kind"), int(e.get("k", 1) or 0)
+    it = items.get(e.get("iid"))
+    if not it or it["state"] not in ("inventory", "equipped"):
+        return False, "przedmiotu nie ma już w ekwipunku"
+    d = I.DEFS.get(it["def"])
+    if not I.enchantable(d):
+        return False, "tego przedmiotu nie można zaklinać"
+    if ench_key(it.get("ench")) != ench_key(e.get("frm")):
+        return False, "zaklęcia tego przedmiotu zmieniły się na innym urządzeniu"
+    scroll, new = None, None
+    if kind == "reroll":
+        q = int(e.get("q", 0) or 0)
+        if not 1 <= k <= B.ENCHANT_ESSENCE_MAX or q not in B.QUALITIES or not I.enchant_valid(e.get("to"), d["id"], q):
+            return False, "nieprawidłowe zaklinanie"
+        new = e["to"]
+    elif kind == "extract":
+        out, idx = e.get("out") or {}, e.get("idx")
+        cur = it.get("ench") or []
+        if (k != 1 or not isinstance(idx, int) or not 0 <= idx < len(cur) or not isinstance(out.get("iid"), str)
+                or out["iid"] in items or ench_key([out]) != ench_key([cur[idx]])):
+            return False, "nieprawidłowe wyciągnięcie zaklęcia"
+        if int(out.get("q", 0) or 0) != int(it["q"]):
+            return False, "jakość przedmiotu zmieniła się na innym urządzeniu"
+    elif kind == "apply":
+        scroll = items.get(e.get("scroll"))
+        if not scroll or scroll["state"] != "inventory" or scroll.get("def") != "special_SCROLL" or not scroll.get("scroll"):
+            return False, "zwoju nie ma już w ekwipunku"
+        sc, cur, rep = scroll["scroll"], list(it.get("ench") or []), e.get("replace", -1)
+        if k != 1 or sc.get("e") not in I.pool_of(d) or not isinstance(rep, int):
+            return False, "nieprawidłowe nałożenie zwoju"
+        if int(it["q"]) > int(scroll["q"]):
+            return False, "jakość przedmiotu jest wyższa niż jakość zwoju"
+        others = [x for i, x in enumerate(cur) if i != rep]
+        if any(x.get("e") == sc["e"] for x in others) or not (-1 <= rep < len(cur)) or \
+                (rep == -1 and len(cur) >= B.ENCHANT_MAX):
+            return False, "nieprawidłowe nałożenie zwoju"
+        new = cur[:rep] + [dict(e=sc["e"], v=sc["v"])] + cur[rep + 1:] if rep >= 0 else cur + [dict(e=sc["e"], v=sc["v"])]
+        if ench_key(new) != ench_key(e.get("to")):
+            return False, "nieprawidłowe nałożenie zwoju"
+    else:
+        return False, "nieznany rodzaj zaklinania"
+    coins = int(e.get("coins", 0) or 0)
+    if _avail(lots, "coin") - debt < coins:
+        return False, "zabrakło monet (wydane na innym urządzeniu)"
+    if _avail(lots, "stack", *ESSENCE) < k:
+        return False, "zabrakło Magicznej Esencji (zużyta na innym urządzeniu)"
+    _consume(lots, "coin", coins, e["id"])
+    _consume(lots, "stack", k, e["id"], def_=ESSENCE[0], q=ESSENCE[1])
+    rec = dict(id=e["id"], kind="enchant", op=kind, frm=list(it.get("ench") or []), at=e.get("at", ""), k=k)
+    if kind == "extract":
+        out = e["out"]
+        rec["to"] = []
+        it["state"], it["consumedBy"] = "consumed", e["id"]
+        items[out["iid"]] = dict(iid=out["iid"], **{"def": "special_SCROLL"}, q=int(out["q"]), lvl=0, ench=[], src=e["id"],
+                                 at=e.get("at", ""), state="inventory", hist=[],
+                                 scroll=dict(e=out["e"], v=float(out["v"]), srcDef=it["def"], srcQ=int(out["q"])))
+        discovered.add(("special_SCROLL", int(out["q"])))
+    else:
+        it["ench"] = [dict(e=x["e"], v=round(float(x["v"]), 5)) for x in new]
+        rec["to"] = list(it["ench"])
+        if kind == "reroll":
+            rec["seed"] = e.get("seed")
+        else:
+            scroll["state"], scroll["consumedBy"] = "consumed", e["id"]
+    it["hist"].append(rec)
     return True, None
 
 
@@ -374,6 +463,8 @@ def reward_lock(st, src):
                 return "surowiec z tej nagrody został sprzedany"
             if any(u.startswith("up:") for u in l["used"]):
                 return "surowiec z tej nagrody został zużyty do ulepszenia"
+            if any(u.startswith("en:") for u in l["used"]):
+                return "Magiczna Esencja z tej nagrody została zużyta u zaklinacza"
             return "surowiec z tej nagrody został zużyty"
     for it in e.get("items", []):
         cur = st["items"].get(it["iid"])
@@ -382,11 +473,15 @@ def reward_lock(st, src):
         if cur["state"] == "sold":
             return "przedmiot z tej nagrody został sprzedany"
         if cur["state"] == "consumed":
-            return "przedmiot z tej nagrody został zużyty"
+            return ("przedmiot z tej nagrody został zniszczony przy wyciąganiu zaklęcia do zwoju"
+                    if str(cur.get("consumedBy", "")).startswith("en:") else "przedmiot z tej nagrody został zużyty")
         if cur.get("hist"):
             kinds = {h.get("kind") for h in cur["hist"]}
-            return "przedmiot z tej nagrody został ulepszony u kowala" if kinds <= {"level", "quality"} \
-                else "przedmiot z tej nagrody został ulepszony albo zaklęty"
+            if kinds <= {"level", "quality"}:
+                return "przedmiot z tej nagrody został ulepszony u kowala"
+            if kinds <= {"enchant"}:
+                return "przedmiot z tej nagrody został zaklęty u zaklinacza"
+            return "przedmiot z tej nagrody został ulepszony u kowala i zaklęty u zaklinacza"
         if cur.get("egg") and cur.get("hatched"):
             return "jajko z tej nagrody zostało już wyklute"
     return None

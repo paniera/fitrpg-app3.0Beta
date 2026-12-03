@@ -40,6 +40,64 @@ def pick_q(rng, table):
 
 STANDARD_MATS = [d["id"] for d in I.DEFS.values() if d["category"] == "material" and d["id"] != "mat_URANIT"]
 TREASURE_DEFS = [d["id"] for d in I.DEFS.values() if d["category"] == "treasure"]
+
+
+def _recipe_demand():
+    """v3.0 Beta 1.2: zapotrzebowanie receptur - ile jednostek danego surowca potrzebuje ulepszenie poziomu wszystkich
+    definicji wyposażenia (materiały główne wg proporcji, pomocniczy wg sup_base). Waga losowania surowca z łupu."""
+    w = {}
+    for d in I.DEFS.values():
+        r = d.get("recipe")
+        if not r:
+            continue
+        for m, ratio in r["primary"]:
+            w["mat_" + m] = w.get("mat_" + m, 0.0) + ratio * r["units"]
+        w["mat_" + r["support"]] = w.get("mat_" + r["support"], 0.0) + B.SMITH_LEVEL["sup_base"] * r["units"]
+    keys = sorted(k for k in w if k in I.DEFS)
+    return keys, [w[k] for k in keys]
+
+
+RECIPE_MATS, RECIPE_WEIGHTS = _recipe_demand()
+
+
+def pick_material(rng):
+    """Jedna jednostka zwykłego surowca: MAT_RECIPE_SHARE wg zapotrzebowania receptur, reszta równo ze wszystkich."""
+    if rng.random() < B.MAT_RECIPE_SHARE:
+        return rng.choices(RECIPE_MATS, RECIPE_WEIGHTS)[0]
+    return rng.choice(STANDARD_MATS)
+
+
+def gear_needs(st):
+    """Składniki następnego ulepszenia założonego wyposażenia: [((surowiec, jakość), potrzeba, brakuje)] w stałej
+    kolejności slotów (bez Uranitu - ten wypada osobno)."""
+    have = R.stacks(st)
+    need = {}
+    for slot in B.SLOTS:
+        it = st["items"].get(st["equipment"].get(slot))
+        if not it:
+            continue
+        cost = I.upgrade_cost(it["def"], it["q"], it.get("lvl", 0))
+        if not cost or cost["kind"] == "max":
+            continue
+        for m, q, n in cost["mats"]:
+            k = ("mat_" + m, int(q))
+            need[k] = need.get(k, 0) + int(n)
+    return [(k, n, max(0, n - have.get(k, 0))) for k, n in need.items()]
+
+
+def _gear_mat(rng, st, src, tier):
+    """Porcja surowca dla założonego wyposażenia (dungeon): losowanie ważone tym, czego brakuje (gdy niczego nie brakuje
+    - tym, co jest potrzebne). None, gdy nic nie jest założone albo wszystko ma najwyższy poziom i jakość."""
+    if rng.random() >= B.DG_GEAR_MAT_CHANCE[tier]:
+        return None
+    needs = gear_needs(st)
+    if not needs:
+        return None
+    miss = [x for x in needs if x[2] > 0]
+    pool, weights = (miss, [x[2] for x in miss]) if miss else (needs, [x[1] for x in needs])
+    (mid, q), _, _ = rng.choices(pool, weights)[0]
+    return {"lot": "lt-" + R.h12(src, "gear"), "def": mid, "q": q, "n": rng.randint(*B.DG_GEAR_MAT_COUNT[tier]),
+            "gear": True}
 _BY_SLOT = {}
 for _d in I.DEFS.values():
     if I.is_equipment(_d):
@@ -59,9 +117,22 @@ def pick_equipment(rng):
     return rng.choice(sorted(_BY_SLOT[(cat, slot)]))
 
 
+def _band(x, table):
+    """Pasmo mocy rzutu (1-4) z jednej liczby losowej x i rozkładu [niska, średnia, wysoka, maks.]."""
+    acc = 0.0
+    for i, p in enumerate(table):
+        acc += p
+        if x < acc:
+            return i + 1
+    return max(i + 1 for i, p in enumerate(table) if p > 0)
+
+
 def roll_enchants(rng, def_id, q, essences=1, at_least_one=False):
-    """Zaklęcia (rozdz. 14.3-14.5): liczba 0-3 wg 5/70/20/5% (dla zaklętego łupu - co najmniej 1), wartość z zakresu
-    jakości przedmiotu, znak dodatni 75%, moc rzutu wg liczby esencji (niska / średnia / wysoka / maks.)."""
+    """Zaklęcia (rozdz. 14.3-14.5): liczba 0-3 wg 5/70/20/5% (dla zaklętego łupu - co najmniej 1), rodzaj z puli slotu
+    (bez powtórzeń), wartość z zakresu JAKOŚCI przedmiotu (poziom nie ma wpływu), znak dodatni 75%.
+    Moc rzutu (niska / średnia / wysoka / maks.) wg liczby esencji - tylko dla zaklęć dodatnich; ujemne zawsze jak przy
+    1 esencji. Kolejność losowań jest stała (4 liczby na zaklęcie), więc przy tym samym ziarnie liczba i rodzaje zaklęć
+    nie zależą od liczby esencji - zmieniają się tylko wartości."""
     pool = I.pool_of(I.DEFS[def_id])
     if not pool:
         return []
@@ -74,16 +145,17 @@ def roll_enchants(rng, def_id, q, essences=1, at_least_one=False):
             n = k
             break
     out, used = [], set()
-    bands = [(0.0, 0.40), (0.40, 0.75), (0.75, 0.97), (0.97, 1.0)]
-    power = B.ENCHANT_POWER[max(1, min(5, int(essences)))]
-    for _ in range(n):
+    power = B.ENCHANT_POWER[max(1, min(B.ENCHANT_ESSENCE_MAX, int(essences)))]
+    for _ in range(min(n, B.ENCHANT_MAX)):
         choices = [e for e in pool if e not in used] or pool
         eid = rng.choice(sorted(choices))
         used.add(eid)
         stat, pos, neg = I.enchant_range(eid, q)
-        lo, hi = bands[pick_q(rng, power) - 1]
-        f = lo + (hi - lo) * rng.random()
-        rngv = pos if rng.random() < B.ENCHANT_POSITIVE else neg
+        xb, f0, xs = rng.random(), rng.random(), rng.random()
+        positive = xs < B.ENCHANT_POSITIVE
+        lo, hi = B.ENCHANT_BANDS[_band(xb, power if positive else B.ENCHANT_POWER[1]) - 1]
+        f = lo + (hi - lo) * f0
+        rngv = pos if positive else neg
         v = rngv[0] + (rngv[1] - rngv[0]) * f
         out.append({"e": eid, "v": round(v, 5)})
     return out
@@ -127,10 +199,11 @@ def _egg_contrib(h, kind, egg):
 
 
 def _mats(rng, src, n, table, max_q=6):
-    """n jednostek surowców: każda z osobnym rzutem jakości; te same (surowiec, jakość) łączone w jedną partię."""
+    """n jednostek surowców: każda z osobnym rzutem jakości; te same (surowiec, jakość) łączone w jedną partię.
+    Od Bety 1.2 rodzaj surowca wg zapotrzebowania receptur (pick_material)."""
     agg = {}
     for _ in range(n):
-        mid = rng.choice(STANDARD_MATS)
+        mid = pick_material(rng)
         q = min(max_q, pick_q(rng, table))
         agg[(mid, q)] = agg.get((mid, q), 0) + 1
     return [{"lot": "lt-" + R.h12(src, "m", k), "def": mid, "q": q, "n": c}
@@ -154,7 +227,7 @@ def make_reward(data, rpg, h, kind, st):
     rng = random.Random(R.seed_for(rpg["uid"], src))
     day = h.get("date", "")
     ev = dict(t="reward", id="rw:" + src, src=src, stype=kind, at=R.now_iso(), day=day, ts=h.get("ts", ""),
-              coins=0, mats=[], items=[], hatch=[])
+              coins=0, mats=[], items=[], hatch=[], bal=B.BALANCE_VERSION)
     if kind == "exercise":
         ev["xp"] = float(h.get("xp", 0) or 0)
         ev["coins"] = coins_for_xp(ev["xp"], rng)
@@ -205,6 +278,9 @@ def make_reward(data, rpg, h, kind, st):
             q = pick_q(rng, B.DG_EQUIP_QUALITY[tier])
             ev["items"].append({"iid": "it-" + R.h12(src, "egg"), "def": "special_EGG", "q": q,
                                 "egg": _egg(rng, q, src, h.get("ts", ""))})
+        gear = _gear_mat(rng, st, src, tier)                # v3.0 Beta 1.2: surowiec dla założonego wyposażenia
+        if gear:
+            ev["mats"].append(gear)
     # wkład w wyklucie posiadanych jajek (zdobytych wcześniej niż to zdarzenie)
     for it in st["items"].values():
         egg = it.get("egg")
@@ -305,7 +381,7 @@ def merge_events(evs):
         out["coins"] += int(e.get("coins", 0) or 0)
         out["items"] += e.get("items", [])
         for m in e.get("mats", []):
-            k = (m["def"], m["q"])
+            k = (m["def"], m["q"], bool(m.get("gear")))
             if k in mats:
                 mats[k]["n"] += m["n"]
             else:
@@ -328,7 +404,11 @@ def reward_lines(ev):
         else:
             extra = f", zaklęcia: {len(it['ench'])}" if it.get("ench") else ""
             out.append([f"Łup: {d['name']} ({q_label(it['q'])}{extra})", B.QUALITY_COLOR[it["q"]]])
-    mats = [m for m in ev.get("mats", []) if I.DEFS[m["def"]]["category"] == "material"]
+    for m in ev.get("mats", []):
+        if m.get("gear"):
+            out.append([f"Dla Twojego wyposażenia: {I.DEFS[m['def']]['name']} ×{m['n']} ({q_label(m['q'])})",
+                        B.QUALITY_COLOR[int(m["q"])]])
+    mats = [m for m in ev.get("mats", []) if I.DEFS[m["def"]]["category"] == "material" and not m.get("gear")]
     others = [m for m in ev.get("mats", []) if I.DEFS[m["def"]]["category"] != "material"]
     for m in others:
         d = I.DEFS[m["def"]]

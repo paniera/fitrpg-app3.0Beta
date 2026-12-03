@@ -313,6 +313,43 @@ def enchant_range(eid, q):
     return stat, (pos[0] * m, pos[1] * m), (neg[0] * m, neg[1] * m)
 
 
+def enchant_value_ok(eid, v, q):
+    """Czy wartość mieści się w zakresie dodatnim albo ujemnym zaklęcia dla jakości q."""
+    _, pos, neg = enchant_range(eid, q)
+    return pos[0] - 1e-6 <= v <= pos[1] + 1e-6 or neg[1] - 1e-6 <= v <= neg[0] + 1e-6
+
+
+def enchant_valid(ench, def_id, q):
+    """v3.0 Beta 1.2: czy lista zaklęć jest poprawna dla definicji i jakości (rozdz. 14.1, 14.5, 14.7): maks. 3,
+    rodzaje z puli slotu bez powtórzeń, każda wartość w zakresie dodatnim albo ujemnym tej jakości."""
+    pool = set(pool_of(DEFS[def_id]))
+    if not isinstance(ench, list) or len(ench) > B.ENCHANT_MAX:
+        return False
+    seen = set()
+    for x in ench:
+        if not isinstance(x, dict) or x.get("e") not in pool or x["e"] in seen:
+            return False
+        seen.add(x["e"])
+        try:
+            v = float(x.get("v"))
+        except (TypeError, ValueError):
+            return False
+        if not enchant_value_ok(x["e"], v, q):
+            return False
+    return True
+
+
+def enchant_text(e):
+    """„Atak +2,1%” - zaklęcie słownie (znak zawsze widoczny w tekście, nie tylko kolorem - rozdz. 14.5)."""
+    stat = B.ENCHANTS[e["e"]][0]
+    return f"{stat_label(stat)} {fmt_stat(stat, float(e['v']))}"
+
+
+def enchantable(d):
+    """Czy zaklinacz może pracować na definicji (tylko wyposażenie z pulą zaklęć - nie pety, jajka, surowce)."""
+    return bool(d) and is_equipment(d) and bool(pool_of(d))
+
+
 # ------------------------------------------------------------------------------------------------
 #  STATYSTYKI POSTACI
 # ------------------------------------------------------------------------------------------------

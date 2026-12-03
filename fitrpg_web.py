@@ -23,6 +23,7 @@ import fitrpg_qrkod as QK
 import fitrpg_rpg_balans as RB
 import fitrpg_rpg_blacksmith as RK
 import fitrpg_rpg_economy as RE
+import fitrpg_rpg_enchanting as RN
 import fitrpg_rpg_grafika as RG
 import fitrpg_rpg_items as RI
 import fitrpg_rpg_storage as RS
@@ -1229,6 +1230,10 @@ def _inv_entry_item(it, slot_of):
         eg = it["egg"]
         e["egg"] = dict(goal=RE.egg_goal_text(eg["goal"], eg["target"]), target=eg["target"],
                         progress=round(it.get("eggProgress", 0), 1))
+    if it.get("scroll"):                                 # v3.0 Beta 1.2: Magiczny Zwój - zaklęcie w nazwie
+        sc = it["scroll"]
+        e["scroll"] = dict(text=RI.enchant_text(sc), neg=float(sc["v"]) < 0, e=sc["e"])
+        e["name"] = f"{d['name']}: {RI.enchant_text(sc)}"
     return e
 
 
@@ -1364,7 +1369,8 @@ def rpg_item(key):
             eq_counts[dd["set"]] = eq_counts.get(dd["set"], 0) + 1
     src = next((h for h in _d()["history"] if h.get("eid") == it.get("src")), None)
     origin = (f"{C.entry_name(src)} · {src['date']}" if src else
-              "Zakup u handlarza" if str(it.get("src", "")).startswith("by:") else "nagroda RPG")
+              "Zakup u handlarza" if str(it.get("src", "")).startswith("by:") else
+              "Zaklinacz - zaklęcie wyciągnięte z przedmiotu" if str(it.get("src", "")).startswith("en:") else "nagroda RPG")
     allowed = RI.slots_for(d)
     target = slot_of.get(key) or (allowed[0] if allowed else None)
     if d.get("slot") == "ring" and not slot_of.get(key):
@@ -1375,7 +1381,20 @@ def rpg_item(key):
                    slot_names={s: RB.SLOT_NAMES[s] for s in allowed}, set=_set_info(d, eq_counts), origin=origin,
                    compare=_compare(r, key, target) if target and not slot_of.get(key) else [],
                    compare_slot=RB.SLOT_NAMES.get(target, "") if target else "",
-                   egg=_inv_entry_item(it, slot_of).get("egg"), equipable=bool(allowed), **_qinfo(it["q"])))
+                   egg=_inv_entry_item(it, slot_of).get("egg"), equipable=bool(allowed),
+                   enchantable=RI.enchantable(d), scroll=_scroll_info(it), **_qinfo(it["q"])))
+
+
+def _scroll_info(it):
+    """Opis Magicznego Zwoju: zaklęcie (ze znakiem), jakość i nazwa przedmiotu źródłowego, pasujące rodzaje wyposażenia."""
+    sc = it.get("scroll")
+    if not sc:
+        return None
+    kinds = [n for k, n in (("weapon", "broń"), ("helm", "hełmy"), ("chest", "napierśniki"), ("gloves", "rękawice"),
+                            ("legs", "nogawice"), ("boots", "buty"), ("shield", "tarcze"), ("catalyst", "katalizatory"),
+                            ("neck", "naszyjniki"), ("ring", "pierścienie")) if sc["e"] in RB.ENCHANT_POOLS.get(k, [])]
+    return dict(text=RI.enchant_text(sc), neg=float(sc["v"]) < 0, src=RI.DEFS.get(sc.get("srcDef"), {}).get("name", ""),
+                fits=", ".join(kinds), qmax=f"{RB.QUALITY_SYMBOL[int(it['q'])]} ({RB.QUALITY_NAMES[int(it['q'])]})")
 
 
 def rpg_equip(iid, slot=""):
@@ -1683,4 +1702,166 @@ def rpg_smith_mat_do(key, k, token):
 
 def rpg_smith_ack(event_id):
     """Konflikt ulepszenia przyjęty do wiadomości (znika z listy)."""
+    return rpg_flag("ack:" + str(event_id), True)
+
+
+# --------------------------------------------------------------------------------------
+#  v3.0 Beta 1.2 - ZAKLINACZ (rozdz. 14). Logika: fitrpg_rpg_enchanting.py, losowanie: fitrpg_rpg_economy.roll_enchants.
+# --------------------------------------------------------------------------------------
+def _ench_rows(ench):
+    return [dict(i=i, e=x["e"], text=RI.enchant_text(x), neg=float(x["v"]) < 0) for i, x in enumerate(ench or [])]
+
+
+def _ench_conflicts(r):
+    names = {"reroll": "przelosowanie zaklęć", "extract": "wyciągnięcie zaklęcia do zwoju", "apply": "nałożenie zwoju"}
+    out = []
+    for x in RN.conflicts(r):
+        it = RS.state(r)["items"].get(x.get("iid"))
+        what = f"{names.get(x.get('kind'), 'zaklinanie')} ({RI.DEFS[it['def']]['name'] if it else 'przedmiot'})"
+        out.append(dict(id=x["id"], text=f"{what} z {str(x.get('at', ''))[:16].replace('T', ' ')} nie zostało wykonane: "
+                                         f"{x['why']}. Esencje i monety z tej czynności zostały w ekwipunku."))
+    return out
+
+
+def _ench_entry(it, slot_of):
+    return dict(_inv_entry_item(it, slot_of), rows=_ench_rows(it.get("ench")))
+
+
+def rpg_ench():
+    """Ekran zaklinacza: esencje, monety, wyposażenie (najpierw założone) z zaklęciami, zwoje."""
+    r = _rpg()
+    st = RS.state(r)
+    slot_of = {iid: s for s, iid in st["equipment"].items()}
+    items, scrolls = [], []
+    for it in RS.owned_items(st).values():
+        d = RI.DEFS[it["def"]]
+        if it.get("scroll"):
+            sc = _inv_entry_item(it, slot_of)
+            _, targets = RN.scroll_targets(r, it["iid"])
+            sc["targets"] = sum(1 for _, why in targets if why is None)
+            scrolls.append(sc)
+        elif RI.enchantable(d):
+            items.append(_ench_entry(it, slot_of))
+    items.sort(key=lambda e: (not e["equipped"], -e["q"], -e["ench"], e["name"]))
+    scrolls.sort(key=lambda e: (-e["q"], e["name"]))
+    return _j(dict(coins=st["coins"], essences=RN.essences(st), items=items, scrolls=scrolls,
+                   conflicts=_ench_conflicts(r)))
+
+
+def rpg_ench_item(iid, k=1):
+    """Karta zaklinacza dla przedmiotu: obecne zaklęcia, pula z zakresami dla jakości, koszt przelosowania za k esencji,
+    rozkład mocy rzutu."""
+    r = _rpg()
+    p = RN.reroll_plan(r, iid, k)
+    if "frm" not in p:
+        return _j(dict(ok=False, error=p["why"]))
+    st = RS.state(r)
+    it = st["items"][iid]
+    d = RI.DEFS[it["def"]]
+    return _j(dict(ok=True, iid=iid, def_id=d["id"], name=d["name"], head=_def_head(d), lvl=it.get("lvl", 0),
+                   rows=_ench_rows(p["frm"]), frm=p["frm"], pool=RN.pool_rows(d["id"], p["q"]), k=p["k"], kmax=p["kmax"],
+                   coins=p["coins"], coins_have=p["coins_have"], coins_ok=p["coins_ok"], ess_have=p["ess_have"],
+                   ess_ok=p["ess_ok"], can=p["ok"], why=p["why"], power=[int(round(x * 100)) for x in p["power"]],
+                   per_ess=RB.ENCHANT_COINS * p["q"], extract_coins=RB.EXTRACT_COINS * p["q"],
+                   equipped=next((s for s, x in st["equipment"].items() if x == iid), ""), **_qinfo(p["q"])))
+
+
+def _ench_save(r, ok, res, what):
+    if not ok:
+        return None, _j(dict(ok=False, error=res))
+    try:
+        S["store"].save()
+    except Exception as e:                              # zapis nieudany - nic nie zostaje zużyte
+        RN.rollback(r, res["id"])
+        return None, _j(dict(ok=False, error=f"Nie udało się zapisać danych - {what} anulowane, nic nie zostało zużyte ({e})."))
+    return res, None
+
+
+def rpg_ench_reroll(iid, k, token, expect_json=""):
+    """Pełne przelosowanie zaklęć (po potwierdzeniu). Zwraca nowe zaklęcia i id zdarzenia (do wycofania, gdy zapis
+    w pamięci telefonu się nie uda)."""
+    r = _rpg()
+    expect = json.loads(expect_json) if expect_json else None
+    ok, res = RN.reroll(r, iid, int(k), token, expect)
+    res, err = _ench_save(r, ok, res, "zaklinanie")
+    if err:
+        return err
+    d = RI.DEFS[RS.state(r)["items"][iid]["def"]]
+    return _j(dict(ok=True, id=res["id"], op="reroll", def_id=d["id"], name=d["name"], frm=_ench_rows(res["frm"]),
+                   rows=_ench_rows(res["to"]), k=res["k"], key=iid, **_qinfo(res["q"])))
+
+
+def rpg_ench_extract(iid, idx=0):
+    r = _rpg()
+    p = RN.extract_plan(r, iid, idx)
+    if "frm" not in p:
+        return _j(dict(ok=False, error=p["why"]))
+    d = RI.DEFS[RS.state(r)["items"][iid]["def"]]
+    return _j(dict(ok=True, iid=iid, def_id=d["id"], name=d["name"], idx=p["idx"], rows=_ench_rows(p["frm"]),
+                   pick=RI.enchant_text(p["pick"]), pick_neg=float(p["pick"]["v"]) < 0, frm=p["frm"], coins=p["coins"],
+                   coins_have=p["coins_have"], coins_ok=p["coins_ok"], ess_have=p["ess_have"], ess_ok=p["ess_ok"],
+                   can=p["ok"], why=p["why"], equipped=p["equipped"], value=RE.item_sell_value(RS.state(r)["items"][iid]),
+                   **_qinfo(p["q"])))
+
+
+def rpg_ench_extract_do(iid, idx, token, expect_json=""):
+    r = _rpg()
+    expect = json.loads(expect_json) if expect_json else None
+    ok, res = RN.extract(r, iid, int(idx), token, expect)
+    res, err = _ench_save(r, ok, res, "wyciąganie zaklęcia")
+    if err:
+        return err
+    sc = RS.state(r)["items"][res["out"]["iid"]]
+    return _j(dict(ok=True, id=res["id"], op="extract", def_id="special_SCROLL", name=RI.DEFS["special_SCROLL"]["name"],
+                   anim=res["out"]["srcDef"], src=RI.DEFS[res["out"]["srcDef"]]["name"], scroll=_scroll_info(sc),
+                   key=sc["iid"], **_qinfo(sc["q"])))
+
+
+def rpg_ench_scroll(scroll_iid):
+    """Zwój: zaklęcie i lista przedmiotów - pasujące (można nałożyć) i niepasujące z powodem."""
+    r = _rpg()
+    st = RS.state(r)
+    sc, targets = RN.scroll_targets(r, scroll_iid)
+    if not sc:
+        return _j(dict(ok=False, error="Nie masz już tego zwoju."))
+    slot_of = {iid: s for s, iid in st["equipment"].items()}
+    out = [dict(_ench_entry(it, slot_of), why=why) for it, why in targets]
+    out.sort(key=lambda e: (e["why"] is not None, not e["equipped"], -e["q"], e["name"]))
+    return _j(dict(ok=True, key=scroll_iid, def_id="special_SCROLL", scroll=_scroll_info(sc), targets=out,
+                   essences=RN.essences(st), coins=st["coins"], **_qinfo(sc["q"])))
+
+
+def rpg_ench_apply(scroll_iid, target_iid, replace=-1):
+    r = _rpg()
+    p = RN.apply_plan(r, scroll_iid, target_iid, int(replace))
+    if "frm" not in p:
+        return _j(dict(ok=False, error=p["why"]))
+    st = RS.state(r)
+    it, sc = st["items"][target_iid], st["items"][scroll_iid]
+    d = RI.DEFS[it["def"]]
+    return _j(dict(ok=True, scroll=scroll_iid, iid=target_iid, def_id=d["id"], name=d["name"], lvl=it.get("lvl", 0),
+                   rows=_ench_rows(p["frm"]), after=_ench_rows(p["to"]), replace=p["replace"], same=p["same"],
+                   need_replace=p["need_replace"], frm=p["frm"], sc=_scroll_info(sc), coins=p["coins"],
+                   coins_have=p["coins_have"], coins_ok=p["coins_ok"], ess_have=p["ess_have"], ess_ok=p["ess_ok"],
+                   can=p["ok"], why=p["why"], **_qinfo(p["q"])))
+
+
+def rpg_ench_apply_do(scroll_iid, target_iid, replace, token, expect_json=""):
+    r = _rpg()
+    expect = json.loads(expect_json) if expect_json else None
+    ok, res = RN.apply_scroll(r, scroll_iid, target_iid, int(replace), token, expect)
+    res, err = _ench_save(r, ok, res, "nakładanie zwoju")
+    if err:
+        return err
+    d = RI.DEFS[RS.state(r)["items"][target_iid]["def"]]
+    return _j(dict(ok=True, id=res["id"], op="apply", def_id=d["id"], name=d["name"], frm=_ench_rows(res["frm"]),
+                   rows=_ench_rows(res["to"]), key=target_iid, **_qinfo(res["q"])))
+
+
+def rpg_ench_rollback(event_id):
+    """Wycofanie czynności zaklinacza, której nie udało się zapisać w pamięci telefonu."""
+    return rpg_smith_rollback(event_id)
+
+
+def rpg_ench_ack(event_id):
     return rpg_flag("ack:" + str(event_id), True)

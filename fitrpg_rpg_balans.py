@@ -10,7 +10,7 @@ punkty procentowe ("pp", np. szansa krytyczna), mnożnik procentowy ("pct", np. 
 czy mnożnik krytyka ("mult"). Warstwa RPG NIE wpływa na XP, poziomy, rekordy, progres ani odznaki.
 """
 
-BALANCE_VERSION = "3.0-beta-1.0"
+BALANCE_VERSION = "3.0-beta-1.2"    # zapisywana w każdej nowej nagrodzie (pole "bal")
 REWARD_SYSTEM_VERSION = 1           # część klucza idempotencji i ziarna łupu (rozdz. 22.9)
 CATALOG_VERSION = 1
 MERCHANT_VERSION = 1
@@ -194,14 +194,24 @@ DG_MAT_QUALITY = [
     [0.16, 0.25, 0.28, 0.20, 0.09, 0.02],
     [0.12, 0.20, 0.27, 0.23, 0.14, 0.04],
 ]
-DG_EQUIP_CHANCE = [0.12, 0.18, 0.25, 0.32, 0.40, 0.48]
+# v3.0 Beta 1.2 (decyzja użytkownika 03.12.2026: „zwiększ”): szansa na wyposażenie wyższa (było 12/18/25/32/40/48%),
+# Magiczna Esencja z każdego dungeonu (było 0/0/0,5/1/2/3%), Uranit bez zmian (już z każdego dungeonu).
+DG_EQUIP_CHANCE = [0.20, 0.28, 0.36, 0.45, 0.55, 0.65]
 DG_MAT_COUNT = [(2, 4), (3, 5), (4, 6), (5, 7), (6, 8), (7, 10)]
 DG_TREASURE_CHANCE = [0.08, 0.10, 0.12, 0.15, 0.18, 0.22]
 DG_EGG_CHANCE = [0.008, 0.012, 0.018, 0.025, 0.035, 0.045]
 DG_ENCHANT_CHANCE = [0.01, 0.03, 0.06, 0.10, 0.15, 0.20]
 DG_URANIT_CHANCE = [0.12, 0.16, 0.20, 0.25, 0.30, 0.35]
 DG_URANIT_COUNT = (1, 2)
-DG_ESSENCE_CHANCE = [0.0, 0.0, 0.005, 0.01, 0.02, 0.03]
+DG_ESSENCE_CHANCE = [0.03, 0.04, 0.05, 0.07, 0.09, 0.12]
+# v3.0 Beta 1.2 - surowce do receptur:
+#  - zwykłe surowce z łupu (dungeony i zadania): 75% jednostek losowanych wg zapotrzebowania receptur (surowiec
+#    potrzebny w wielu przepisach - np. Stal - wypada częściej), 25% - równo spośród wszystkich 108 surowców,
+#  - dodatkowo w dungeonie szansa na porcję surowca do następnego ulepszenia założonego wyposażenia: dokładnie
+#    potrzebny surowiec w potrzebnej jakości (losowany z tych, których najbardziej brakuje).
+MAT_RECIPE_SHARE = 0.75
+DG_GEAR_MAT_CHANCE = [0.60, 0.65, 0.70, 0.75, 0.80, 0.85]
+DG_GEAR_MAT_COUNT = [(2, 3), (2, 3), (2, 4), (2, 4), (3, 4), (3, 5)]
 DG_GUARANTEE_ITEM = True            # rozdz. 30.6: gdy nie wypadnie ani wyposażenie, ani skarb - 1 skarb (jakość jak surowce)
 EQUIP_TYPE_WEIGHTS = [("armor", 0.35), ("weapon", 0.30), ("jewelry", 0.20), ("offhand", 0.15)]
 
@@ -235,13 +245,22 @@ MERCHANT_ESSENCE_CHANCE = 0.005                     # 0,5% na Magiczną Esencję
 MERCHANT_MAT_COUNT = (3, 6)                         # sztuk w ofercie surowca
 
 # ------------------------------------------------------------------------------------------------
-#  ZAKLĘCIA (rozdz. 14) - w Becie 1.0 tylko na wyposażeniu z łupu; zaklinacz w kolejnej becie
+#  ZAKLĘCIA I ZAKLINACZ (rozdz. 14) - zaklęcia na łupie od Bety 1.0, zaklinacz od Bety 1.2
 # ------------------------------------------------------------------------------------------------
+ENCHANT_MAX = 3
+ENCHANT_ESSENCE_MAX = 5             # 1-5 esencji na jedno pełne przelosowanie
+ENCHANT_COINS = 50                  # przelosowanie: 50 x jakość przedmiotu x liczba esencji
+EXTRACT_COINS = 100                 # wyciągnięcie zaklęcia do zwoju: 100 x jakość przedmiotu źródłowego (1 esencja)
+APPLY_SCROLL_COINS = 100            # nałożenie zwoju: 100 x jakość przedmiotu docelowego (1 esencja)
+# moc rzutu: niska / średnia / wysoka / maks. = część przedziału wartości (0-40%, 40-75%, 75-97%, 97-100%)
+ENCHANT_BANDS = [(0.0, 0.40), (0.40, 0.75), (0.75, 0.97), (0.97, 1.0)]
 ENCHANT_COUNT = [(0, 0.05), (1, 0.70), (2, 0.20), (3, 0.05)]
 ENCHANT_QUALITY_RANGE = {1: 1.00, 2: 1.25, 3: 1.55, 4: 1.90, 5: 2.30, 6: 2.80}
 ENCHANT_POSITIVE = 0.75
 ENCHANT_POWER = {1: [0.45, 0.35, 0.17, 0.03], 2: [0.35, 0.35, 0.23, 0.07], 3: [0.25, 0.35, 0.29, 0.11],
                  4: [0.18, 0.32, 0.34, 0.16], 5: [0.10, 0.30, 0.40, 0.20]}       # niska / średnia / wysoka / maks.
+# Rozstrzygnięcie (Beta 1.2): dodatkowe esencje podnoszą wartości zaklęć DODATNICH; zaklęcie ujemne zawsze ma rozkład
+# jak przy 1 esencji (więcej esencji nie robi go silniejszym). Liczba zaklęć i szansa znaku nie zależą od esencji.
 ENCHANTS = {    # id: (statystyka, (min+, max+), (min-, max-))  - zakresy Q1
     "E01": ("atk", (0.010, 0.030), (-0.010, -0.025)),
     "E02": ("armorPct", (0.020, 0.040), (-0.015, -0.030)),
