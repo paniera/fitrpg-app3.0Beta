@@ -361,7 +361,7 @@ def _add(acc, k, v):
     acc[k] = acc.get(k, 0.0) + v
 
 
-def char_stats(equipped, pet=None):
+def char_stats(equipped, pet=None, tree=None):
     """equipped: {slot: egzemplarz (dict: def, q, lvl, ench)}. Zwraca końcowe statystyki postaci, wartości przed capami,
     źródła (wkład każdego przedmiotu, profilu archetypu, zestawów i aktywnego peta) oraz combatPower.
     pet (v3.0 Beta 1.4): aktywny pet z premiami już przeliczonymi wg jakości i poziomu (fitrpg_rpg_pets.stat_pet) -
@@ -428,6 +428,12 @@ def char_stats(equipped, pet=None):
             _add(contrib, k, v)
         sources.append(dict(src="Pet", name=f"{pet['name']} ({pet['spname']}, {B.QUALITY_NAMES[int(pet['q'])]}, "
                                             f"poziom {pet['lvl']})", stats=contrib))
+    if tree:                                             # v3.0 Beta 1.5: aktywne umiejętności (już po limitach drzewka)
+        contrib = {}
+        for k, v in expand(tree):
+            _add(pct, k, v)
+            _add(contrib, k, v)
+        sources.append(dict(src="Drzewko", name="Aktywne umiejętności", stats=contrib))
     # broń
     main = weapons.get("mainHand")
     off = weapons.get("offHand")

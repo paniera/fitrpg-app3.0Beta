@@ -5,12 +5,12 @@
    (animowany kod QR - fitrpg_przekaz.py, odczyt aparatem: BarcodeDetector albo jsqr.js). Trwający dungeon jest
    zapamiętany osobno (można go dokończyć po zamknięciu aplikacji). */
 "use strict";
-const APP_VERSION = "3.0-beta-1.4-mobile-20261203-4e506b30";            // podmieniane przez zbuduj_mobile.py
+const APP_VERSION = "3.0-beta-1.5-mobile-20261203-98605e4b";            // podmieniane przez zbuduj_mobile.py
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/";
 const PY_FILES = ["fitrpg_core.py", "fitrpg_sync.py", "fitrpg_qrkod.py", "fitrpg_przekaz.py", "fitrpg_rpg_balans.py",
                   "fitrpg_rpg_katalog.py", "fitrpg_rpg_items.py", "fitrpg_rpg_grafika.py", "fitrpg_rpg_storage.py",
                   "fitrpg_rpg_economy.py", "fitrpg_rpg_blacksmith.py", "fitrpg_rpg_enchanting.py", "fitrpg_rpg_chests.py",
-                  "fitrpg_rpg_dev.py", "fitrpg_rpg_pets.py", "fitrpg_web.py"];
+                  "fitrpg_rpg_dev.py", "fitrpg_rpg_pets.py", "fitrpg_rpg_skills.py", "fitrpg_rpg_duel.py", "fitrpg_web.py"];
 /* v3.0 Beta: OSOBNA PRZESTRZEŃ DANYCH. Beta działa pod tym samym adresem co stabilna 2.3.3 (paniera.github.io), a
    przeglądarka dzieli pamięć (IndexedDB, localStorage, Cache) w obrębie adresu - dlatego beta ma własną bazę, własny
    magazyn, prefiks wszystkich kluczy i własny kanał między kartami. Nigdy nie czyta ani nie zmienia danych 2.3.3. */

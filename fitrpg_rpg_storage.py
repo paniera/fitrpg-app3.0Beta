@@ -14,7 +14,9 @@ Dane RPG są w osobnym obiekcie data["rpg"] - dotychczasowe pola profilu (histor
   chest    - skrzynie (Beta 1.3): zakup za kryształy (partie FIFO) i otwarcie (zawartość zapisana w zdarzeniu),
   dev      - tryb developerski (Beta 1.3): przedmioty, surowce, monety i kryształy dodane ręcznie albo łup
              z symulacji dungeonów - bez związku z historią treningów (nie cofają się i nie blokują cofania),
-  pet      - pety (Beta 1.4, rozdz. 13): wyklucie jajka (jajko zużyte i nowy pet w jednym zdarzeniu), imię, usunięcie.
+  pet      - pety (Beta 1.4, rozdz. 13): wyklucie jajka (jajko zużyte i nowy pet w jednym zdarzeniu), imię, usunięcie,
+  tree     - drzewko umiejętności (Beta 1.5, rozdz. 18): aktywacja węzła (kolejność ma znaczenie), reset za monety,
+  duel     - wynik pojedynku (Beta 1.5, rozdz. 19.6): historia walk i nagroda w monetach (limity dzienne pilnuje dziennik).
 Kryształy (Beta 1.3) to nagroda "reward" za dzień (src = "day:RRRR-MM-DD", rozdz. 31.3) w osobnej partii "cr-".
 XP peta (Beta 1.4, rozdz. 31.1) to pole "petxp" nagrody - partia "px-" przypisana do peta aktywnego w chwili zdarzenia
 (limit 50 dziennie, nic ponad poziom 30). Awans peta zużywa partie FIFO od razu, gdy XP wystarcza; zużyta partia
@@ -29,6 +31,7 @@ Moduł nie zmienia XP ani żadnych obliczeń silnika treningowego (fitrpg_core).
 import copy
 import hashlib
 import random
+import re
 import secrets
 from datetime import datetime
 
@@ -129,6 +132,7 @@ def _rebuild(rpg):
     items, lots, rewards, reversed_, discovered = {}, {}, {}, set(), set()
     debt, sales, buys, upgrades, enchants, rev_conf, chests, devs = 0, [], [], [], [], [], [], []
     pets, pet_evs, pets_found, egg_c, daypx = {}, [], set(), {}, {}         # v3.0 Beta 1.4
+    tree, tree_evs, duels, dday = {"on": [], "resets": 0}, [], [], {}        # v3.0 Beta 1.5
     events = sorted(rpg.get("events", []), key=_ev_key)
     used_iids = {x for e in events if e.get("t") in ("sale", "upgrade", "enchant", "chest", "pet")
                  for x in (e.get("iid"), e.get("scroll"), e.get("egg")) if isinstance(x, str) and x}
@@ -156,6 +160,11 @@ def _rebuild(rpg):
         elif t == "pet":                                 # v3.0 Beta 1.4: wyklucie, imię, usunięcie peta
             ok, why = _apply_pet(e, items, pets, egg_c, pets_found)
             pet_evs.append(dict(e, ok=ok, why=why))
+        elif t == "tree":                                # v3.0 Beta 1.5: drzewko umiejętności
+            ok, why = _apply_tree(e, lots, debt, tree)
+            tree_evs.append(dict(e, ok=ok, why=why))
+        elif t == "duel":                                # v3.0 Beta 1.5: wynik pojedynku
+            _apply_duel(e, o, lots, duels, dday)
         elif t == "reverse":
             src = next((s for s, r in rewards.items() if r["id"] == e.get("ref")), None)
             if src is None:
@@ -233,7 +242,54 @@ def _rebuild(rpg):
                 enchants=enchants, enchant_conflicts=[x for x in enchants if not x["ok"]],
                 crystals=crystals, chests=chests, chest_conflicts=[x for x in chests if not x["ok"]], devs=devs,
                 pets=pets, pet_active=pet_active, pet_events=pet_evs, pet_conflicts=[x for x in pet_evs if not x["ok"]],
-                pets_found=pets_found, petxp_day=daypx)
+                pets_found=pets_found, petxp_day=daypx, tree=tree, tree_events=tree_evs, duels=duels)
+
+
+def _apply_tree(e, lots, debt, tree):
+    """Drzewko (rozdz. 18.2): „on” dopisuje węzeł do kolejności aktywacji (czy działa - warunek, poprzednie węzły,
+    punkty - liczy fitrpg_rpg_skills z historii), „reset” zwraca wszystkie punkty: pierwszy bezpłatny, kolejne
+    500 x liczba wcześniejszych resetów monet (zużywane FIFO, wszystko albo nic)."""
+    kind = e.get("kind")
+    if kind == "on":
+        nid = str(e.get("node", ""))
+        if not re.match(r"^[A-Z]{2}\d{2}$", nid):
+            return False, "nieprawidłowa umiejętność"
+        if nid in tree["on"]:
+            return False, "umiejętność już aktywna"
+        tree["on"].append(nid)
+        return True, None
+    if kind == "reset":
+        cost = B.TREE_RESET_COST * tree["resets"]
+        if int(e.get("coins", 0) or 0) != cost:
+            return False, "koszt resetu się zmienił (reset na innym urządzeniu)"
+        if _avail(lots, "coin") - debt < cost:
+            return False, "zabrakło monet (wydane na innym urządzeniu)"
+        _consume(lots, "coin", cost, e["id"])
+        tree["on"], tree["resets"] = [], tree["resets"] + 1
+        return True, None
+    return False, "nieznana czynność drzewka"
+
+
+def _apply_duel(e, o, lots, duels, dday):
+    """Pojedynek (rozdz. 19.6): tryb rankingowy - wygrana 30, przegrana 10, remis 15 monet; maks. 3 nagradzane walki
+    dziennie i tylko pierwsza walka danego dnia z tym samym przeciwnikiem. Towarzyski - bez nagrody. Id = mecz, więc
+    ten sam wynik nie liczy się dwa razy (także po połączeniu danych)."""
+    res, coins, why = e.get("result"), 0, None
+    if e.get("mode") != "rank":
+        why = "pojedynek towarzyski"
+    elif res in B.DUEL_REWARD:
+        dd = dday.setdefault(e.get("day", ""), {"n": 0, "opp": set()})
+        if dd["n"] >= B.DUEL_REWARDED_PER_DAY:
+            why = f"limit {B.DUEL_REWARDED_PER_DAY} nagradzanych pojedynków dziennie"
+        elif e.get("opp") in dd["opp"]:
+            why = "z tym przeciwnikiem nagroda była już dzisiaj"
+        else:
+            coins = B.DUEL_REWARD[res]
+            dd["n"] += 1
+            dd["opp"].add(e.get("opp"))
+    if coins:
+        _lot(lots, "cn-" + e["id"], "coin", coins, e["id"], e.get("at", ""), o)
+    duels.append(dict(e, coins=coins, why=why))
 
 
 # ------------------------------------------------------------------------------------------------

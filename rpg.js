@@ -51,10 +51,21 @@ function petSvg(art, cls = "", label = "Pet") {
 }
 
 /* ---------------- RPG: wejście, podstrony ---------------- */
+/* v3.0 Beta 1.5: 5 zakładek głównych (było 7 i robiło się ciasno) - Bohater (postać, pety, drzewko) i Miasto (kowal,
+   zaklinacz, handlarz) mają drugi, mały pasek z podstronami. Każda grupa pamięta ostatnio otwartą podstronę. */
+const RGROUPS = [["hero", "rpg", "Bohater", [["char", "Postać"], ["pets", "Pety"], ["tree", "Drzewko"]]],
+                 ["dungeons", "swords", "Dungeony", [["dungeons", "Dungeony"]]],
+                 ["city", "shop", "Miasto", [["smith", "Kowal"], ["ench", "Zaklinacz"], ["merchant", "Handlarz"]]],
+                 ["duel", "duel", "Pojedynki", [["duel", "Pojedynki"]]],
+                 ["collection", "book", "Kolekcja", [["collection", "Kolekcja"]]]];
+const rGroup = sub => RGROUPS.find(g => g[3].some(s => s[0] === sub)) || RGROUPS[0];
 function rpgNav() {
-  const t = (k, icn, label) => `<button data-rs="${k}" class="${(S.rsub || "char") === k ? "on" : ""}">${ic(icn, 18)}${label}</button>`;
-  return `<div class="rnav" id="rnav">${t("char", "rpg", "Postać")}${t("dungeons", "swords", "Dungeony")}${t("smith", "hammer", "Kowal")}${t("ench", "enchant", "Zaklinacz")}${t("merchant", "shop", "Handlarz")}${t("pets", "paw", "Pety")}${t("collection", "book", "Kolekcja")}</div>
-    <div class="rsoon muted small"><span>${ic("tree", 14)}Drzewko ·</span><span>${ic("duel", 14)}Pojedynki</span><span>- w kolejnych wersjach beta</span></div>`;
+  const cur = S.rsub || "char", g = rGroup(cur);
+  RPG.last = RPG.last || {};
+  RPG.last[g[0]] = cur;
+  const top = RGROUPS.map(x => `<button data-rs="${x === g ? cur : (RPG.last[x[0]] || x[3][0][0])}" class="${x === g ? "on" : ""}">${ic(x[1], 18)}${x[2]}</button>`).join("");
+  const sub = g[3].length > 1 ? `<div class="rsub">${g[3].map(([k, l]) => `<button data-rs="${k}" class="${k === cur ? "on" : ""}">${l}</button>`).join("")}</div>` : "";
+  return `<div class="rnav" id="rnav">${top}${sub}</div>`;
 }
 /* v3.0 Beta 1.0.1: zakładki RPG obsługuje jeden stały odbiornik kliknięć na całym dokumencie - nie zależy
    od tego, czy podstrona narysowała się bez błędu, i nie da się go „zgubić” przy przerysowaniu ekranu.
@@ -78,7 +89,8 @@ function renderRPG() {
     const sub = getRun() ? "dungeons" : (S.rsub || "char");
     S.rsub = sub;
     if (sub === "dungeons") { renderDungeons(); main().insertAdjacentHTML("afterbegin", rpgNav()); return; }
-    ({ char: renderRpgChar, smith: renderSmith, ench: renderEnch, merchant: renderMerchant, pets: renderPets, collection: renderCollection })[sub]();
+    ({ char: renderRpgChar, smith: renderSmith, ench: renderEnch, merchant: renderMerchant, pets: renderPets, tree: renderTree,
+       duel: renderDuel, collection: renderCollection })[sub]();
     rpgFirstEntry(sub);
   } catch (e) {                                       // podstrona się nie narysowała - zakładki nadal działają
     console.error("RPG", e);
@@ -88,7 +100,8 @@ function renderRPG() {
 /* Rozdz. 1.5: przy pierwszym wejściu - informacja o warstwie RPG i cofaniu wpisów (można wyłączyć na stałe),
    krótkie wprowadzenie do pominięcia. Wersja Beta: okienko „Funkcja eksperymentalna” przy każdej nowej podstronie. */
 function rpgFirstEntry(sub) {
-  const labels = { char: "RPG - postać i ekwipunek", smith: "Kowal", ench: "Zaklinacz", merchant: "Handlarz", pets: "Pety", collection: "Kolekcja" };
+  const labels = { char: "RPG - postać i ekwipunek", smith: "Kowal", ench: "Zaklinacz", merchant: "Handlarz", pets: "Pety",
+                   tree: "Drzewko umiejętności", duel: "Pojedynki", collection: "Kolekcja" };
   betaInfo("rpg_" + sub, labels[sub] || "RPG", () => {
     // Beta 1.3: okienko Handlarza zastępuje okienko skrzyń - po „Rozumiem” pokaż też to drugie
     if (sub === "merchant" && RPG.mtab === "chest") return betaInfo("rpg_chests", "Kryształy i skrzynie");
@@ -1189,5 +1202,393 @@ function petDefSheet(species, q, lvl) {
     const r = $("#pdlv", s);
     r.oninput = () => { $("#pdl", s).textContent = r.value; r.style.setProperty("--v", 100 * r.value / x.lvl_max + "%"); };
     r.onchange = () => petDefSheet(species, x.q, +r.value);
+  });
+}
+
+/* ---------------- DRZEWKO UMIEJĘTNOŚCI (v3.0 Beta 1.5, rozdz. 18) ----------------
+   Warunki, punkty, limity i premie liczy rdzeń (fitrpg_rpg_skills.py) z historii treningów - tu tylko widok. */
+const TREE_ST = { active: ["pos", "tick"], ready: ["gold", "star"], nopoints: ["muted", "star"], deps: ["muted", "lock"],
+                  locked: ["muted", "lock"], off: ["neg", "info"] };
+function renderTree() {
+  const t = RPG.tree = call("rpg_tree");
+  const node = n => {
+    const [c, i] = TREE_ST[n.status], fr = Math.min(...n.prog.map(x => x.frac));
+    return `<div class="item tap tnode ${n.status}" data-tn="${n.id}"><span class="tic ${c}">${ic(i, 18)}</span>
+      <div class="nm"><b>${esc(n.name)}</b><span class="small blk muted">${esc(n.cond)}</span><span class="small blk ${n.status === "active" ? "pos" : ""}">${esc(n.bonus)}</span>
+      ${n.status === "active" ? "" : `<span class="small blk ${n.met ? "pos" : ""}">${esc(n.prog.map(p => p.text).join(" · "))}</span><div class="pbar thin"><i style="width:${Math.round(100 * fr)}%"></i></div>`}</div>
+      ${n.status === "ready" ? `<button class="primary small-btn" data-ton="${n.id}">Aktywuj</button>` : `<span class="muted">›</span>`}</div>`;
+  };
+  main().innerHTML = rpgNav() + `
+  <div class="rtop"><span class="coins">${ic("tree", 18)}<b>${t.free}</b> ${plW(t.free, "wolny punkt", "wolne punkty", "wolnych punktów")}</span><span class="cp">użyte <b>${t.used} / ${t.total}</b></span></div>
+  <div class="card small">Punkt startowy + 1 punkt za każde 2 nowe poziomy postaci od włączenia RPG (maks. ${t.max}). Twój poziom: <b>${t.lvl_now}</b>${t.total < t.max ? ` · następny punkt na poziomie <b>${t.next_lvl}</b>` : ""}.
+    <div class="muted">Warunki spełniasz prawdziwymi wynikami z historii (także sprzed RPG). Premie działają w walce, nie zmieniają XP.</div>
+    ${t.bonus ? `<div class="pos" style="margin-top:4px">${ic("tree", 13)}Premie drzewka: ${esc(t.bonus)}</div>` : ""}</div>
+  ${t.branches.map(b => `<details class="card tbranch" ${RPG.topen === b.id ? "open" : ""} data-tb="${b.id}"><summary><b>${ic(b.icon, 16)} ${esc(b.name)}</b> <span class="muted small">aktywne ${b.active}/10 · gotowe ${b.nodes.filter(n => n.status === "ready").length}</span></summary>
+    <div class="list">${b.nodes.map(node).join("")}</div></details>`).join("")}
+  <div class="card small"><b>Reset drzewka</b> - zwraca wszystkie punkty, spełnione warunki zostają. Koszt: <b>${t.reset_cost ? monet(t.reset_cost) : "bezpłatny (pierwszy)"}</b>.
+    <div class="muted">Limity premii z drzewka: ${esc(t.caps)}.</div>
+    <div class="btns"><button id="treset" ${t.used ? "" : "disabled"}>Resetuj drzewko…</button></div></div>`;
+  main().querySelectorAll("details[data-tb]").forEach(d => d.addEventListener("toggle", () => { if (d.open) RPG.topen = d.dataset.tb; }));
+  main().onclick = e => {
+    const on = e.target.closest("[data-ton]"); if (on) return treeOn(on.dataset.ton);
+    const n = e.target.closest("[data-tn]"); if (n) return treeSheet(n.dataset.tn);
+    if (e.target.closest("#treset")) return treeReset();
+  };
+}
+function treeSheet(id) {
+  const n = RPG.tree.branches.flatMap(b => b.nodes).find(x => x.id === id);
+  if (!n) return;
+  const [c, i] = TREE_ST[n.status];
+  sheet(`<h2>${ic("tree", 22)}${esc(n.name)} <span class="muted small">${n.id}</span></h2>
+    <div class="small ${c}">${ic(i, 14)}${esc(n.why)}</div>
+    <div class="card small"><b>Warunek:</b> ${esc(n.cond)}${n.prog.map(p => `<div class="row"><span class="grow ${p.ok ? "pos" : ""}">${esc(p.text)}</span></div><div class="pbar thin"><i style="width:${Math.round(100 * p.frac)}%"></i></div>`).join("")}</div>
+    <div class="card small"><b>Premia:</b> <span class="pos">${esc(n.bonus)}</span>${n.deps.length ? `<div class="muted">Wymaga ${n.any_dep ? "jednej z" : ""}: ${esc(n.deps.join(", "))}</div>` : ""}
+      ${n.badge ? `<div class="muted">Powiązana odznaka: ${esc(n.badge.name)}${n.badge.tier ? ` (${esc(n.badge.tier)})` : " - jeszcze nie zdobyta"}</div>` : ""}</div>
+    <div class="btns">${n.status === "ready" ? `<button class="primary" id="tsn">Aktywuj (1 punkt)</button>` : ""}<button id="tsx">Zamknij</button></div>`, s => {
+    $("#tsx", s).onclick = closeSheet;
+    if ($("#tsn", s)) $("#tsn", s).onclick = () => { closeSheet(); treeOn(id); };
+  });
+}
+async function treeOn(id) {
+  S.saveFailed = false;
+  const r = call("rpg_tree_on", id, smithToken());
+  if (!r.ok) return toast(r.error, 4000);
+  try { await S.saving; } catch (e) { S.saveFailed = true; }
+  if (S.saveFailed) { call("rpg_smith_rollback", r.id); return infoSheet("Nie udało się zapisać", "Umiejętność nie została aktywowana."); }
+  FX.play("runeGood"); FX.vibrate(20); toast(`Aktywna umiejętność: ${r.name}.`); renderTree();
+}
+function treeReset() {
+  const t = RPG.tree;
+  confirmSheet("Resetować drzewko?", `Wszystkie ${t.used} ${plW(t.used, "punkt wróci", "punkty wrócą", "punktów wróci")} do wydania. Spełnione warunki zostają.\nKoszt: ${t.reset_cost ? monet(t.reset_cost) : "bezpłatnie (pierwszy reset)"}.\nKażdy kolejny reset kosztuje o 500 monet więcej.`, "Resetuj", async () => {
+    S.saveFailed = false;
+    const r = call("rpg_tree_reset", smithToken());
+    if (!r.ok) return toast(r.error, 4000);
+    try { await S.saving; } catch (e) { S.saveFailed = true; }
+    if (S.saveFailed) { call("rpg_smith_rollback", r.id); return infoSheet("Nie udało się zapisać", "Reset został anulowany."); }
+    FX.play("magic"); toast("Drzewko zresetowane - punkty wróciły."); renderTree();
+  });
+}
+
+/* ---------------- POJEDYNKI (v3.0 Beta 1.5, rozdz. 4.6-4.8, 19) ----------------
+   Walkę liczy rdzeń (fitrpg_rpg_duel.py) - oba telefony tym samym ziarnem i tymi samymi akcjami, więc wynik jest
+   identyczny. Połączenie: (1) Wi-Fi - WebRTC bez serwera (iceServers: []), zestawiane kodami QR (oferta → odpowiedź),
+   (2) awaryjnie same kody QR - w każdej rundzie zakładający pokazuje zobowiązanie do ruchu (skrót z solą), dołączający
+   swój ruch, a ruch zakładającego jest ujawniany w następnym kodzie, (3) walka treningowa z cieniem (bez nagród).
+   Wymieniane są tylko dane do walki. Po walce kanał jest zamykany, dane tymczasowe czyszczone. */
+const DUEL_PFX = "FD1.";
+let DU = { active: false };
+const meName = () => { try { return activeProfile().name || "Gracz"; } catch (e) { return "Gracz"; } };
+async function duelEncode(o) { return DUEL_PFX + await gzB64(JSON.stringify(o)); }
+async function duelDecode(t) { try { return t.startsWith(DUEL_PFX) ? JSON.parse(await unB64gz(t.slice(DUEL_PFX.length))) : null; } catch (e) { return null; } }
+function duelClose() {
+  clearInterval(DU.timer); clearTimeout(DU.expire);
+  try { if (DU.dc) DU.dc.close(); } catch (e) { /* zamknięty */ }
+  try { if (DU.pc) DU.pc.close(); } catch (e) { /* zamknięty */ }
+  DU = { active: false };                              // dane tymczasowe pojedynku znikają
+}
+function renderDuel() {
+  if (DU.active) return duelArena();
+  const d = RPG.duel = call("duel_info", meName()), me = d.me, mode = RPG.dmode || "rank";
+  const item = (k, icn, t, sub) => `<div class="item tap" data-dg="${k}"><span class="mic">${ic(icn, 24)}</span><div class="nm"><b>${t}</b><span class="muted small">${sub}</span></div><span class="muted">›</span></div>`;
+  main().innerHTML = rpgNav() + `
+  <div class="card duelme"><div class="dme">${charSvg(me.character)}${me.pet ? petSvg(me.pet.art, "dpet", me.pet.name) : ""}</div>
+    <div class="grow"><b>${esc(me.name)}</b><div class="small">Moc bojowa <b class="cyan">${me.cp}</b> · HP ${me.hp} · DPS ${me.dps}</div>
+      <div class="muted small">${me.pet ? `Pet: ${esc(me.pet.name)} - ${esc(me.pet.ability)}` : "Bez peta (zdolność peta niedostępna)"}</div></div></div>
+  <div class="card"><h3>NOWY POJEDYNEK</h3>
+    <div class="seg"><button data-dm="rank" class="${mode === "rank" ? "on" : ""}">Rankingowy</button><button data-dm="friend" class="${mode === "friend" ? "on" : ""}">Towarzyski</button></div>
+    <div class="muted small">${mode === "friend" ? "Bez nagród - tylko dla zabawy." : `Wygrana ${d.rewards.win}, przegrana ${d.rewards.loss}, remis ${d.rewards.draw} monet. Nagradzane dziś: ${d.today}/${d.per_day}; z tym samym rywalem nagroda raz dziennie.`}</div>
+    <div class="list menu" style="margin-top:8px">
+      ${item("host", "duel", "Utwórz pojedynek (Wi-Fi)", "oba telefony w tej samej sieci Wi-Fi - zestawiacie połączenie, skanując 2 kody QR")}
+      ${item("join", "camera", "Dołącz do pojedynku (Wi-Fi)", "zeskanuj kod z telefonu rywala")}
+      ${item("qrhost", "phones", "Pojedynek przez kody QR (bez sieci)", "gdy Wi-Fi nie działa - w każdej rundzie skanujecie nawzajem kody")}
+      ${item("qrjoin", "phones", "Dołącz przez kody QR", "zeskanuj pierwszy kod rywala")}
+      ${item("bot", "swords", "Walka treningowa z cieniem", "na jednym telefonie, przeciw kopii Twojej postaci - bez nagród")}</div></div>
+  ${d.hist.length ? `<div class="card"><h3>HISTORIA</h3>${d.hist.map(h => `<div class="row small"><span class="grow">${esc(h.day)} · ${esc(h.opp)}${h.mode === "bot" ? " (trening)" : h.mode === "friend" ? " (towarzyski)" : ""}</span><b class="${h.r === "win" ? "pos" : h.r === "loss" ? "neg" : ""}">${esc(h.res)}</b><span class="gold" style="margin-left:6px">${h.coins ? "+" + h.coins : ""}</span></div>`).join("")}</div>` : ""}
+  ${d.rank.length ? `<div class="card"><h3>RANKING LOKALNY</h3><div class="muted small">Rywale, z którymi walczyłeś na tym profilu - bez serwera i globalnej listy.</div>${d.rank.map((x, i) => `<div class="row small"><span class="grow">${i + 1}. ${esc(x.name)}</span><span>${x.win}W · ${x.loss}P · ${x.draw}R</span></div>`).join("")}</div>` : ""}
+  <details class="card small pool"><summary>Jak przebiega pojedynek?</summary>
+    <div>• Maks. ${d.rounds} rund. W każdej obaj wybieracie akcję (${d.secs} s, potem automatycznie Obrona); ruchy są odkrywane razem.</div>
+    ${d.actions.filter(a => a.info).map(a => `<div>• <b>${esc(a.name)}</b> - ${esc(a.info)}.</div>`).join("")}
+    <div>• <b>Zdolność peta</b> - zależna od gatunku, potem odnowienie 3-4 rundy.</div>
+    <div>• Obrażenia w rundzie = DPS broni za 1 sekundę; liczą się krytyk, unik, blok, pancerz i odporności. Po ${d.rounds} rundach wygrywa ten, komu zostało więcej % HP.</div>
+    <div>• Pojedynek nie zmienia XP, rekordów ani ekwipunku. Wymieniane są tylko dane do walki (pseudonim, wygląd, wyposażenie, pet, premie drzewka).</div></details>`;
+  main().onclick = e => {
+    const m = e.target.closest("[data-dm]"); if (m) { RPG.dmode = m.dataset.dm; return renderDuel(); }
+    const g = e.target.closest("[data-dg]"); if (!g) return;
+    ({ host: duelHostRTC, join: duelJoinRTC, qrhost: duelHostQR, qrjoin: duelJoinQR, bot: duelBot })[g.dataset.dg]();
+  };
+}
+/* --- okno z kodem QR (i przycisk dalszego kroku) --- */
+function duelQR(title, step, text, btn, onBtn, extra = "") {
+  sheet(`<h2>${ic("duel", 22)}${esc(title)}</h2>${extra}<div class="small">${step}</div>
+    <div class="qrbox"><canvas id="dqr" width="592" height="592"></canvas></div>
+    <div class="btns"><button id="dq0">Anuluj</button>${btn ? `<button class="primary" id="dq1">${ic("camera", 15)}${esc(btn)}</button>` : ""}</div>`, s => {
+    drawQR($("#dqr", s), call("qr_rows", text, "L"), 2);
+    $("#dq0", s).onclick = () => { closeSheet(); duelClose(); render(); };
+    if (btn) $("#dq1", s).onclick = onBtn;
+  });
+}
+function duelScan(title, hint, want) {
+  return new Promise(res => openScanner(title, hint, t => {
+    if (!t.startsWith(DUEL_PFX)) return false;
+    duelDecode(t).then(m => {
+      if (!m || (want && !want.includes(m.t))) { toast("To nie ten kod - zeskanuj kod z ekranu rywala.", 3500); return res(null); }
+      res(m);
+    });
+    return true;
+  }));
+}
+function duelErr(msg) { closeSheet(); duelClose(); infoSheet("Pojedynek", msg); }
+function duelCard(c, warn = "", note = "") {
+  return `<div class="card duelme">${c.character ? `<div class="dme">${charSvg(c.character)}${c.pet ? petSvg(c.pet.art, "dpet", c.pet.name) : ""}</div>` : ""}
+    <div class="grow"><b>${esc(c.name)}</b><div class="small">Moc bojowa <b class="cyan">${c.cp}</b> · HP ${c.hp}</div>
+    <div class="muted small">${c.pet ? `Pet: ${esc(c.pet.name)} (${esc(c.pet.spname)}, poz. ${c.pet.lvl})` : "Bez peta"}</div>
+    <div class="muted small">${esc(c.gear.slice(0, 5).join(", ") || "bez wyposażenia")}${c.gear.length > 5 ? "…" : ""}</div></div></div>
+    ${warn ? `<div class="small lockwhy">${ic("info", 14)}${esc(warn)}</div>` : ""}${note ? `<div class="muted small">${note}</div>` : ""}`;
+}
+/* --- początek walki (wszystkie tryby) --- */
+function duelBegin(hostHello, guestHello, side, kind, mode) {
+  const r = call("duel_begin", JSON.stringify(hostHello), JSON.stringify(guestHello), mode);
+  if (!r.ok) return duelErr(r.error);
+  Object.assign(DU, { active: true, st: r.state, side, kind, cards: r.cards, theirs: {}, mine: {}, salt: {}, commits: DU.commits || {},
+                      lines: [`Pojedynek: ${r.cards[side].name} kontra ${r.cards[1 - side].name}. Wybierz akcję.`] });
+  closeSheet(); S.tab = "rpg"; S.rsub = "duel"; render(); window.scrollTo(0, 0);
+  duelTurn();
+}
+function duelBot() {
+  const a = call("duel_hello", meName(), "rank"), b = call("duel_bot_hello", meName());
+  duelClose();
+  DU.send = (r, act) => { DU.theirs[r] = call("duel_bot_act", JSON.stringify(DU.st), 1).a; };
+  duelBegin(a, b, 0, "bot", "bot");
+}
+/* --- Wi-Fi: WebRTC z wymianą oferty i odpowiedzi przez kody QR (rozdz. 19.2) --- */
+const iceDone = pc => new Promise(ok => {
+  if (pc.iceGatheringState === "complete") return ok();
+  pc.addEventListener("icegatheringstatechange", () => { if (pc.iceGatheringState === "complete") ok(); });
+  setTimeout(ok, 3000);
+});
+function duelWire(dc) {
+  DU.dc = dc;
+  dc.onmessage = e => {
+    let m; try { m = JSON.parse(e.data); } catch (x) { return; }
+    if (m.t === "ready") { DU.readyOpp = true; duelLobbyGo(); }
+    else if (m.t === "act" && Number.isInteger(m.r) && typeof m.a === "string") { DU.theirs[m.r] = m.a; duelTry(); }
+    else if (m.t === "bye" && DU.active && !(DU.st && DU.st.done)) { toast("Rywal opuścił pojedynek.", 4000); }
+  };
+  dc.onclose = () => { if (DU.active && DU.st && !DU.st.done && !DU.ending) { duelClose(); infoSheet("Pojedynek", "Połączenie zostało przerwane. Pojedynek nie został zapisany."); render(); } };
+  DU.send = (r, a) => { try { dc.send(JSON.stringify({ t: "act", r, a })); } catch (e) { toast("Brak połączenia z rywalem.", 3000); } };
+}
+function duelExpire() { DU.expire = setTimeout(() => { if (!DU.active) duelErr(`Połączenie nie zostało zestawione w ${90} s. Spróbujcie jeszcze raz (oba telefony w tej samej sieci Wi-Fi) albo użyjcie pojedynku przez kody QR.`); }, 90000); }
+function duelPC() {
+  if (!window.RTCPeerConnection) { duelErr("Ta przeglądarka nie obsługuje połączenia WebRTC - użyj pojedynku przez kody QR."); return null; }
+  return new RTCPeerConnection({ iceServers: [] });
+}
+async function duelHostRTC() {
+  duelClose();
+  const pc = duelPC(); if (!pc) return;
+  const hello = call("duel_hello", meName(), RPG.dmode || "rank");
+  Object.assign(DU, { pc, kind: "rtc", side: 0, myHello: hello });
+  duelWire(pc.createDataChannel("fitrpg-duel", { ordered: true }));
+  DU.dc.onopen = () => duelLobby();
+  sheet(`<h2>${ic("duel", 22)}Tworzę pojedynek…</h2><div class="muted small">Przygotowuję kod połączenia.</div>`);
+  await pc.setLocalDescription(await pc.createOffer());
+  await iceDone(pc);
+  duelExpire();
+  const txt = await duelEncode({ t: "offer", sdp: pc.localDescription.sdp, h: hello });
+  duelQR("Utwórz pojedynek", "<b>Krok 1 z 2:</b> rywal wybiera Pojedynki → <b>Dołącz do pojedynku (Wi-Fi)</b> i skanuje ten kod.", txt, "Skanuj odpowiedź rywala", async () => {
+    const m = await duelScan("Odpowiedź rywala", "Zeskanuj kod z ekranu telefonu rywala.", ["answer"]);
+    if (!m) return;
+    const c = call("duel_check", JSON.stringify(m.h), JSON.stringify(hello));
+    if (!c.ok) return duelErr(c.error);
+    Object.assign(DU, { oppHello: m.h, oppCard: c.card, warn: c.warn });
+    try { await pc.setRemoteDescription({ type: "answer", sdp: m.sdp }); } catch (e) { return duelErr("Nie udało się połączyć: " + e.message); }
+    sheet(`<h2>Łączenie…</h2><div class="muted small">Telefony nawiązują połączenie w sieci Wi-Fi.</div>`);
+  });
+}
+async function duelJoinRTC() {
+  duelClose();
+  const m = await duelScan("Dołącz do pojedynku", "Zeskanuj kod z ekranu zakładającego pojedynek.", ["offer"]);
+  if (!m) return;
+  const pc = duelPC(); if (!pc) return;
+  const hello = call("duel_hello", meName(), (m.h && m.h.m) || "rank");
+  const c = call("duel_check", JSON.stringify(m.h), JSON.stringify(hello));
+  if (!c.ok) return duelErr(c.error);
+  Object.assign(DU, { pc, kind: "rtc", side: 1, myHello: hello, oppHello: m.h, oppCard: c.card, warn: c.warn });
+  pc.ondatachannel = e => { duelWire(e.channel); e.channel.onopen = () => duelLobby(); };
+  try {
+    await pc.setRemoteDescription({ type: "offer", sdp: m.sdp });
+    await pc.setLocalDescription(await pc.createAnswer());
+  } catch (e) { return duelErr("Nie udało się przygotować połączenia: " + e.message); }
+  await iceDone(pc);
+  duelExpire();
+  const txt = await duelEncode({ t: "answer", sdp: pc.localDescription.sdp, h: hello });
+  duelQR("Dołącz do pojedynku", "<b>Krok 2 z 2:</b> zakładający dotyka „Skanuj odpowiedź rywala” i skanuje ten kod. Potem telefony połączą się same.", txt, "", null, duelCard(c.card, c.warn));
+}
+function duelLobby() {
+  clearTimeout(DU.expire);
+  sheet(`<h2>${ic("duel", 22)}Rywal połączony</h2>${duelCard(DU.oppCard, DU.warn, `Tryb: <b>${(DU.side === 0 ? DU.myHello.m : DU.oppHello.m) === "friend" ? "towarzyski (bez nagród)" : "rankingowy"}</b>`)}
+    <div class="btns"><button id="dl0">Rezygnuję</button><button class="primary" id="dl1">${ic("duel", 15)}Rozpocznij</button></div>`, s => {
+    $("#dl0", s).onclick = () => { try { DU.dc.send(JSON.stringify({ t: "bye" })); } catch (e) { /* - */ } closeSheet(); duelClose(); render(); };
+    $("#dl1", s).onclick = () => { DU.readyMe = true; try { DU.dc.send(JSON.stringify({ t: "ready" })); } catch (e) { return duelErr("Połączenie zostało przerwane."); }
+      $("#dl1", s).disabled = true; $("#dl1", s).textContent = "Czekam na rywala…"; duelLobbyGo(); };
+  });
+}
+function duelLobbyGo() {
+  if (!DU.readyMe || !DU.readyOpp || DU.active) return;
+  const [h, g] = DU.side === 0 ? [DU.myHello, DU.oppHello] : [DU.oppHello, DU.myHello];
+  duelBegin(h, g, DU.side, "rtc", h.m);
+}
+/* --- awaryjnie: same kody QR (rozdz. 19.3) --- */
+async function duelHostQR() {
+  duelClose();
+  const hello = call("duel_hello", meName(), RPG.dmode || "rank");
+  Object.assign(DU, { kind: "qr", side: 0, myHello: hello });
+  const txt = await duelEncode({ t: "q0", h: hello });
+  duelQR("Pojedynek przez kody QR", "<b>Krok 1:</b> rywal wybiera Pojedynki → <b>Dołącz przez kody QR</b> i skanuje ten kod.", txt, "Skanuj kod rywala", async () => {
+    const m = await duelScan("Kod rywala", "Zeskanuj kod z ekranu rywala.", ["q1"]);
+    if (!m) return;
+    const c = call("duel_check", JSON.stringify(m.h), JSON.stringify(hello));
+    if (!c.ok) return duelErr(c.error);
+    DU.oppHello = m.h;
+    sheet(`<h2>${ic("duel", 22)}Rywal gotowy</h2>${duelCard(c.card, c.warn)}
+      <div class="muted small">W każdej rundzie: wybierasz akcję → pokazujesz kod → skanujesz ruch rywala.</div>
+      <div class="btns"><button id="dh0">Anuluj</button><button class="primary" id="dh1">Rozpocznij</button></div>`, s => {
+      $("#dh0", s).onclick = () => { closeSheet(); duelClose(); render(); };
+      $("#dh1", s).onclick = () => { DU.send = duelSendQRHost; duelBegin(hello, m.h, 0, "qr", hello.m); };
+    });
+  });
+}
+async function duelJoinQR() {
+  duelClose();
+  const m = await duelScan("Dołącz przez kody QR", "Zeskanuj pierwszy kod z ekranu rywala.", ["q0"]);
+  if (!m) return;
+  const hello = call("duel_hello", meName(), m.h.m || "rank");
+  const c = call("duel_check", JSON.stringify(m.h), JSON.stringify(hello));
+  if (!c.ok) return duelErr(c.error);
+  Object.assign(DU, { kind: "qr", side: 1, myHello: hello, oppHello: m.h, commits: {} });
+  const txt = await duelEncode({ t: "q1", h: hello });
+  duelQR("Dołącz przez kody QR", "<b>Krok 2:</b> rywal skanuje ten kod i wybiera pierwszą akcję. Potem zeskanuj jego kod rundy 1.", txt, "Skanuj ruch rywala (runda 1)", async () => {
+    const q = await duelScan("Ruch rywala", "Zeskanuj kod rundy 1 z ekranu rywala.", ["qa"]);
+    if (!q || q.r !== 0) return q && toast("To kod innej rundy.", 3000);
+    DU.commits = { 0: q.c };
+    DU.send = duelSendQRGuest;
+    duelBegin(m.h, hello, 1, "qr", m.h.m);
+  }, duelCard(c.card, c.warn));
+}
+async function duelSendQRHost(r, a) {
+  const s = call("duel_commit", a);
+  DU.salt[r] = s.s;
+  const prev = r > 0 ? { a: DU.mine[r - 1], s: DU.salt[r - 1] } : null;
+  const txt = await duelEncode({ t: "qa", r, c: s.c, p: prev });
+  await new Promise(done => duelQR(`Runda ${r + 1}: Twój ruch`, "Pokaż kod rywalowi (Twój ruch jest ukryty do następnej rundy), potem zeskanuj jego ruch.", txt, "Skanuj ruch rywala", async () => {
+    const m = await duelScan("Ruch rywala", `Zeskanuj kod rundy ${r + 1} z ekranu rywala.`, ["qb"]);
+    if (!m) return;
+    if (m.r !== r) return toast("To kod innej rundy.", 3000);
+    DU.theirs[r] = m.a; closeSheet(); done();
+  }));
+}
+async function duelSendQRGuest(r, b) {
+  const txt = await duelEncode({ t: "qb", r, a: b });
+  await new Promise(done => duelQR(`Runda ${r + 1}: Twój ruch`, "Pokaż kod rywalowi, potem zeskanuj jego następny kod (z odkrytym ruchem tej rundy).", txt, "Skanuj kod rywala", async () => {
+    const m = await duelScan("Kod rywala", "Zeskanuj kolejny kod z ekranu rywala.", ["qa"]);
+    if (!m) return;
+    if (m.r !== r + 1 || !m.p) return toast("To kod innej rundy.", 3000);
+    if (!call("duel_verify", m.p.a, m.p.s, DU.commits[r]).ok) return duelErr("Ruch rywala nie zgadza się z jego wcześniejszym kodem - pojedynek przerwany.");
+    DU.theirs[r] = m.p.a;
+    if (m.c) DU.commits[r + 1] = m.c;
+    closeSheet(); done();
+  }));
+}
+/* --- arena --- */
+function duelArena() {
+  const st = DU.st, me = DU.side, op = 1 - me, c = DU.cards;
+  const avail = DU.avail || (c[me].pet ? ["atk", "heavy", "quick", "def", "counter", "pet"] : ["atk", "heavy", "quick", "def", "counter"]);
+  const names = { atk: "Atak", heavy: "Mocny cios", quick: "Szybki atak", def: "Obrona", counter: "Kontratak", pet: c[me].pet ? c[me].pet.ability : "Pet" };
+  const all = ["atk", "heavy", "quick", "def", "counter"].concat(c[me].pet ? ["pet"] : []);
+  const side = (i, cls) => `<div class="dside ${cls}" id="ds${i}"><div class="dname">${esc(c[i].name)}</div>
+    <div class="hpbar"><i id="hp${i}" style="width:${Math.max(0, 100 * st.hp[i] / st.max[i])}%"></i></div><div class="small center" id="hpt${i}">${Math.max(0, Math.round(st.hp[i]))} / ${Math.round(st.max[i])} HP</div>
+    <div class="dfig">${charSvg(c[i].character)}${c[i].pet ? petSvg(c[i].pet.art, "dpet", c[i].pet.name) : ""}<span class="dfloat" id="df${i}"></span></div></div>`;
+  main().innerHTML = `<div class="arena">
+    <div class="dtop"><b>Runda ${Math.min(st.r + 1, 8)} / 8</b><span class="muted small">${DU.kind === "bot" ? "trening z cieniem" : DU.kind === "qr" ? "kody QR" : "Wi-Fi"}${st.mode === "friend" ? " · towarzyski" : ""}</span><span id="dtime" class="gold"></span></div>
+    <div class="dfield">${side(me, "me")}<div class="dvs">VS</div>${side(op, "opp")}</div>
+    <div class="dlog" id="dlog">${(DU.lines || []).map(l => `<div>${esc(l)}</div>`).join("")}</div>
+    <div class="dacts" id="dacts">${all.map(a => `<button data-da="${a}" ${avail.includes(a) && !DU.my && !st.done ? "" : "disabled"}>${esc(names[a])}${a === "pet" && !avail.includes("pet") ? ` <span class="muted">(${st.cd[me]})</span>` : ""}</button>`).join("")}</div>
+    <div class="btns"><button class="ghost" id="dquit">Opuść pojedynek</button></div></div>`;
+  main().onclick = e => {
+    const b = e.target.closest("[data-da]"); if (b && !b.disabled) return duelChoose(b.dataset.da);
+    if (e.target.closest("#dquit")) confirmSheet("Opuścić pojedynek?", "Walka zostanie przerwana bez zapisu i bez nagrody.", "Opuść", () => {
+      try { if (DU.dc) DU.dc.send(JSON.stringify({ t: "bye" })); } catch (x) { /* - */ } DU.ending = true; duelClose(); render();
+    });
+  };
+}
+function duelTurn() {
+  if (!DU.active) return;
+  clearInterval(DU.timer);
+  if (DU.st.done) return duelEnd();
+  DU.my = null;
+  duelArena();
+  if (DU.kind === "qr") return;                        // w trybie kodów QR bez limitu czasu (skanowanie trwa)
+  let left = 20;
+  const tick = () => { const el = $("#dtime"); if (el) el.textContent = `${left} s`; };
+  tick();
+  DU.timer = setInterval(() => { left--; tick(); if (left <= 0) { clearInterval(DU.timer); duelChoose("def"); } }, 1000);
+}
+async function duelChoose(a) {
+  if (DU.my || DU.busy || !DU.active) return;
+  clearInterval(DU.timer);
+  DU.my = a; DU.mine[DU.st.r] = a;
+  FX.play("tap");
+  document.querySelectorAll("#dacts button").forEach(b => (b.disabled = true));
+  const log = $("#dlog"); if (log) log.innerHTML = `<div class="muted">Wybrano: ${esc(a === "pet" ? DU.cards[DU.side].pet.ability : { atk: "Atak", heavy: "Mocny cios", quick: "Szybki atak", def: "Obrona", counter: "Kontratak" }[a])}. Czekam na ruch rywala…</div>`;
+  await DU.send(DU.st.r, a);
+  duelTry();
+}
+function duelTry() {
+  if (!DU.active || DU.busy || !DU.my) return;
+  const r = DU.st.r, theirs = DU.theirs[r];
+  if (!theirs) return;
+  DU.busy = true;
+  const [a, b] = DU.side === 0 ? [DU.my, theirs] : [theirs, DU.my];
+  const res = call("duel_round", JSON.stringify(DU.st), a, b, DU.side);
+  duelAnimate(res, () => { DU.st = res.state; DU.avail = res.avail; DU.lines = res.lines; DU.busy = false; duelTurn(); });
+}
+function duelAnimate(res, done) {
+  const anim = smithAnimOK(), seq = [];
+  [0, 1].forEach(i => { if (res.out[i].hit) seq.push([i, res.out[i].hit]); });
+  [0, 1].forEach(i => { if (res.out[i].counter) seq.push([i, res.out[i].counter]); });
+  const fx = (i, h) => {
+    const at = $("#ds" + i), df = $("#ds" + (1 - i)), fl = $("#df" + (1 - i));
+    if (at) { at.classList.remove("lunge"); void at.offsetWidth; at.classList.add("lunge"); }
+    if (df) { df.classList.remove("hit", "dodge", "block"); void df.offsetWidth; df.classList.add(h.dodge ? "dodge" : h.block ? "block" : "hit"); }
+    if (fl) { fl.className = "dfloat show" + (h.crit ? " crit" : ""); fl.textContent = h.dodge ? "UNIK" : `${h.crit ? "KRYTYK! " : ""}−${Math.round(h.dmg)}${h.block ? " BLOK" : ""}`; }
+    FX.play(h.dodge ? "fizzle" : h.crit ? "runeGood" : h.block ? "knock" : "anvil"); FX.vibrate(h.crit ? 40 : 15);
+  };
+  let t = 0;
+  seq.forEach(([i, h]) => { setTimeout(() => fx(i, h), t); t += anim ? 700 : 0; });
+  setTimeout(() => {
+    [0, 1].forEach(i => { const bar = $("#hp" + i), tx = $("#hpt" + i); if (bar) bar.style.width = Math.max(0, 100 * res.state.hp[i] / res.state.max[i]) + "%"; if (tx) tx.textContent = `${Math.max(0, Math.round(res.state.hp[i]))} / ${Math.round(res.state.max[i])} HP`; });
+    const log = $("#dlog"); if (log) log.innerHTML = res.lines.map(l => `<div>${esc(l)}</div>`).join("");
+    setTimeout(done, anim ? 900 : 0);
+  }, t + (anim ? 300 : 0));
+}
+async function duelEnd() {
+  clearInterval(DU.timer);
+  DU.ending = true;
+  const r = call("duel_finish", JSON.stringify(DU.st), DU.side);
+  let finalQR = "";
+  if (DU.kind === "qr" && DU.side === 0) {               // ostatni ruch zakładającego - rywal musi go zobaczyć, żeby policzyć wynik
+    const last = DU.st.r - 1;
+    finalQR = await duelEncode({ t: "qa", r: DU.st.r, p: { a: DU.mine[last], s: DU.salt[last] }, end: 1 });
+  }
+  if (DU.kind === "rtc") { try { DU.dc.send(JSON.stringify({ t: "bye" })); } catch (e) { /* - */ } setTimeout(() => { try { DU.dc.close(); DU.pc.close(); } catch (e) { /* - */ } }, 1500); }
+  const res = r.ok ? r : { result: "draw", title: "Pojedynek zakończony", coins: 0, note: r.error };
+  FX.play(res.result === "win" ? "level" : res.result === "loss" ? "fizzle" : "save");
+  if (res.result === "win") FX.burst("level");
+  sheet(`<h2 class="${res.result === "win" ? "pos" : res.result === "loss" ? "neg" : ""}" style="text-align:center">${esc(res.title)}</h2>
+    <div class="small center">${DU.cards[DU.side].name} kontra ${esc(DU.cards[1 - DU.side].name)} · rund: ${DU.st.r} · zostało HP: ${Math.round(100 * Math.max(0, DU.st.hp[DU.side]) / DU.st.max[DU.side])}% / ${Math.round(100 * Math.max(0, DU.st.hp[1 - DU.side]) / DU.st.max[1 - DU.side])}%</div>
+    ${res.coins ? `<div class="big gold">+${res.coins} monet</div>` : `<div class="muted small center">${esc(res.note || "bez nagrody")}</div>`}
+    ${finalQR ? `<div class="small"><b>Pokaż ten kod rywalowi</b> - zobaczy Twój ostatni ruch i wynik walki.</div><div class="qrbox"><canvas id="dqf" width="592" height="592"></canvas></div>` : ""}
+    <div class="btns"><button class="primary" id="de0">Zamknij</button></div>`, s => {
+    if (finalQR) drawQR($("#dqf", s), call("qr_rows", finalQR, "L"), 2);
+    $("#de0", s).onclick = () => { closeSheet(); duelClose(); render(); };
   });
 }

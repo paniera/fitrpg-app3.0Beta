@@ -10,7 +10,7 @@ punkty procentowe ("pp", np. szansa krytyczna), mnożnik procentowy ("pct", np. 
 czy mnożnik krytyka ("mult"). Warstwa RPG NIE wpływa na XP, poziomy, rekordy, progres ani odznaki.
 """
 
-BALANCE_VERSION = "3.0-beta-1.4"    # zapisywana w każdej nowej nagrodzie (pole "bal")
+BALANCE_VERSION = "3.0-beta-1.5"    # zapisywana w każdej nowej nagrodzie (pole "bal"); sprawdzana przed pojedynkiem
 REWARD_SYSTEM_VERSION = 1           # część klucza idempotencji i ziarna łupu (rozdz. 22.9)
 CATALOG_VERSION = 1
 MERCHANT_VERSION = 1
@@ -264,7 +264,36 @@ PET_XP_DUNGEON = 10                 # ukończony dungeon (dodatkowo do wpisów e
 PET_XP_QUEST = 3                    # wykonane zadanie
 PET_XP_DAY_CAP = 50                 # maks. XP peta dziennie na profil
 PET_NAME_MAX = 20                   # znaków w imieniu
-PET_ABILITY = {                     # aktywna zdolność w pojedynkach (rozdz. 13.6a) - pojedynki w kolejnej becie
+# ------------------------------------------------------------------------------------------------
+#  DRZEWKO UMIEJĘTNOŚCI (rozdz. 18) - od Bety 1.5. Węzły i warunki: fitrpg_rpg_skills.py
+# ------------------------------------------------------------------------------------------------
+TREE_POINTS_START = 1               # punkt startowy
+TREE_LEVELS_PER_POINT = 2           # +1 punkt za każde 2 NOWE poziomy postaci od aktywacji RPG
+TREE_POINTS_MAX = 30
+TREE_RESET_COST = 500               # reset nr k (k >= 2) kosztuje 500 x (k - 1) monet, pierwszy bezpłatny
+TREE_CAPS = {"atk": 0.15, "hpPct": 0.15, "armorPct": 0.10, "crit": 0.08, "dodge": 0.08, "block": 0.08, "aps": 0.08,
+             "resPhys": 0.08, "resFire": 0.08, "resIce": 0.08, "resPoison": 0.08, "resLight": 0.08, "resMagic": 0.08}
+TREE_WEEK_GOAL = 3                  # „cel tygodniowy” = min. 3 dni treningowe w tygodniu kalendarzowym (jak odznaka Stałość)
+
+# ------------------------------------------------------------------------------------------------
+#  POJEDYNKI (rozdz. 4.6-4.8, 19) - od Bety 1.5. Silnik: fitrpg_rpg_duel.py
+# ------------------------------------------------------------------------------------------------
+DUEL_PROTOCOL = 1
+DUEL_ROUNDS = 8
+DUEL_ACTION_SECONDS = 20            # potem automatycznie „Obrona”
+DUEL_SESSION_SECONDS = 90           # zestawienie połączenia
+DUEL_MULT = {"atk": 1.00, "heavy": 1.45, "quick": 0.75}
+DUEL_HEAVY_DODGE = 0.10             # mocny cios: +10 pp uniku przeciwnika
+DUEL_QUICK_CRIT = 0.10              # szybki atak: +10 pp własnego krytyka
+DUEL_DEFEND = 0.45                  # obrona: -45% otrzymanych obrażeń
+DUEL_COUNTER_HIT, DUEL_COUNTER_RED, DUEL_COUNTER_ELSE = 0.50, 0.35, 0.20
+DUEL_CRIT_MAX, DUEL_DODGE_MAX = 0.60, 0.50      # limity z premiami akcji (statystyki: 40% i 30%)
+DUEL_HIT_SPREAD = (0.90, 1.10)
+DUEL_REWARD = {"win": 30, "loss": 10, "draw": 15}
+DUEL_REWARDED_PER_DAY = 3
+DUEL_CP_WARN = 0.25
+
+PET_ABILITY = {                     # aktywna zdolność w pojedynkach (rozdz. 13.6a)
     "P01": ("Zasadzka", "atak ×1,20 i +20 pp szansy krytycznej", 3),
     "P02": ("Wierna osłona", "o 25% mniej otrzymanych obrażeń w tej rundzie i tarcza 4% maks. HP", 3),
     "P03": ("Szarża", "atak ×1,30, przeciwnik ma −10% szybkości ataku w następnej rundzie", 3),

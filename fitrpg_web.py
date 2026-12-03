@@ -24,11 +24,13 @@ import fitrpg_rpg_balans as RB
 import fitrpg_rpg_blacksmith as RK
 import fitrpg_rpg_chests as RC
 import fitrpg_rpg_dev as RD
+import fitrpg_rpg_duel as RV
 import fitrpg_rpg_economy as RE
 import fitrpg_rpg_enchanting as RN
 import fitrpg_rpg_grafika as RG
 import fitrpg_rpg_items as RI
 import fitrpg_rpg_pets as RP
+import fitrpg_rpg_skills as RT
 import fitrpg_rpg_storage as RS
 import fitrpg_sync as SY
 
@@ -1275,7 +1277,7 @@ def rpg_state():
     r = _rpg()
     st = RS.state(r)
     eq = RS.equipped_map(r)
-    cs = RI.char_stats(eq, RP.stat_pet(st))
+    cs = RI.char_stats(eq, RP.stat_pet(st), RT.state(_d(), r)["bonus"])
     slot_of = {iid: s for s, iid in st["equipment"].items()}
     slots = {}
     for s in RB.SLOTS:
@@ -1360,8 +1362,8 @@ def _compare(r, iid, slot):
     d = RI.DEFS[it["def"]]
     if slot == "mainHand" and d.get("hands") == 2:
         new.pop("offHand", None)
-    pet = RP.stat_pet(st)                                # v3.0 Beta 1.4: z aktywnym petem po obu stronach
-    a, b = RI.char_stats(cur, pet)["final"], RI.char_stats(new, pet)["final"]
+    pet, tree = RP.stat_pet(st), RT.state(_d(), r)["bonus"]     # z aktywnym petem i drzewkiem po obu stronach
+    a, b = RI.char_stats(cur, pet, tree)["final"], RI.char_stats(new, pet, tree)["final"]
     rows = []
     for k, lab, kind in (("dps", "DPS", "n"), ("hp", "Punkty życia", "n"), ("armor", "Pancerz", "n"), ("aps", "Szybkość ataku", "a"),
                          ("crit", "Szansa krytyczna", "p"), ("critDmg", "Obrażenia krytyczne", "p"), ("dodge", "Unik", "p"),
@@ -1450,7 +1452,7 @@ def rpg_unequip(slot):
 def rpg_sources():
     """„Skąd pochodzą statystyki?” - wkład każdego źródła (przedmioty, profil zbroi, zestawy, aktywny pet) i capy."""
     r = _rpg()
-    cs = RI.char_stats(RS.equipped_map(r), RP.stat_pet(RS.state(r)))
+    cs = RI.char_stats(RS.equipped_map(r), RP.stat_pet(RS.state(r)), RT.state(_d(), r)["bonus"])
     src = []
     for s in cs["sources"]:
         stats = []
@@ -1470,7 +1472,7 @@ def rpg_sources():
     specials = [f"{RI.stat_label(k)} {RI.fmt_stat(k, v)}" for k, v in sorted(cs["specials"].items())]
     return _j(dict(sources=src, capped=capped, specials=specials, effects=cs["effects"],
                    base="Postać bez wyposażenia: 100 HP, szansa krytyczna 5%, obrażenia krytyczne 150%, pięści 4 obrażeń, "
-                        "1 atak/s. Premie daje też aktywny pet. Drzewko umiejętności dojdzie w kolejnej becie."))
+                        "1 atak/s. Premie dają też aktywny pet i aktywne umiejętności z drzewka."))
 
 
 def rpg_stat_info(key):
@@ -2167,6 +2169,223 @@ def rpg_pet_delete(pid):
 
 def rpg_pet_ack(event_id):
     return rpg_flag("ack:" + str(event_id), True)
+
+
+# --------------------------------------------------------------------------------------
+#  v3.0 Beta 1.5 - DRZEWKO UMIEJĘTNOŚCI (rozdz. 18). Logika: fitrpg_rpg_skills.py
+# --------------------------------------------------------------------------------------
+_GROUP_LABEL = {"resElem": "Odporność na żywioły", "resAll": "Wszystkie odporności"}
+
+
+def _bonus_text(bonus):
+    return ", ".join(f"{_GROUP_LABEL.get(k) or RI.stat_label(k)} {RI.fmt_stat(k, v)}" for k, v in bonus)
+
+
+def _prog_text(p):
+    v, t = p["value"], p["target"]
+    if p["key"].startswith("node:"):
+        return f"{p['unit']} {'✓' if p['ok'] else '✗'}"
+    if "masy" in p["unit"]:
+        return f"{v:.2f} / {t:.2f} {p['unit']}".replace(".", ",")
+    fv = int(v) if abs(v - round(v)) < 1e-6 or v >= 100 else round(v, 1)
+    return f"{fv} / {t:g} {p['unit']}".replace(".", ",")
+
+
+def rpg_tree():
+    r = _rpg()
+    ts = RT.state(_d(), r)
+    on = RS.state(r)["tree"]["on"]
+    names = {n["id"]: n["name"] for n in RT.NODES}
+    branches = []
+    for bid, bname, icon in RT.BRANCHES:
+        nodes = []
+        for n in (x for x in RT.NODES if x["branch"] == bid):
+            nid = n["id"]
+            if nid in ts["active"]:
+                status, why = "active", "aktywna"
+            elif nid in ts["inactive"]:
+                status, why = "off", ts["inactive"][nid]
+            elif not ts["met"][nid]:
+                status, why = "locked", "warunek jeszcze niespełniony"
+            elif not RT.deps_ok(n, ts["active"]):
+                status, why = "deps", ("najpierw aktywuj jedną z: " if n["any_dep"] else "najpierw aktywuj: ") + \
+                    ", ".join(names[d] for d in n["deps"])
+            elif ts["free"] < 1:
+                status, why = "nopoints", "warunek spełniony - brak wolnego punktu"
+            else:
+                status, why = "ready", "można aktywować"
+            prog = ts["prog"][nid]
+            b = RC_BADGE(n.get("badge"))
+            nodes.append(dict(id=nid, name=n["name"], cond=n["cond"], bonus=_bonus_text(n["bonus"]), status=status, why=why,
+                              met=ts["met"][nid], queued=nid in on, deps=[names[d] for d in n["deps"]], any_dep=n["any_dep"],
+                              prog=[dict(text=_prog_text(p), ok=p["ok"], frac=min(1.0, p["value"] / p["target"])) for p in prog],
+                              badge=b))
+        branches.append(dict(id=bid, name=bname, icon=icon, nodes=nodes,
+                             active=sum(1 for x in nodes if x["status"] == "active")))
+    pts = ts["points"]
+    return _j(dict(total=pts["total"], free=ts["free"], used=len(ts["active"]), lvl_now=pts["lvl_now"], lvl_act=pts["lvl_act"],
+                   next_lvl=pts["next_lvl"], max=RB.TREE_POINTS_MAX, resets=ts["resets"], reset_cost=RT.reset_cost(ts["resets"]),
+                   coins=RS.state(r)["coins"], bonus=_bonus_text(ts["bonus"]), branches=branches,
+                   caps=_bonus_text(sorted((k, v) for k, v in RB.TREE_CAPS.items() if k in ("atk", "hpPct", "armorPct", "crit", "dodge")))))
+
+
+def RC_BADGE(bid):
+    b = C.BADGE_BY_ID.get(bid) if bid else None
+    if not b:
+        return None
+    t = C.best_tier(_d(), bid)
+    return dict(name=b["name"], tier=C.TIERS[t][0] if t is not None and t >= 0 else None)
+
+
+def rpg_tree_on(nid, token=""):
+    r = _rpg()
+    ok, res = RT.activate(_d(), r, str(nid), token or None)
+    res, err = _save_or_rollback(r, ok, res, "aktywacja")
+    if err:
+        return err
+    return _j(dict(ok=True, id=res["id"], name=RT.NODE[res["node"]]["name"]))
+
+
+def rpg_tree_reset(token=""):
+    r = _rpg()
+    ok, res = RT.reset(_d(), r, token or None)
+    res, err = _save_or_rollback(r, ok, res, "reset")
+    if err:
+        return err
+    return _j(dict(ok=True, id=res["id"], cost=res["coins"]))
+
+
+# --------------------------------------------------------------------------------------
+#  v3.0 Beta 1.5 - POJEDYNKI (rozdz. 4.6-4.8, 19). Silnik: fitrpg_rpg_duel.py. Połączenie (WebRTC / kody QR) i
+#  prezentacja - w rpg.js; tu tylko dane do wymiany, sprawdzanie, rundy i zapis wyniku.
+# --------------------------------------------------------------------------------------
+def _duel_card(snap):
+    eq = {s: RI.DEFS[v[0]] for s, v in snap["eq"].items()}
+    pet = None
+    if snap.get("pet"):
+        sp, q, lvl, name = snap["pet"]
+        pet = dict(name=name, spname=RP.INFO[sp]["name"], lvl=lvl, art=RG.pet_icon(sp),
+                   ability=RB.PET_ABILITY[sp][0], **_qinfo(q))
+    f = RV.fighter(snap)
+    return dict(name=snap["name"], uid=snap.get("uid", ""), cp=int(round(f["cp"])), hp=int(round(f["hp"])),
+                dps=round(f["dps"], 1), character=RG.character(snap["cos"], eq), pet=pet,
+                gear=[f"{RI.DEFS[v[0]]['name']} {RB.QUALITY_SYMBOL[v[1]]}" + (f" +{v[2]}" if v[2] else "") for v in snap["eq"].values()])
+
+
+def _my_snap(name):
+    return RV.snapshot(_d(), _rpg(), name)
+
+
+def duel_info(name=""):
+    r = _rpg()
+    hist, rank = RV.history(r)
+    today = date.today().isoformat()
+    names = {"win": "Wygrana", "loss": "Przegrana", "draw": "Remis"}
+    return _j(dict(me=_duel_card(_my_snap(name)), today=RV.rewarded_today(r, today), per_day=RB.DUEL_REWARDED_PER_DAY,
+                   rewards=RB.DUEL_REWARD, rounds=RB.DUEL_ROUNDS, secs=RB.DUEL_ACTION_SECONDS,
+                   actions=[dict(id=a, name=RV.ACTION_NAMES[a], info=RV.ACTION_INFO[a]) for a in RV.ACTIONS],
+                   hist=[dict(day=h.get("day", ""), opp=h.get("oname", ""), res=names.get(h.get("result"), ""), r=h.get("result"),
+                              coins=h.get("coins", 0), mode=h.get("mode"), why=h.get("why") or "") for h in hist],
+                   rank=rank))
+
+
+def duel_hello(name="", mode="rank"):
+    return _j(RV.hello(_my_snap(name), mode))
+
+
+def duel_bot_hello(name=""):
+    s = _my_snap(name)
+    return _j(dict(RV.hello(dict(s, name="Cień", uid="cien"), "bot"), m="bot"))
+
+
+def duel_check(hello_json, my_hello_json=""):
+    """Sprawdzenie kodu / wiadomości przeciwnika: wersja gry, zakresy liczb; karta przeciwnika i ostrzeżenie o mocy."""
+    try:
+        h = json.loads(hello_json)
+    except (TypeError, ValueError):
+        return _j(dict(ok=False, error="Nieczytelny kod pojedynku."))
+    ok, res = RV.validate_hello(h)
+    if not ok:
+        return _j(dict(ok=False, error=res))
+    card = _duel_card(res["s"])
+    warn = ""
+    if my_hello_json:
+        mine = RV.cp_of(json.loads(my_hello_json)["s"])
+        hi, lo = max(mine, card["cp"]), max(1.0, min(mine, card["cp"]))
+        if hi / lo - 1 > RB.DUEL_CP_WARN:
+            warn = f"Duża różnica mocy bojowej: {int(round(mine))} kontra {card['cp']} - walka może być nierówna."
+    return _j(dict(ok=True, card=card, warn=warn, mode=res.get("m"), hello=res))
+
+
+def duel_begin(host_json, guest_json, mode=""):
+    """Nowy mecz: gracz 0 = zakładający (A), 1 = dołączający (B). Oba telefony liczą to samo."""
+    hs = []
+    for h in (json.loads(host_json), json.loads(guest_json)):
+        if h.get("m") == "bot":                          # cień = kopia własnej postaci (walka treningowa)
+            hs.append(h)
+            continue
+        ok, res = RV.validate_hello(h)
+        if not ok:
+            return _j(dict(ok=False, error=res))
+        hs.append(res)
+    st = RV.new_match(hs[0], hs[1], mode or hs[0].get("m", "rank"))
+    return _j(dict(ok=True, state=st, cards=[_duel_card(hs[0]["s"]), _duel_card(hs[1]["s"])]))
+
+
+def _side_lines(state, i, o, who):
+    pet = state["snaps"][i].get("pet")
+    act = RB.PET_ABILITY[pet[0]][0] if o["act"] == "pet" and pet else RV.ACTION_NAMES[o["act"]]
+    L = [f"{who}: {act}"]
+    for key, label in (("hit", ""), ("counter", "Kontra: ")):
+        h = o.get(key)
+        if not h:
+            continue
+        if h["dodge"]:
+            L.append(f"{label}cios chybia - unik!")
+        else:
+            L.append(f"{label}{'Krytyczne trafienie! ' if h['crit'] else ''}{int(round(h['dmg']))} obrażeń"
+                     + (" (tarcza zablokowała część)" if h["block"] else ""))
+    if o.get("heal"):
+        L.append(f"odzyskuje {int(round(o['heal']))} HP")
+    return L
+
+
+def duel_round(state_json, act_a, act_b, my_side=0):
+    st = RV.resolve(json.loads(state_json), str(act_a), str(act_b))
+    last = st["log"][-1]
+    me = int(my_side)
+    names = ["Ty" if me == 0 else st["snaps"][0]["name"], "Ty" if me == 1 else st["snaps"][1]["name"]]
+    lines = _side_lines(st, me, last["out"][me], names[me]) + _side_lines(st, 1 - me, last["out"][1 - me], names[1 - me])
+    return _j(dict(state=st, out=last["out"], lines=lines, avail=RV.available(st, me)))
+
+
+def duel_bot_act(state_json, side=1):
+    return _j(dict(a=RV.bot_action(json.loads(state_json), int(side))))
+
+
+def duel_commit(action):
+    salt = RV.new_salt()
+    return _j(dict(c=RV.commit(str(action), salt), s=salt))
+
+
+def duel_verify(action, salt, c):
+    return _j(dict(ok=RV.commit(str(action), str(salt)) == str(c) and str(action) in RV.ACTIONS))
+
+
+def duel_finish(state_json, side=0):
+    r = _rpg()
+    st = json.loads(state_json)
+    ok, res = RV.finish(r, st, int(side))
+    if not ok:
+        return _j(dict(ok=False, error=res))
+    try:
+        S["store"].save()
+    except Exception:
+        pass
+    names = {"win": "Wygrana!", "loss": "Przegrana", "draw": "Remis"}
+    note = "" if res["coins"] else ("walka treningowa - bez nagrody" if res.get("mode") == "bot" else res.get("why") or "")
+    return _j(dict(ok=True, result=res["result"], title=names[res["result"]], coins=res["coins"], note=note,
+                   hp=res["hp"], rounds=res["rounds"]))
 
 
 def rpg_pet_def(species, q=1, lvl=0):
