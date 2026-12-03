@@ -6,19 +6,22 @@
    przy starcie prosi o sprawdzenie pamięci ("sprawdz") - brakujące pliki są pobierane od nowa, gdy jest internet.
    Pliki aplikacji: pamięć wersji (VERSION podmieniane przez zbuduj_mobile.py - nowa wersja = nowa pamięć).
    Silnik Pyodide z CDN: osobna, trwała pamięć (pobierany raz). */
-const VERSION = "fitrpg-v3beta-shell-41d09006";
+const VERSION = "fitrpg-v3beta-shell-e24fbc38";
 const PREFIX = "fitrpg-v3beta-";
 const PYODIDE_CACHE = "fitrpg-v3beta-pyodide-0.26.4";
 const SHELL = ["./", "index.html", "style.css", "efekty.js", "rysunki.js", "rpg.js", "app.js", "fitrpg_core.py", "fitrpg_sync.py", "fitrpg_web.py",
                "fitrpg_qrkod.py", "fitrpg_przekaz.py", "fitrpg_rpg_balans.py", "fitrpg_rpg_katalog.py", "fitrpg_rpg_items.py",
                "fitrpg_rpg_grafika.py", "fitrpg_rpg_storage.py", "fitrpg_rpg_economy.py", "jsqr.js", "jsqr_LICENSE.txt",
-               "manifest.json", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png"];
+               "manifest.json", "icon-192.png", "icon-512.png", "icon-maskable-512.png"];   // strona płaska (bez podfolderów)
 
 const PYODIDE_URL = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/";
 const PYODIDE_CORE = ["pyodide.js", "pyodide.asm.js", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json"];
 
+/* Każdy plik osobno: brak jednego pliku na serwerze (np. źle wgrana ikona) nie może zablokować zapisania reszty -
+   inaczej aplikacja w ogóle nie działałaby bez internetu. Brakujące pliki są pobierane z sieci przy użyciu. */
 function fillShell() {
-  return caches.open(VERSION).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: "reload" }))));
+  return caches.open(VERSION).then(c => Promise.all(SHELL.map(u =>
+    fetch(new Request(u, { cache: "reload" })).then(r => (r.ok ? c.put(u, r) : null)).catch(() => null))));
 }
 function fillEngine() {
   return caches.open(PYODIDE_CACHE).then(async c => {

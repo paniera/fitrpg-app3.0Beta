@@ -5,7 +5,7 @@
    (animowany kod QR - fitrpg_przekaz.py, odczyt aparatem: BarcodeDetector albo jsqr.js). Trwający dungeon jest
    zapamiętany osobno (można go dokończyć po zamknięciu aplikacji). */
 "use strict";
-const APP_VERSION = "3.0-beta-1.0-mobile-20261202-41d09006";            // podmieniane przez zbuduj_mobile.py
+const APP_VERSION = "3.0-beta-1.0.1-mobile-20261203-e24fbc38";            // podmieniane przez zbuduj_mobile.py
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/";
 const PY_FILES = ["fitrpg_core.py", "fitrpg_sync.py", "fitrpg_qrkod.py", "fitrpg_przekaz.py", "fitrpg_rpg_balans.py",
                   "fitrpg_rpg_katalog.py", "fitrpg_rpg_items.py", "fitrpg_rpg_grafika.py", "fitrpg_rpg_storage.py",
@@ -983,7 +983,7 @@ function renderSound() {
     <div class="btns"><button id="tsw">Próbka odliczania</button></div></div>
   <div class="card"><h3>${ic("sparkle", 18)}EFEKTY</h3>
     ${toggle("anim", "Animacje i efekty", "cząsteczki przy nowych odznakach, rekordach i awansie, połysk medali, płynne przejścia", c.anim)}
-    ${toggle("rpgAnim", "Animacje RPG", "ruch postaci i peta, blask przedmiotów legendarnych i elitarnych", c.rpgAnim)}</div>
+    ${toggle("rpgAnim", "Animacje RPG", "blask przedmiotów legendarnych i elitarnych, połysk zaklętych przedmiotów (postać jest zawsze nieruchoma)", c.rpgAnim)}</div>
   <div class="muted small" style="padding:4px 6px">${IS_IOS ? "iPhone: przełącznik wyciszenia z boku telefonu wycisza dźwięki aplikacji. Safari nie obsługuje wibracji." : "Ustawienia dotyczą tego telefonu i wszystkich profili."}</div>`;
   bindBack();
   main().querySelectorAll("input[type=range]").forEach(r => {

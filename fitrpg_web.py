@@ -1278,6 +1278,12 @@ def rpg_icons(ids_json):
     return _j({i: RG.icon(i) for i in json.loads(ids_json or "[]") if i in RI.DEFS})
 
 
+def rpg_icons_all():
+    """v3.0 Beta 1.0.1: wszystkie ikony naraz (ok. 0,3 MB, raz na uruchomienie) - przewijanie Kolekcji i ekwipunku nie
+    wywołuje już Pythona dla każdej nowej ikony."""
+    return _j({i: RG.icon(i) for i in RI.DEFS})
+
+
 def _set_info(d, eq_counts):
     s = RI.SETS.get(d.get("set"))
     if not s:

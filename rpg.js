@@ -28,10 +28,9 @@ function itemIcon(def, q, o = {}) {
     ${o.nosym ? "" : `<b class="qs">${["", "I", "II", "III", "IV", "V", "VI"][q] || ""}</b>`}
     ${o.lvl ? `<i class="ql">+${o.lvl}</i>` : ""}${o.n > 1 ? `<i class="qn">×${o.n}</i>` : ""}${o.lock ? `<i class="qlock">${ic("lock", 13)}</i>` : ""}</span>`;
 }
+/* v3.0 Beta 1.0.1: postać i założone wyposażenie bez animacji (statyczny rysunek) */
 function charSvg(layers) {
-  const g = k => layers.filter(l => l.g === k).map(l => [l.p, l.c]);
-  return `<svg class="char" viewBox="0 0 160 220" aria-label="Postać"><g class="idle">${lowPoly(g("body"))}</g>
-    <g class="sway">${lowPoly(g("main"))}</g><g class="sway2">${lowPoly(g("off"))}</g></svg>`;
+  return `<svg class="char" viewBox="0 0 160 220" aria-label="Postać">${lowPoly(layers.map(l => [l.p, l.c]))}</svg>`;
 }
 
 /* ---------------- RPG: wejście, podstrony ---------------- */
@@ -40,23 +39,34 @@ function rpgNav() {
   return `<div class="rnav" id="rnav">${t("char", "rpg", "Postać")}${t("dungeons", "swords", "Dungeony")}${t("merchant", "shop", "Handlarz")}${t("collection", "book", "Kolekcja")}</div>
     <div class="rsoon muted small">${ic("hammer", 14)}Kowal · ${ic("enchant", 14)}Zaklinacz · ${ic("paw", 14)}Pety · ${ic("tree", 14)}Drzewko · ${ic("duel", 14)}Pojedynki - w kolejnych wersjach beta</div>`;
 }
-function bindRpgNav() {
-  const n = $("#rnav"); if (!n) return;
-  n.onclick = e => {
-    const b = e.target.closest("[data-rs]"); if (!b) return;
-    if (getRun() && b.dataset.rs !== "dungeons") return toast("Trwa dungeon - dokończ go albo się poddaj.", 3000);
-    S.rsub = b.dataset.rs; if (S.rsub !== "dungeons") S.dg = null;
-    render(); window.scrollTo(0, 0);
-  };
+/* v3.0 Beta 1.0.1: zakładki RPG obsługuje jeden stały odbiornik kliknięć na całym dokumencie - nie zależy
+   od tego, czy podstrona narysowała się bez błędu, i nie da się go „zgubić” przy przerysowaniu ekranu.
+   Wcześniej odbiornik był przypinany do paska po każdym narysowaniu podstrony: gdy podstrona przerwała rysowanie
+   błędem, pasek zostawał bez obsługi i zakładki przestawały reagować. */
+function rpgNavGo(b) {
+  if (getRun() && b.dataset.rs !== "dungeons") return toast("Trwa dungeon - dokończ go albo się poddaj.", 3000);
+  if (b.dataset.rs === S.rsub && !S.dg) return;
+  S.rsub = b.dataset.rs; if (S.rsub !== "dungeons") S.dg = null;
+  render(); window.scrollTo(0, 0);
 }
+document.addEventListener("click", e => {
+  const b = e.target.closest && e.target.closest("#rnav [data-rs]");
+  if (b && S.tab === "rpg") rpgNavGo(b);
+});
+function bindRpgNav() { /* zgodność: obsługa jest stała (rpgNavGo) */ }
 function renderRPG() {
-  if (!S.rq) S.rq = Object.fromEntries(call("rpg_meta").qualities.map(x => [x.q, x.qcolor]));
-  const sub = getRun() ? "dungeons" : (S.rsub || "char");
-  S.rsub = sub;
-  if (sub === "dungeons") { renderDungeons(); main().insertAdjacentHTML("afterbegin", rpgNav()); bindRpgNav(); return; }
-  ({ char: renderRpgChar, merchant: renderMerchant, collection: renderCollection })[sub]();
-  bindRpgNav();
-  rpgFirstEntry(sub);
+  try {
+    if (!S.rq) S.rq = Object.fromEntries(call("rpg_meta").qualities.map(x => [x.q, x.qcolor]));
+    if (!RPG.allIcons) { Object.assign(RPG.icons, call("rpg_icons_all")); RPG.allIcons = true; }   // raz: wszystkie ikony
+    const sub = getRun() ? "dungeons" : (S.rsub || "char");
+    S.rsub = sub;
+    if (sub === "dungeons") { renderDungeons(); main().insertAdjacentHTML("afterbegin", rpgNav()); return; }
+    ({ char: renderRpgChar, merchant: renderMerchant, collection: renderCollection })[sub]();
+    rpgFirstEntry(sub);
+  } catch (e) {                                       // podstrona się nie narysowała - zakładki nadal działają
+    console.error("RPG", e);
+    main().innerHTML = rpgNav() + `<div class="card small lockwhy">${ic("info", 14)}Nie udało się wyświetlić tej zakładki. Wybierz inną zakładkę albo uruchom aplikację ponownie.<div class="muted small" style="margin-top:4px">${esc(String(e && e.message || e).split("\n").filter(Boolean).pop() || "")}</div></div>`;
+  }
 }
 /* Rozdz. 1.5: przy pierwszym wejściu - informacja o warstwie RPG i cofaniu wpisów (można wyłączyć na stałe),
    krótkie wprowadzenie do pominięcia. Wersja Beta: okienko „Funkcja eksperymentalna” przy każdej nowej podstronie. */
@@ -238,20 +248,28 @@ function renderCollection() {
     <div class="chips">${INV_CATS.map(([k, l]) => `<button class="chip ${f.cat === k ? "on" : ""}" data-cc="${k}">${l}</button>`).join("")}
       <button class="chip ${f.only ? "on" : ""}" id="conly">Tylko odkryte</button></div></div>
     <div class="vgrid" id="cgrid"><div class="vin" id="cin"></div></div>`;
-  let items = [];
-  const COLW = 96, ROWH = 122, box = $("#cgrid"), inner = $("#cin");
+  let items = [], last = "", raf = 0;
+  /* v3.0 Beta 1.0.1: wirtualizacja względem przewijania całej strony (bez osobnego pola przewijania) - w DOM są tylko
+     wiersze widoczne na ekranie (+ zapas), rysowanie najwyżej raz na klatkę */
+  const COLW = 96, ROWH = 136, box = $("#cgrid"), inner = $("#cin");
   const filt = () => {
     const ws = words(f.text);
     items = c.items.filter(x => (!f.cat || x.cat === f.cat) && (!f.only || x.found.length) && ws.every(w => norm(x.name).includes(w)));
-    draw(true);
+    last = ""; draw();
   };
-  const draw = (reset) => {
+  const draw = () => {
+    raf = 0;
+    if (!document.body.contains(box)) { window.removeEventListener("scroll", onScroll); window.removeEventListener("resize", onScroll); return; }
     const cols = Math.max(3, Math.floor(box.clientWidth / COLW)), rows = Math.ceil(items.length / cols);
-    inner.style.height = rows * ROWH + "px";
-    if (reset) box.scrollTop = 0;
-    const r0 = Math.max(0, Math.floor(box.scrollTop / ROWH) - 2), r1 = Math.min(rows, r0 + Math.ceil(box.clientHeight / ROWH) + 4);
+    inner.style.height = Math.max(rows * ROWH, 60) + "px";
+    const top = -box.getBoundingClientRect().top;
+    const r0 = Math.max(0, Math.floor(top / ROWH) - 2), r1 = Math.min(rows, Math.ceil((top + window.innerHeight) / ROWH) + 2);
+    const key = [cols, r0, r1, items.length].join("/");
+    if (key === last) return;
+    last = key;
     const vis = items.slice(r0 * cols, r1 * cols);
     rpgIcons(vis.map(x => x.id));
+    if (!items.length) { inner.innerHTML = `<div class="muted small" style="padding:14px">Brak przedmiotów dla tych filtrów.</div>`; return; }
     inner.innerHTML = vis.map((x, k) => {
       const i = r0 * cols + k, top = Math.floor(i / cols) * ROWH, left = (i % cols) * (100 / cols);
       const best = x.found.length ? Math.max(...x.found) : x.qs[0];
@@ -259,7 +277,14 @@ function renderCollection() {
         <span class="nm">${esc(x.name)}</span><span class="qdots">${x.qs.map(q => `<i class="${x.found.includes(q) ? "on" : ""}" style="--qc:${S.rq[q]}"></i>`).join("")}</span></button>`;
     }).join("");
   };
-  box.onscroll = () => draw(false);
+  function onScroll() {                               // najwyżej raz na klatkę; zapasowo po 120 ms (gdy klatki stoją)
+    if (raf) return;
+    raf = 1;
+    const go = () => { if (raf) draw(); };
+    requestAnimationFrame(go); setTimeout(go, 120);
+  }
+  window.addEventListener("scroll", onScroll, { passive: true });
+  window.addEventListener("resize", onScroll, { passive: true });
   $("#cq").oninput = e => { f.text = e.target.value; filt(); };
   main().onclick = e => {
     const cc = e.target.closest("[data-cc]");

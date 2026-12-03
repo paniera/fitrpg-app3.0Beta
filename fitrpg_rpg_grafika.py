@@ -586,42 +586,172 @@ _OUTFIT_COLORS = [("#c9b48e", "#7a5a3a"), ("#5a6b4a", "#3a2f25"), ("#8a3b2e", "#
                   ("#3e5a8a", "#2b2b38"), ("#6b4f3a", "#2f2f2f"), ("#4a4f58", "#2a2e35"), ("#9a8f7a", "#5a4b3a")]
 
 
+CX = 80.0                                                       # oś symetrii postaci (pole 160 x 220)
+HAND_R, HAND_L = (50.5, 118.0), (109.5, 118.0)                  # dłoń prawa (po lewej stronie obrazka) i lewa
+
+
+def _mir(pts):
+    """Odbicie lustrzane względem osi postaci (lewa strona ciała z prawej)."""
+    return [(2 * CX - x, y) for x, y in pts]
+
+
+def _both(F, pts, c, s=.24):
+    """Ten sam kształt po obu stronach ciała (ręce, nogi, naramienniki, buty)."""
+    F(pts, c, s)
+    F(_mir(pts), c, s)
+
+
+# Kształty ciała (v3.0 Beta 1.0.1: głowa mniejsza - ok. 6 długości głowy na wysokość postaci).
+HEAD = [(67, 28), (69, 18), (80, 14), (91, 18), (93, 28), (90, 39), (80, 46), (70, 39)]
+FACE = [(70.5, 24), (89.5, 24), (90.5, 34), (86, 41), (80, 44), (74, 41), (69.5, 34)]       # owal twarzy pod kapturem
+TORSO = [(59, 57), (66, 54), (94, 54), (101, 57), (98, 82), (96, 106), (64, 106), (62, 82)]
+ARM = [(55, 55), (64, 60), (60, 86), (56.5, 112), (45, 112), (47, 86), (50, 62)]            # prawa ręka (lewa = odbicie)
+LEG = [(63, 106), (79.5, 106), (78.5, 152), (77.5, 196), (67, 196), (65, 152)]               # prawa noga
+
+
+def _eyes(out):
+    facet(rect(72.5, 28, 76.5, 30.6), "#1d1a19", out, .02)
+    facet(rect(83.5, 28, 87.5, 30.6), "#1d1a19", out, .02)
+
+
 def _hair(style, col, out):
+    """Fryzura dopasowana do głowy postaci (HEAD)."""
     if style == 9:                                               # łysy
         return
     F = lambda p, s=.3: facet(p, col, out, s)   # noqa: E731
-    top = [(62, 30), (66, 18), (80, 12), (94, 18), (98, 30), (92, 24), (80, 21), (68, 24)]
-    if style in (0, 2, 3, 10, 11, 4, 5, 6, 7):
+    top = [(66, 29), (68, 17), (80, 11.5), (92, 17), (94, 29), (91, 23), (80, 20), (69, 23)]
+    if style in (0, 2, 3, 4, 5, 6, 7, 10, 11):
         F(top)
     if style == 1:                                               # jeżyk
-        F([(62, 28), (64, 18), (70, 20), (72, 12), (78, 18), (82, 10), (86, 18), (92, 12), (94, 20), (98, 28), (80, 22)])
+        F([(66, 28), (67, 17), (71, 18), (73, 10), (77, 15), (81, 8), (84, 15), (88, 10), (90, 18), (93, 17), (94, 28),
+           (88, 22), (80, 20), (72, 22)])
     elif style == 2:                                             # grzywka
-        F([(64, 28), (70, 20), (88, 20), (96, 28), (90, 34), (80, 28), (70, 34)])
+        F([(67, 26), (71, 19), (89, 19), (93, 26), (88, 28.5), (80, 25), (72, 28.5)])
     elif style == 3:                                             # na bok
-        F([(62, 30), (70, 20), (96, 24), (98, 36), (88, 28), (72, 28)])
+        F([(66, 28), (71, 18), (92, 21), (94, 31), (88, 25), (73, 25)])
     elif style == 4:                                             # kucyk
-        F([(94, 26), (104, 34), (102, 56), (96, 44)])
+        F([(91, 24), (99, 30), (98, 50), (93, 42)])
     elif style == 5:                                             # długie
-        F([(62, 28), (58, 62), (66, 66), (66, 34)])
-        F([(98, 28), (102, 62), (94, 66), (94, 34)])
+        F([(67, 24), (63.5, 56), (70, 58), (70, 34)])
+        F(_mir([(67, 24), (63.5, 56), (70, 58), (70, 34)]))
     elif style == 6:                                             # warkocz
-        F([(96, 30), (100, 44), (98, 70), (94, 72), (94, 44)])
+        F([(92, 27), (96, 40), (95, 62), (91, 64), (91, 40)])
         for i in range(4):
-            F(circle(97, 48 + 6 * i, 3, n=5), .2)
+            F(circle(93.5, 44 + 5.5 * i, 2.6, n=5), .2)
     elif style == 7:                                             # kok
-        F(circle(80, 10, 7, n=7))
+        F(circle(80, 10, 6, n=7))
     elif style == 8:                                             # irokez
-        F([(76, 6), (84, 6), (86, 28), (74, 28)])
+        F([(76.5, 5), (83.5, 5), (85, 24), (75, 24)])
     elif style == 10:                                            # loki
-        for x, y in ((64, 24), (70, 15), (80, 12), (90, 15), (96, 24), (62, 34), (98, 34)):
-            F(circle(x, y, 6, n=6), .25)
+        for x, y in ((68, 23), (73, 15), (80, 12), (87, 15), (92, 23), (66.5, 31), (93.5, 31)):
+            F(circle(x, y, 5, n=6), .25)
     elif style == 11:                                            # kitka wojownika
-        F([(76, 10), (84, 10), (88, 2), (72, 2)])
+        F([(76.5, 12), (83.5, 12), (86, 4), (74, 4)])
+
+
+# ------------------------------------------------------------------------------------------------
+#  ZBROJA NA POSTACI (v3.0 Beta 1.0.1): osobne kształty dopasowane do części ciała - nie rozciągnięte ikony.
+#  Archetyp decyduje o kroju (lekka: skóra i tkanina, średnia: łuska i kolczuga, ciężka: płyty), zestaw o kolorach.
+# ------------------------------------------------------------------------------------------------
+def _wear_helm(arch, pal, skin, out):
+    main, second, accent = pal
+    F = lambda p, c, s=.26: facet(p, c, out, s)   # noqa: E731
+    if arch == "light":                                          # kaptur z maską na dolną część twarzy
+        F([(64, 30), (66, 17), (80, 9), (94, 17), (96, 30), (96, 46), (91, 54), (69, 54), (64, 46)], main, .3)
+        F(FACE, skin, .2)
+        F([(70, 34.5), (90, 34.5), (88.5, 41), (80, 45), (71.5, 41)], second, .18)
+        _eyes(out)
+    elif arch == "medium":                                       # otwarty hełm z nosalem i osłonami policzków
+        F([(65, 26), (67, 16), (80, 10), (93, 16), (95, 26)], main, .34)
+        F([(64.6, 22.8), (95.4, 22.8), (95.4, 26.2), (64.6, 26.2)], accent, .1)
+        _both(F, [(64.8, 26.2), (70.8, 26.2), (71.2, 42), (66.8, 40)], shade(main, .9), .2)
+        F([(78.9, 26), (81.1, 26), (80.9, 36.5), (79.1, 36.5)], shade(main, .75), .1)
+        _eyes(out)
+    else:                                                        # zamknięty hełm z wizjerem i grzebieniem
+        F([(76.5, 10), (83.5, 10), (84.5, 3), (75.5, 3)], accent, .2)
+        F([(65, 30), (66, 16), (80, 9), (94, 16), (95, 30), (94, 44), (88, 50), (72, 50), (66, 44)], main, .36)
+        F([(67.5, 27), (92.5, 27), (92.5, 30.8), (67.5, 30.8)], "#131418", .02)
+        F([(79.2, 10), (80.8, 10), (80.8, 26.5), (79.2, 26.5)], shade(main, .72), .05)
+        F([(79.2, 31.3), (80.8, 31.3), (80.8, 48), (79.2, 48)], shade(main, .72), .05)
+        for x in (84, 87, 90):
+            F(rect(x - .8, 36, x + .8, 40), "#131418", .02)
+
+
+def _wear_chest(arch, pal, out):
+    main, second, accent = pal
+    F = lambda p, c, s=.26: facet(p, c, out, s)   # noqa: E731
+    body = [(58, 57), (66, 53), (94, 53), (102, 57), (99, 82), (97, 110), (63, 110), (61, 82)]
+    if arch == "light":                                          # kaftan: rękawy do łokci, dekolt, pas
+        _both(F, [(51, 57), (65, 56), (61, 84), (47, 84)], shade(main, .94))
+        F(body, main, .26)
+        F([(73, 53), (80, 65), (87, 53)], shade(main, .62), .1)
+        F(rect(62, 100, 98, 105), accent, .1)
+        F(rect(78, 99.5, 82, 105.5), second, .1)
+    elif arch == "medium":                                       # łuska: pasy łusek, okrągłe naramienniki
+        _both(F, [(50, 62), (64, 62), (61, 84), (47, 84)], shade(main, .9))
+        F(body, main, .3)
+        for y in (62, 71, 80, 89):
+            F([(62.5, y), (97.5, y), (97.2, y + 3.4), (62.8, y + 3.4)], shade(main, .78), .05)
+        F(rect(62, 100, 98, 105.5), accent, .1)
+        _both(F, circle(56.5, 60, 8.5, 7.5, n=7), second, .32)
+    else:                                                        # płyta: napierśnik z grzbietem, fartuch, naramienniki
+        _both(F, [(50, 70), (62, 70), (60.5, 86), (47.5, 86)], shade(main, .88))
+        F([(60, 56), (100, 56), (99, 80), (94, 104), (66, 104), (61, 80)], main, .4)
+        F([(79.2, 57), (80.8, 57), (80.8, 102), (79.2, 102)], shade(main, .72), .05)
+        F([(64, 100), (96, 100), (97.5, 113), (62.5, 113)], shade(main, .84), .22)
+        F([(64, 106), (96, 106), (96.3, 107.6), (63.7, 107.6)], shade(main, .6), .02)
+        _both(F, [(45.5, 57), (61, 51), (67, 57), (64.5, 70), (48.5, 72)], second, .36)
+        F(circle(80, 72, 3.2, n=6), accent, .4)
+
+
+def _wear_gloves(arch, pal, out):
+    main, second, accent = pal
+    F = lambda p, c, s=.28: facet(p, c, out, s)   # noqa: E731
+    hand = [(45, 112), (56.5, 112), (57.3, 118), (54.8, 125.5), (46.3, 125.5), (43.8, 118)]
+    if arch == "light":                                          # skórzane rękawice z krótkim mankietem
+        _both(F, [(45.6, 102), (57.8, 102), (56.6, 113), (44.8, 113)], main)
+        _both(F, hand, shade(main, .95))
+        _both(F, [(45, 106.5), (57.3, 106.5), (57.2, 108.5), (44.9, 108.5)], second, .05)
+    elif arch == "medium":                                       # karwasze i rękawice z pasem
+        _both(F, [(46, 95), (59, 95), (56.8, 113), (44.6, 113)], main)
+        _both(F, hand, shade(main, .95))
+        _both(F, [(44.8, 112), (56.7, 112), (56.8, 115.5), (44.6, 115.5)], accent, .05)
+    else:                                                        # rękawice płytowe z rozszerzonym mankietem i nałokietnikiem
+        _both(F, [(44.2, 93), (60.6, 93), (57.4, 113), (43.6, 113)], main, .34)
+        _both(F, hand, shade(main, .92), .32)
+        _both(F, [(44.6, 112), (56.9, 112), (57, 115.5), (44.4, 115.5)], accent, .05)
+        _both(F, circle(53.5, 86, 4.6, n=6), second, .35)
+
+
+def _wear_legs(arch, pal, out):
+    main, second, accent = pal
+    F = lambda p, c, s=.26: facet(p, c, out, s)   # noqa: E731
+    leg = [(62.5, 110), (79.5, 110), (78.5, 152), (77.8, 190), (66.5, 190), (64.5, 152)]
+    _both(F, leg, main, .24)
+    F([(62, 105), (98, 105), (97.4, 117), (62.6, 117)], accent if arch == "medium" else second, .2)
+    if arch == "light":
+        _both(F, rect(64.6, 150, 78.6, 153), shade(main, .78), .05)
+    else:
+        _both(F, circle(71.5, 152, 5.4, 6.4, n=6), second, .34)
+        if arch == "heavy":
+            _both(F, [(71, 159), (72.6, 159), (72.6, 186), (71, 186)], shade(main, .7), .05)
+
+
+def _wear_boots(arch, pal, out):
+    main, second, accent = pal
+    F = lambda p, c, s=.28: facet(p, c, out, s)   # noqa: E731
+    top = 182 if arch == "light" else 172
+    _both(F, [(65.6, top), (78.4, top), (78, 200), (80.5, 206), (81, 213.5), (61, 213.5), (62, 206), (66.4, 200)], main)
+    if arch == "heavy":
+        _both(F, [(62, 204), (80.2, 204), (81, 210), (61, 210)], shade(main, 1.15), .2)
+    _both(F, [(61, 210.5), (81, 210.5), (81, 214), (61, 214)], shade(main, .5), .02)
+    _both(F, [(65.3, top), (78.7, top), (78.6, top + 5), (65.4, top + 5)], second if arch == "light" else accent, .05)
 
 
 def _weapon_on_hand(d, out, hx, hy, mirror=False):
-    """Broń trzymana w dłoni (prawie pionowo): rękojeść (ok. 32, 50 w polu ikony) w punkcie dłoni."""
-    k = 1.55 if d.get("hands") == 2 else 1.35
+    """Broń trzymana w dłoni (prawie pionowo): rękojeść (ok. 32, 50 w polu ikony) w punkcie dłoni.
+    v3.0 Beta 1.0.1: mniejsza skala - proporcjonalnie do mniejszej postaci."""
+    k = 1.25 if d.get("hands") == 2 else 1.08
     sg = -1 if mirror else 1
 
     def T(p):
@@ -630,8 +760,9 @@ def _weapon_on_hand(d, out, hx, hy, mirror=False):
 
 
 def character(cos, equipped):
-    """Warstwy postaci: [{"g": grupa, "p": [...], "c": kolor}]. Grupy: body (oddychanie), main, off (lekkie
-    kołysanie). cos - wygląd (indeksy z balansu), equipped - {slot: definicja przedmiotu}."""
+    """Warstwy postaci: [{"g": grupa, "p": [...], "c": kolor}] - grupy body, main (broń w prawej ręce), off (lewa
+    ręka). cos - wygląd (indeksy z balansu), equipped - {slot: definicja przedmiotu}.
+    v3.0 Beta 1.0.1: bez animacji, biżuteria nie jest rysowana na postaci (widać ją w miejscach wyposażenia)."""
     layers = {"body": [], "main": [], "off": []}
     skin = B.SKIN_TONES[int(cos.get("skin", 2)) % len(B.SKIN_TONES)]
     hair = B.HAIR_COLORS[int(cos.get("hairColor", 2)) % len(B.HAIR_COLORS)]
@@ -640,58 +771,44 @@ def character(cos, equipped):
     out = layers["body"]
     F = lambda p, c, s=.24: facet(p, c, out, s)   # noqa: E731
     # 1. sylwetka bazowa
-    F([(72, 50), (88, 50), (88, 60), (72, 60)], shade(skin, .9))                 # szyja
-    F([(46, 64), (56, 60), (60, 70), (52, 112), (44, 114), (42, 108)], skin)      # ramię prawe
-    F([(114, 64), (104, 60), (100, 70), (108, 112), (116, 114), (118, 108)], skin)
-    F(circle(46, 118, 6, n=6), skin)                                             # dłonie
-    F(circle(114, 118, 6, n=6), skin)
-    F([(64, 118), (79, 118), (78, 200), (66, 200)], skin)                        # nogi
-    F([(81, 118), (96, 118), (94, 200), (82, 200)], skin)
-    F([(62, 30), (64, 16), (80, 10), (96, 16), (98, 30), (94, 46), (80, 54), (66, 46)], skin, .3)   # głowa
-    F(rect(70, 30, 75, 33), "#1d1a19", .02)                                      # oczy
-    F(rect(85, 30, 90, 33), "#1d1a19", .02)
+    F([(75, 42), (85, 42), (85, 55), (75, 55)], shade(skin, .86), .1)            # szyja
+    _both(F, ARM, skin)                                                          # ręce
+    _both(F, circle(HAND_R[0], HAND_R[1], 5.6, 6.6, n=6), skin)                  # dłonie
+    _both(F, LEG, skin)                                                          # nogi
+    F(HEAD, skin, .3)                                                            # głowa
     # 2. domyślne ubranie
-    F([(56, 58), (104, 58), (100, 112), (60, 112)], o1, .26)                     # tunika
-    F([(56, 58), (48, 70), (54, 78), (60, 70)], o1)                              # rękawy
-    F([(104, 58), (112, 70), (106, 78), (100, 70)], o1)
-    F(rect(60, 104, 100, 110), acc)                                              # pas
-    F([(62, 110), (98, 110), (96, 196), (82, 196), (80, 124), (78, 196), (64, 196)], o2, .22)   # spodnie
-    F([(62, 196), (79, 196), (80, 210), (60, 210)], "#3a2b22")                   # buty domyślne
-    F([(81, 196), (98, 196), (100, 210), (80, 210)], "#3a2b22")
-    # 3-7. zbroja (nogawice, buty, napierśnik, rękawice, hełm) - kształt archetypu, kolory zestawu
-    def piece(slot, box):
-        d = equipped.get(slot)
-        if not d:
-            return False
-        x1, y1, x2, y2 = box
-        sx, sy = (x2 - x1) / 64.0, (y2 - y1) / 64.0
-        _armor(slot, d["arch"], d["palette"], out, lambda p: [(x1 + x * sx, y1 + y * sy) for x, y in p])
-        return True
-    piece("legs", (60, 104, 100, 200))
-    piece("boots", (56, 172, 104, 214))
-    piece("chest", (48, 50, 112, 122))
-    if equipped.get("gloves"):
-        piece("gloves", (34, 98, 58, 128))
-        d = equipped["gloves"]
-        _armor("gloves", d["arch"], d["palette"], out, lambda p: [(126 - (x * 24 / 64.0), 98 + y * 30 / 64.0) for x, y in p])
-    if not piece("helm", (56, 0, 104, 56)):
+    _both(F, [(52, 57), (64.5, 56), (63, 72), (49.5, 74)], o1)                   # rękawy
+    F(TORSO[:6] + [(96, 110), (64, 110)] + TORSO[7:], o1, .26)                   # tunika
+    F(rect(63, 102, 97, 107), acc, .1)                                           # pas
+    F([(63, 107), (97, 107), (95, 152), (93, 194), (82.5, 194), (80.5, 120), (79.5, 120), (77.5, 194), (67, 194),
+       (65, 152)], o2, .22)                                                      # spodnie
+    _both(F, [(66, 194), (78, 194), (79, 206), (80.5, 212), (62, 212), (63, 206)], "#3a2b22")   # buty domyślne
+    # 3-7. zbroja: nogawice, buty, napierśnik, rękawice, hełm (albo fryzura i oczy)
+    g = equipped
+    if g.get("legs"):
+        _wear_legs(g["legs"]["arch"], g["legs"]["palette"], out)
+    if g.get("boots"):
+        _wear_boots(g["boots"]["arch"], g["boots"]["palette"], out)
+    if g.get("chest"):
+        _wear_chest(g["chest"]["arch"], g["chest"]["palette"], out)
+    if g.get("gloves"):
+        _wear_gloves(g["gloves"]["arch"], g["gloves"]["palette"], out)
+    if g.get("helm"):
+        _wear_helm(g["helm"]["arch"], g["helm"]["palette"], skin, out)
+    else:
+        _eyes(out)
         _hair(int(cos.get("hair", 0)) % len(B.HAIR_STYLES), hair, out)
-    # 10. naszyjnik
-    if equipped.get("neck"):
-        d = equipped["neck"]
-        facet([(74, 58), (86, 58), (84, 64), (76, 64)], d["palette"][0], out, .1)
-        facet(circle(80, 70, 4, n=6), d["palette"][1], out, .4)
-    # 8. broń główna, 9. lewa ręka
-    mw = equipped.get("mainHand")
+    # 8. broń główna, 9. lewa ręka (tarcza na przedramieniu, katalizator w dłoni)
+    mw = g.get("mainHand")
     if mw and mw["category"] == "weapon":
-        _weapon_on_hand(mw, layers["main"], 46, 118)
-    ow = equipped.get("offHand")
+        _weapon_on_hand(mw, layers["main"], *HAND_R)
+    ow = g.get("offHand")
     if ow:
         lo = layers["off"]
         if ow["category"] == "weapon":
-            _weapon_on_hand(ow, lo, 114, 118, mirror=True)
+            _weapon_on_hand(ow, lo, *HAND_L, mirror=True)
         elif ow["cls"] == "shield":
-            _offhand(ow["id"].split("_")[1], ow["palette"], lo, lambda p: [(98 + x * .62, 88 + y * .62) for x, y in p])
+            _offhand(ow["id"].split("_")[1], ow["palette"], lo, lambda p: [(91.9 + x * .55, 90.4 + y * .55) for x, y in p])
         else:
-            _offhand(ow["id"].split("_")[1], ow["palette"], lo, lambda p: [(104 + x * .42, 84 + y * .42) for x, y in p])
-    return [dict(g=g, p=p, c=c) for g, items in layers.items() for p, c in items]
+            _offhand(ow["id"].split("_")[1], ow["palette"], lo, lambda p: [(96.7 + x * .4, 97.8 + y * .4) for x, y in p])
+    return [dict(g=g_, p=p, c=c) for g_, items in layers.items() for p, c in items]

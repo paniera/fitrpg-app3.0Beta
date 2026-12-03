@@ -309,8 +309,10 @@ input[type=range]:focus { outline: none; }
 
 /* ================= v3.0 Beta: RPG (makieta 1-14, ekwipunek, kolekcja, handlarz) ================= */
 .betatag { font-size: 13px; color: #fff; background: #c4161c; border-radius: 6px; padding: 2px 7px; vertical-align: middle; }
-.rnav { display: flex; gap: 6px; overflow-x: auto; margin-bottom: 4px; }
-.rnav button { flex: 1 0 auto; display: flex; align-items: center; justify-content: center; gap: 5px; padding: 8px 10px; font-size: 13px; }
+/* v3.0 Beta 1.0.1: 4 zakładki zawsze mieszczą się w jednym rzędzie - bez przewijania w bok (dotknięcie nie jest
+   brane za przesunięcie paska) */
+.rnav { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 4px; touch-action: manipulation; }
+.rnav button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 6px 2px; font-size: 12px; min-width: 0; touch-action: manipulation; }
 .rnav button.on { background: var(--sel); border-color: var(--cyan); }
 .rsoon { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 2px 2px 10px; opacity: .8; }
 .rsoon .ic { vertical-align: -2px; filter: grayscale(.6); }
@@ -345,18 +347,15 @@ input[type=range]:focus { outline: none; }
 .rprev .char { width: 100%; max-width: 230px; height: auto; }
 .rprev.small-prev { min-height: 220px; margin: 8px 0; } .rprev.small-prev .char { max-width: 150px; }
 .rcust { position: absolute; left: 6px; top: 6px; width: 42px; height: 42px; border-radius: 50%; padding: 0; display: grid; place-items: center; z-index: 1; background: #232a3d; border-color: #c49bff; }
-.char .idle { transform-origin: 80px 210px; animation: breathe 4s ease-in-out infinite; }
-.char .sway { transform-origin: 46px 118px; animation: sway 4s ease-in-out infinite; }
-.char .sway2 { transform-origin: 114px 118px; animation: sway 4.6s ease-in-out infinite reverse; }
-@keyframes breathe { 50% { transform: translateY(-1.2px) scaleY(1.008); } }
-@keyframes sway { 50% { transform: rotate(1.6deg); } }
-.norpganim .char g, .noanim .char g, .norpganim .qi, .norpganim .qi::after { animation: none !important; }
-@media (prefers-reduced-motion: reduce) { .char g, .qi, .qi::after { animation: none !important; } }
+/* v3.0 Beta 1.0.1: postać i założone wyposażenie są nieruchome (bez oddychania i kołysania broni) */
+.norpganim .qi, .norpganim .qi::after { animation: none !important; }
+@media (prefers-reduced-motion: reduce) { .qi, .qi::after { animation: none !important; } }
 .rstats .row { padding: 3px 0; border-bottom: 1px solid #262b3a; align-items: center; } .rstats b { flex: none; margin-left: 8px; }
 .rinfo { padding: 2px 4px !important; flex: none; }
 .rgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); gap: 8px; margin-top: 8px; }
 .rcell { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 4px; background: #191d29; position: relative; }
-.rcell .nm { font-size: 10.5px; line-height: 1.15; text-align: center; max-height: 2.4em; overflow: hidden; }
+/* v3.0 Beta 1.0.1: pełna nazwa przedmiotu (zawijana, bez ucinania) */
+.rcell .nm { font-size: 10.5px; line-height: 1.15; text-align: center; overflow-wrap: anywhere; hyphens: auto; max-width: 100%; }
 .rcell.eq { border-color: var(--cyan); }
 .rcell .eqm { font-size: 9px; color: var(--cyan); }
 .rcell .pbar.thin { width: 90%; }
@@ -373,11 +372,12 @@ details.rpgrw summary { cursor: pointer; font-weight: 700; font-size: 13px; disp
 .swatches { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
 .sw { width: 30px; height: 30px; border-radius: 50%; padding: 0; border: 2px solid #2b3145; }
 .sw.on { border-color: #fff; box-shadow: 0 0 0 2px var(--cyan); }
-/* kolekcja: siatka z wirtualizacją */
-.vgrid { position: relative; height: 62vh; overflow-y: auto; margin-top: 8px; border-radius: 12px; background: #12151d; }
+/* kolekcja: siatka z wirtualizacją. v3.0 Beta 1.0.1: przewija się cała strona (bez osobnego pola przewijania, które
+   „łapało” palec i zasłaniało zakładki), kratka mieści pełną nazwę do 4 linii */
+.vgrid { position: relative; margin-top: 8px; border-radius: 12px; background: #12151d; }
 .vin { position: relative; }
-.ccell { position: absolute; height: 118px; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 3px; background: transparent; border: 0; }
-.ccell .nm { font-size: 10px; line-height: 1.15; text-align: center; max-height: 2.3em; overflow: hidden; }
+.ccell { position: absolute; height: 132px; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 3px; background: transparent; border: 0; }
+.ccell .nm { font-size: 10px; line-height: 1.15; text-align: center; max-height: 4.6em; overflow: hidden; overflow-wrap: anywhere; hyphens: auto; max-width: 100%; }
 .qdots { display: flex; gap: 3px; } .qdots i { width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--qc); }
 .qdots i.on { background: var(--qc); }
 .chip .qdot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: 0; }
