@@ -258,33 +258,52 @@ def sell_value(def_id, q, level=0, n_ench=0):
     return int(math.ceil(d["sell"] * Qm(q) - 1e-9))
 
 
+def split_units(total, primary):
+    """Podział jednostek materiałów głównych wg proporcji receptury (rozdz. 12.3): deterministycznie, zaokrąglenie
+    połówek w górę, ostatni materiał dostaje resztę - suma zawsze równa total (np. 50/50 z 5 = 3 + 2)."""
+    out, left = [], int(total)
+    for i, (mid, ratio) in enumerate(primary):
+        n = left if i == len(primary) - 1 else int(math.floor(total * ratio + 0.5))
+        n = max(0, min(n, left))
+        left -= n
+        out.append((mid, n))
+    return out
+
+
 def upgrade_cost(def_id, q, level):
-    """Koszt ulepszenia (rozdz. 12.2, 12.4) - do podglądu w kolekcji i u kowala (kowal: kolejna beta)."""
+    """Koszt ulepszenia u kowala (rozdz. 12.2, 12.4): kind "level" (poziom L -> L+1, materiały jakości przedmiotu),
+    "quality" (przy L10: jakość Q -> Q+1, materiały jakości Q+1 i Uranit) albo "max" (Q6 / L10).
+    mats: [(id surowca bez "mat_", jakość, sztuk)] - materiały główne i pomocniczy."""
     d = DEFS[def_id]
     r = d.get("recipe")
     if not r:
         return None
-    u = r["units"]
-
-    def split(total, q_):
-        out, left = [], total
-        for i, (mid, ratio) in enumerate(r["primary"]):
-            n = left if i == len(r["primary"]) - 1 else int(round(total * ratio))
-            n = max(0, min(n, left))
-            left -= n
-            out.append((mid, q_, n))
-        return [x for x in out if x[2] > 0]
+    u, SL, SQ = r["units"], B.SMITH_LEVEL, B.SMITH_QUALITY
+    q, level = int(q), int(level)
     if level < B.LEVEL_MAX:
-        main = int(math.ceil(u * (1 + .15 * level) - 1e-9))
-        sup = int(math.ceil(u * .25 * (1 + .10 * level) - 1e-9))
-        coins = int(math.ceil(40 * (level + 1) ** 1.30 * (1 + .30 * (q - 1)) - 1e-9))
-        return dict(kind="level", mats=split(main, q) + [(r["support"], q, sup)], uranit=0, coins=coins)
-    if q < 6:
-        main = int(math.ceil(u * (3 + q) - 1e-9))
-        sup = int(math.ceil(u * .5 - 1e-9))
-        return dict(kind="quality", mats=split(main, q + 1) + [(r["support"], q + 1, sup)], uranit=q + 1,
-                    coins=int(math.ceil(500 * q ** 1.5 - 1e-9)))
+        main = int(math.ceil(u * (1 + SL["main_step"] * level) - 1e-9))
+        sup = int(math.ceil(u * SL["sup_base"] * (1 + SL["sup_step"] * level) - 1e-9))
+        coins = int(math.ceil(SL["coin_base"] * (level + 1) ** SL["coin_exp"] * (1 + SL["coin_q"] * (q - 1)) - 1e-9))
+        mats = [(m, q, n) for m, n in split_units(main, r["primary"]) if n > 0] + [(r["support"], q, sup)]
+        return dict(kind="level", mats=mats, uranit=0, coins=coins, to=(q, level + 1))
+    if q < max(B.QUALITIES):
+        main = int(math.ceil(u * (SQ["main_add"] + q) - 1e-9))
+        sup = int(math.ceil(u * SQ["sup"] - 1e-9))
+        mats = [(m, q + 1, n) for m, n in split_units(main, r["primary"]) if n > 0] + [(r["support"], q + 1, sup)]
+        return dict(kind="quality", mats=mats, uranit=q + SQ["uranit_add"],
+                    coins=int(math.ceil(SQ["coin_base"] * q ** SQ["coin_exp"] - 1e-9)), to=(q + 1, 0))
     return dict(kind="max")
+
+
+def material_upgrade_cost(def_id, q):
+    """Przemiana surowca Q -> Q+1 (rozdz. 12.5): 5 + (Q-1) sztuk tego samego surowca jakości Q, 1 Uranit, 50 x Q monet.
+    None, gdy niemożliwa (Uranit, nie-surowiec, Q6)."""
+    d = DEFS.get(def_id)
+    q = int(q)
+    if not d or d["category"] != "material" or def_id == "mat_URANIT" or q >= max(B.QUALITIES):
+        return None
+    SM = B.SMITH_MATERIAL
+    return dict(n=SM["base"] + (q - 1), uranit=SM["uranit"], coins=SM["coins"] * q, to=q + 1)
 
 
 def enchant_range(eid, q):
@@ -492,6 +511,34 @@ def panel_rows(final):
         rows.append(("lifesteal", "Kradzież życia", p(f["lifesteal"])))
     rows.append(("cp", "Moc bojowa", str(int(round(f["cp"])))))
     return [dict(key=k, label=l, value=v) for k, l, v in rows]
+
+
+def upgrade_rows(def_id, q0, l0, q1, l1, enchants=()):
+    """Podgląd „przed / po” ulepszenia u kowala (rozdz. 12.4): każda zmieniona statystyka egzemplarza.
+    Zaklęcia nie zmieniają się przy ulepszeniu (zależą od jakości z chwili zaklęcia, nie od poziomu)."""
+    d = DEFS[def_id]
+    a, b = item_stats(def_id, q0, l0, enchants), item_stats(def_id, q1, l1, enchants)
+    rows = []
+
+    def add(label, va, vb, fmt):
+        if abs(vb - va) > 1e-9 and fmt(va) != fmt(vb):          # bez zmian niewidocznych po zaokrągleniu
+            rows.append(dict(label=label, before=fmt(va), after=fmt(vb), up=vb > va))
+    fa, fb = a["flat"], b["flat"]
+    num = lambda v: fmt_num(v, 1)   # noqa: E731
+    pct = lambda v: f"{fmt_num(v * 100, 1)}%"   # noqa: E731
+    if "dmg" in fa:
+        add("Obrażenia (średnio)", fa["dmg"], fb["dmg"], num)
+    for k, lab, f in (("armor", "Pancerz", num), ("hp", "Punkty życia", num), ("block", "Szansa bloku", pct),
+                      ("blockRed", "Skuteczność bloku", pct)):
+        if k in fa:
+            add(lab, fa[k], fb[k], f)
+    for i, (k, v) in enumerate(a["traits"][:len(d.get("traits", []))]):
+        label = {"resElem": "Odporność na żywioły", "resAll": "Wszystkie odporności",
+                 "resMagicAll": "Odporności magiczne i żywiołów"}.get(k, stat_label(k))
+        add(label, v, b["traits"][i][1], lambda x, k=k: fmt_stat(k, x))
+    add("Wartość u handlarza", sell_value(def_id, q0, l0, len(enchants or ())),
+        sell_value(def_id, q1, l1, len(enchants or ())), lambda v: f"{int(v)}")
+    return rows
 
 
 def item_lines(def_id, q, level=0, enchants=()):

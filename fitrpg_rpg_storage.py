@@ -87,17 +87,37 @@ def touch(rpg):
     _REV[id(rpg)] = _REV.get(id(rpg), 0) + 1
 
 
+def _intact(e, items, lots):
+    """Czy nagroda jest jeszcze w pierwotnej postaci w danej chwili przebiegu dziennika."""
+    lot = lots.get("cn-" + e["id"])
+    if lot and lot["rem"] < lot["amt"]:
+        return False
+    for m in e.get("mats", []):
+        l = lots.get(m["lot"])
+        if l and l["rem"] < l["amt"]:
+            return False
+    for it in e.get("items", []):
+        cur = items.get(it["iid"])
+        if cur and (cur["state"] != "inventory" or cur.get("hist") or cur.get("hatched")):
+            return False
+    return True
+
+
 def _rebuild(rpg):
+    """Stan z dziennika, zdarzenie po zdarzeniu w kolejności (czas, numer).
+    v3.0 Beta 1.1: cofnięcie nagrody działa w chwili, w której zostało zapisane, i tylko gdy nagroda jest wtedy
+    nienaruszona, a żadne zdarzenie (także z drugiego telefonu) nie sprzedało ani nie ulepszyło jej przedmiotu -
+    sprzedaż i ulepszenie mają pierwszeństwo przed cofnięciem z drugiego urządzenia (rozdz. 16.9, 22.10).
+    Ulepszenia u kowala są stosowane tylko, gdy przedmiot jest wtedy w stanie „sprzed” ulepszenia i wszystkie
+    składniki są dostępne - inaczej trafiają do konfliktów (składniki nie są zużyte)."""
     items, lots, rewards, reversed_, discovered = {}, {}, {}, set(), set()
-    debt, sales, buys, hatch = 0, [], [], {}
+    debt, sales, buys, upgrades, rev_conf = 0, [], [], [], []
     events = sorted(rpg.get("events", []), key=_ev_key)
-    for e in events:
-        if e.get("t") == "reverse":
-            reversed_.add(e.get("ref"))
+    used_iids = {e.get("iid") for e in events if e.get("t") in ("sale", "upgrade") and e.get("iid")}
     for o, e in enumerate(events):
         t = e.get("t")
         if t == "reward":
-            if e["id"] in reversed_:
+            if e["src"] in rewards:                     # ta sama nagroda drugi raz (nie powinno się zdarzyć)
                 continue
             rewards[e["src"]] = e
             if e.get("coins"):
@@ -111,8 +131,24 @@ def _rebuild(rpg):
                 items[it["iid"]] = dict(it, src=e["src"], at=e["at"], state="inventory", lvl=it.get("lvl", 0),
                                         ench=list(it.get("ench", [])), hist=[])
                 discovered.add((it["def"], int(it["q"])))
-            for hc in e.get("hatch", []):
-                hatch.setdefault(hc["egg"], []).append((e["src"], float(hc["n"])))
+        elif t == "reverse":
+            src = next((s for s, r in rewards.items() if r["id"] == e.get("ref")), None)
+            if src is None:
+                continue
+            r = rewards[src]
+            if any(it["iid"] in used_iids for it in r.get("items", [])) or not _intact(r, items, lots):
+                rev_conf.append(dict(src=src, why="nagroda została już użyta na drugim urządzeniu", at=e.get("at", "")))
+                continue
+            reversed_.add(e.get("ref"))
+            del rewards[src]
+            lots.pop("cn-" + r["id"], None)
+            for m in r.get("mats", []):
+                lots.pop(m["lot"], None)
+            for it in r.get("items", []):
+                items.pop(it["iid"], None)
+        elif t == "upgrade":
+            ok, why = _apply_upgrade(e, o, items, lots, debt, discovered)
+            upgrades.append(dict(e, ok=ok, why=why))
         elif t == "sale":
             ok = False
             if e.get("iid"):
@@ -140,7 +176,11 @@ def _rebuild(rpg):
                 discovered.add((out["def"], int(out["q"])))
             buys.append(e)
     coins = sum(l["rem"] for l in lots.values() if l["kind"] == "coin") - debt
-    # jajka: postęp wyklucia z wkładów zdarzeń (tylko nagrody niecofnięte)
+    # jajka: postęp wyklucia z wkładów nagród (tylko niecofniętych)
+    hatch = {}
+    for r in rewards.values():
+        for hc in r.get("hatch", []):
+            hatch.setdefault(hc["egg"], []).append((r["src"], float(hc["n"])))
     for it in items.values():
         if it.get("egg"):
             got = hatch.get(it["iid"], [])
@@ -154,7 +194,65 @@ def _rebuild(rpg):
             it["state"] = "equipped"
             eq[slot] = iid
     return dict(items=items, lots=lots, rewards=rewards, reversed=reversed_, discovered=discovered, coins=coins,
-                debt=debt, sales=sales, buys=buys, equipment=eq)
+                debt=debt, sales=sales, buys=buys, equipment=eq, upgrades=upgrades,
+                upgrade_conflicts=[u for u in upgrades if not u["ok"]], reverse_conflicts=rev_conf)
+
+
+def _avail(lots, kind, def_=None, q=None):
+    return sum(l["rem"] for l in lots.values() if l["kind"] == kind and l["rem"] > 0 and
+               (def_ is None or (l["def_"] == def_ and l["q"] == q)))
+
+
+def _apply_upgrade(e, o, items, lots, debt, discovered):
+    """Ulepszenie u kowala (rozdz. 12) w przebiegu dziennika - wszystko albo nic (rozdz. 22.8).
+    level / quality: egzemplarz musi istnieć i mieć jakość i poziom „sprzed”; material: przemiana stosu surowca.
+    Zwraca (True, None) albo (False, powód) - wtedy nic nie jest zużyte."""
+    need = {}
+    for d, q, n in e.get("mats", []):
+        need[(d, int(q))] = need.get((d, int(q)), 0) + int(n)
+    if e.get("uranit"):
+        k = ("mat_URANIT", B.URANIT_QUALITY)
+        need[k] = need.get(k, 0) + int(e["uranit"])
+    it = None
+    kind, frm, to = e.get("kind"), [int(x) for x in e.get("frm", [])], [int(x) for x in e.get("to", [])]
+    qmax = max(B.QUALITIES)
+    if kind == "level":                                  # tylko L -> L+1 przy L0-L9 (rozdz. 24.5)
+        if len(frm) != 2 or not (0 <= frm[1] < B.LEVEL_MAX) or to != [frm[0], frm[1] + 1]:
+            return False, "nieprawidłowe ulepszenie poziomu"
+    elif kind == "quality":                              # tylko przy L10, Q -> Q+1, nigdy ponad Q6
+        if len(frm) != 2 or frm[1] != B.LEVEL_MAX or frm[0] >= qmax or to != [frm[0] + 1, 0]:
+            return False, "nieprawidłowe ulepszenie jakości"
+    elif kind == "material":                             # zwykły surowiec Q -> Q+1, nigdy Uranit
+        out = e.get("out") or {}
+        if (len(frm) != 1 or frm[0] >= qmax or out.get("def") == "mat_URANIT" or int(out.get("q", 0)) != frm[0] + 1
+                or not out.get("lot")):
+            return False, "nieprawidłowa przemiana surowca"
+    else:
+        return False, "nieznany rodzaj ulepszenia"
+    if kind in ("level", "quality"):
+        it = items.get(e.get("iid"))
+        if not it or it["state"] not in ("inventory", "equipped"):
+            return False, "przedmiotu nie ma już w ekwipunku"
+        if [int(it["q"]), int(it.get("lvl", 0))] != frm:
+            return False, "ten przedmiot został już ulepszony na innym urządzeniu"
+    if _avail(lots, "coin") - debt < int(e.get("coins", 0)):
+        return False, "zabrakło monet (wydane na innym urządzeniu)"
+    for (d, q), n in need.items():
+        if _avail(lots, "stack", d, q) < n:
+            return False, "zabrakło surowców (zużyte na innym urządzeniu)"
+    _consume(lots, "coin", int(e.get("coins", 0)), e["id"])
+    for (d, q), n in need.items():
+        _consume(lots, "stack", n, e["id"], def_=d, q=q)
+    if it is not None:
+        it["q"], it["lvl"] = int(e["to"][0]), int(e["to"][1])
+        it["hist"].append(dict(id=e["id"], kind=e["kind"], frm=list(e["frm"]), to=list(e["to"]), at=e.get("at", "")))
+        discovered.add((it["def"], it["q"]))
+    else:
+        out = e["out"]
+        lots[out["lot"]] = dict(id=out["lot"], kind="stack", def_=out["def"], q=int(out["q"]), amt=int(out["n"]),
+                                rem=int(out["n"]), src=e["id"], at=e.get("at", ""), ord=o, used=[])
+        discovered.add((out["def"], int(out["q"])))
+    return True, None
 
 
 def _consume(lots, kind, n, by, def_=None, q=None):
@@ -272,8 +370,11 @@ def reward_lock(st, src):
     for m in e.get("mats", []):
         l = st["lots"].get(m["lot"])
         if l and l["rem"] < l["amt"]:
-            return "surowiec z tej nagrody został sprzedany" if any(u.startswith("sl:") for u in l["used"]) \
-                else "surowiec z tej nagrody został zużyty"
+            if any(u.startswith("sl:") for u in l["used"]):
+                return "surowiec z tej nagrody został sprzedany"
+            if any(u.startswith("up:") for u in l["used"]):
+                return "surowiec z tej nagrody został zużyty do ulepszenia"
+            return "surowiec z tej nagrody został zużyty"
     for it in e.get("items", []):
         cur = st["items"].get(it["iid"])
         if not cur:
@@ -283,7 +384,9 @@ def reward_lock(st, src):
         if cur["state"] == "consumed":
             return "przedmiot z tej nagrody został zużyty"
         if cur.get("hist"):
-            return "przedmiot z tej nagrody został ulepszony albo zaklęty"
+            kinds = {h.get("kind") for h in cur["hist"]}
+            return "przedmiot z tej nagrody został ulepszony u kowala" if kinds <= {"level", "quality"} \
+                else "przedmiot z tej nagrody został ulepszony albo zaklęty"
         if cur.get("egg") and cur.get("hatched"):
             return "jajko z tej nagrody zostało już wyklute"
     return None

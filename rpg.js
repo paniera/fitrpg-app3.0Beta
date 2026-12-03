@@ -36,8 +36,8 @@ function charSvg(layers) {
 /* ---------------- RPG: wejście, podstrony ---------------- */
 function rpgNav() {
   const t = (k, icn, label) => `<button data-rs="${k}" class="${(S.rsub || "char") === k ? "on" : ""}">${ic(icn, 18)}${label}</button>`;
-  return `<div class="rnav" id="rnav">${t("char", "rpg", "Postać")}${t("dungeons", "swords", "Dungeony")}${t("merchant", "shop", "Handlarz")}${t("collection", "book", "Kolekcja")}</div>
-    <div class="rsoon muted small">${ic("hammer", 14)}Kowal · ${ic("enchant", 14)}Zaklinacz · ${ic("paw", 14)}Pety · ${ic("tree", 14)}Drzewko · ${ic("duel", 14)}Pojedynki - w kolejnych wersjach beta</div>`;
+  return `<div class="rnav" id="rnav">${t("char", "rpg", "Postać")}${t("dungeons", "swords", "Dungeony")}${t("smith", "hammer", "Kowal")}${t("merchant", "shop", "Handlarz")}${t("collection", "book", "Kolekcja")}</div>
+    <div class="rsoon muted small">${ic("enchant", 14)}Zaklinacz · ${ic("paw", 14)}Pety · ${ic("tree", 14)}Drzewko · ${ic("duel", 14)}Pojedynki - w kolejnych wersjach beta</div>`;
 }
 /* v3.0 Beta 1.0.1: zakładki RPG obsługuje jeden stały odbiornik kliknięć na całym dokumencie - nie zależy
    od tego, czy podstrona narysowała się bez błędu, i nie da się go „zgubić” przy przerysowaniu ekranu.
@@ -61,7 +61,7 @@ function renderRPG() {
     const sub = getRun() ? "dungeons" : (S.rsub || "char");
     S.rsub = sub;
     if (sub === "dungeons") { renderDungeons(); main().insertAdjacentHTML("afterbegin", rpgNav()); return; }
-    ({ char: renderRpgChar, merchant: renderMerchant, collection: renderCollection })[sub]();
+    ({ char: renderRpgChar, smith: renderSmith, merchant: renderMerchant, collection: renderCollection })[sub]();
     rpgFirstEntry(sub);
   } catch (e) {                                       // podstrona się nie narysowała - zakładki nadal działają
     console.error("RPG", e);
@@ -71,7 +71,7 @@ function renderRPG() {
 /* Rozdz. 1.5: przy pierwszym wejściu - informacja o warstwie RPG i cofaniu wpisów (można wyłączyć na stałe),
    krótkie wprowadzenie do pominięcia. Wersja Beta: okienko „Funkcja eksperymentalna” przy każdej nowej podstronie. */
 function rpgFirstEntry(sub) {
-  const labels = { char: "RPG - postać i ekwipunek", merchant: "Handlarz", collection: "Kolekcja" };
+  const labels = { char: "RPG - postać i ekwipunek", smith: "Kowal", merchant: "Handlarz", collection: "Kolekcja" };
   betaInfo("rpg_" + sub, labels[sub] || "RPG", () => {
     if (sub !== "char" || RPG.infoShown) return;
     const st = RPG.st || call("rpg_state");
@@ -192,8 +192,8 @@ function itemSheet(key, wantSlot = "") {
     <div class="lore small">${esc(x.desc)}</div>
     <div class="muted small">Wartość u handlarza: ${monet(x.value)}${x.kind === "stack" ? " za sztukę" : ""}${x.origin ? ` · pochodzenie: ${esc(x.origin)}` : ""}</div>
     ${acts ? `<div class="btns">${acts}</div>` : ""}
-    <div class="btns">${x.equipable ? `<button disabled title="w kolejnej becie">${ic("hammer", 15)}Ulepsz</button><button disabled title="w kolejnej becie">${ic("enchant", 15)}Zaklnij</button>` : ""}<button id="icol">${ic("book", 15)}Pokaż w kolekcji</button></div>
-    ${x.equipable ? `<div class="muted small">Kowal (ulepszanie) i zaklinacz pojawią się w kolejnych wersjach beta.</div>` : ""}
+    <div class="btns">${x.equipable ? `<button id="iup">${ic("hammer", 15)}Ulepsz</button><button disabled title="w kolejnej becie">${ic("enchant", 15)}Zaklnij</button>` : ""}<button id="icol">${ic("book", 15)}Pokaż w kolekcji</button></div>
+    ${x.equipable ? `<div class="muted small">Zaklinacz pojawi się w kolejnej wersji beta.</div>` : ""}
     <div class="btns"><button id="ix">Zamknij</button></div>`, s => {
     $("#ix", s).onclick = closeSheet;
     s.querySelectorAll("[data-eq]").forEach(b => (b.onclick = () => {
@@ -203,6 +203,7 @@ function itemSheet(key, wantSlot = "") {
     }));
     if ($("#iun", s)) $("#iun", s).onclick = () => { call("rpg_unequip", x.equipped); FX.play("equip"); closeSheet(); render(); };
     $("#icol", s).onclick = () => { closeSheet(); S.rsub = "collection"; render(); defSheet(x.def_id, x.q, x.lvl || 0); };
+    if ($("#iup", s)) $("#iup", s).onclick = () => smithSheet(key);
   });
 }
 function sourcesSheet() {
@@ -309,7 +310,7 @@ function defSheet(id, q, lvl) {
     ${x.set ? `<div class="card rset"><b>${esc(x.set.name)}</b> <span class="muted small">(zbroja ${esc(x.set.arch.toLowerCase())})</span>${x.set.tiers.map(t => `<div class="small">${t.n}/5: ${esc(t.text)}</div>`).join("")}${x.set.flaw ? `<div class="small neg">Wada (od 2/5): ${esc(x.set.flaw)}</div>` : ""}<div class="muted small">Części: ${esc(x.set.pieces.join(", "))}</div></div>` : ""}
     <div class="lore small">${esc(x.desc)}</div>
     <div class="muted small">Wartość u handlarza: ${monet(x.value)}${x.equip ? "" : " za sztukę"}</div>
-    ${x.upgrade ? `<details class="card"><summary class="small"><b>${esc(x.upgrade.kind)}</b> - koszt u kowala (kowal w kolejnej becie)</summary><div class="small">${esc(x.upgrade.mats.join(", "))} · ${monet(x.upgrade.coins)}</div><div class="muted small">Receptura: ${esc(x.recipe.join(", "))}</div></details>` : ""}
+    ${x.upgrade ? `<details class="card"><summary class="small"><b>${esc(x.upgrade.kind)}</b> - koszt u kowala</summary><div class="small">${esc(x.upgrade.mats.join(", "))} · ${monet(x.upgrade.coins)}</div><div class="muted small">Receptura: ${esc(x.recipe.join(", "))}</div></details>` : ""}
     ${x.pool && x.pool.length ? `<details class="card"><summary class="small"><b>Możliwe zaklęcia</b> (zakresy dla tej jakości)</summary>${x.pool.map(t => `<div class="small">${esc(t)}</div>`).join("")}</details>` : ""}
     <div class="btns"><button id="dx">Zamknij</button></div>`, s => {
     $("#dx", s).onclick = closeSheet;
@@ -369,6 +370,147 @@ function sellSheet(e) {
       const res = call("rpg_sell", e.key, n(), !!e.equipped);
       if (!res.ok) return toast(res.error, 4000);
       FX.play("coin"); FX.vibrate(20); closeSheet(); toast(res.text); renderMerchant();
+    };
+  });
+}
+
+/* ---------------- KOWAL (v3.0 Beta 1.1, rozdz. 12) ----------------
+   Wzory i koszty liczy rdzeń (fitrpg_rpg_blacksmith.py) - tu tylko wyświetlanie, potwierdzenie i animacja.
+   Każda czynność: podgląd (składniki masz / potrzeba, „przed / po”) → potwierdzenie → zapis → dopiero po
+   potwierdzonym zapisie animacja kuźni i wynik (rozdz. 22.8). Nieudany zapis wycofuje ulepszenie. */
+const smithAnimOK = () => FX.enabled() && FX.cfg().rpgAnim;
+const smithToken = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+function renderSmith() {
+  const k = call("rpg_smith"), seg = RPG.stab || "eq";
+  rpgIcons([...k.items.map(e => e.def_id), ...k.mats.map(e => e.def_id), "mat_URANIT"]);
+  const conf = k.conflicts.map(c => `<div class="card small lockwhy">${ic("info", 14)}Po połączeniu danych z drugim telefonem: ${esc(c.text)}
+      <div class="btns"><button data-ack="${esc(c.id)}">Rozumiem</button><button data-sk="eq">Pokaż kowala</button></div></div>`).join("");
+  const eq = k.items.map(e => `<div class="item tap" data-up="${esc(e.key)}">${itemIcon(e.def_id, e.q, { lvl: e.lvl, ench: e.ench })}
+      <div class="nm"><b>${esc(e.name)}</b><span class="muted small blk">${esc(e.qname)} · poziom ${e.lvl}${e.equipped ? " · założone" : ""}</span>
+      <span class="small blk ${e.max ? "muted" : e.can ? "pos" : "muted"}">${esc(e.action)}${e.max ? "" : e.can ? " · gotowe" : " · brakuje składników"}</span></div><span class="muted">›</span></div>`).join("")
+    || `<div class="item muted">Nie masz jeszcze wyposażenia. Zdobywaj je w dungeonach albo kup u handlarza.</div>`;
+  const mats = k.mats.map(e => `<div class="item tap" data-um="${esc(e.key)}">${itemIcon(e.def_id, e.q, { n: e.n })}
+      <div class="nm"><b>${esc(e.name)}</b><span class="muted small blk">${esc(e.qname)} → <b style="color:${e.to.qcolor};display:inline">${esc(e.to.qname)}</b> · masz ${e.n} z ${e.need} szt.</span>
+      <span class="small blk ${e.can ? "pos" : "muted"}">${e.can ? "gotowe" : "brakuje składników"} · ${monet(e.coins)} + Uranit</span></div><span class="muted">›</span></div>`).join("")
+    || `<div class="item muted">Nie masz surowców do przemiany. Surowce zdobywasz w zadaniach, dungeonach i u handlarza.</div>`;
+  main().innerHTML = rpgNav() + `
+  <div class="rtop"><span class="coins">${ic("coin", 20)}<b>${k.coins}</b> ${monetW(k.coins)}</span>
+    <span class="coins">${itemIcon("mat_URANIT", 3, { nosym: true, cls: "tiny" })}<b class="uran">${k.uranit}</b> Uranit</span></div>
+  ${conf}
+  <div class="seg"><button data-sk="eq" class="${seg === "eq" ? "on" : ""}">Wyposażenie</button><button data-sk="mat" class="${seg === "mat" ? "on" : ""}">Surowce</button></div>
+  ${seg === "eq" ? `<div class="list">${eq}</div>
+    <div class="muted small" style="padding:6px">Poziom 0-10: materiały z receptury w jakości przedmiotu + monety. Od poziomu 10: wyższa jakość za materiały następnej jakości, Uranit i monety (poziom wraca do 0, statystyki i tak rosną). Zaklęcia zostają.</div>`
+  : `<div class="list">${mats}</div>
+    <div class="muted small" style="padding:6px">Przemiana: 5 sztuk surowca jakości I (6 dla II, 7 dla III…) + 1 Uranit + 50 monet × jakość = 1 sztuka tego samego surowca o jakości wyżej. Uranitu nie da się ulepszać.</div>`}`;
+  main().onclick = e => {
+    const sk = e.target.closest("[data-sk]");
+    if (sk) { RPG.stab = sk.dataset.sk; return renderSmith(); }
+    const ack = e.target.closest("[data-ack]");
+    if (ack) { call("rpg_smith_ack", ack.dataset.ack); return renderSmith(); }
+    const up = e.target.closest("[data-up]");
+    if (up) return smithSheet(up.dataset.up);
+    const um = e.target.closest("[data-um]");
+    if (um) return smithMatSheet(um.dataset.um, 1);
+  };
+}
+function smithLines(lines, coins, coinsHave, coinsOk) {
+  return lines.map(l => `<div class="row small sline ${l.ok ? "" : "miss"}">${itemIcon(l.def_id, l.q, { nosym: true, cls: "tiny" })}
+      <span class="grow">${esc(l.name)} <span style="color:${l.qcolor}">${l.qsym}</span></span><b>${l.have} / ${l.need}</b></div>`).join("") +
+    `<div class="row small sline ${coinsOk ? "" : "miss"}"><span class="tinyc">${ic("coin", 18)}</span><span class="grow">Monety</span><b>${coinsHave} / ${coins}</b></div>`;
+}
+function smithSheet(iid) {
+  const x = call("rpg_smith_item", iid);
+  if (!x.ok) return toast(x.error, 4000);
+  rpgIcons([x.def_id, ...x.lines.map(l => l.def_id)]);
+  const token = smithToken();
+  const rows = x.rows.map(r => `<div class="row small"><span class="grow">${esc(r.label)}</span><span class="muted">${esc(r.before)}</span><span style="flex:none;padding:0 6px">→</span><b class="${r.up ? "pos" : "neg"}">${esc(r.after)}</b></div>`).join("");
+  sheet(`<div class="ihead">${itemIcon(x.def_id, x.q, { lvl: x.frm[1], cls: "big" })}<div class="grow"><h2 style="color:${x.qcolor}">${esc(x.name)}</h2>
+      <div class="small"><b style="color:${x.qcolor}">${x.qsym} · ${esc(x.qname)}</b> · poziom ${x.frm[1]}/10</div><div class="muted small">${esc(x.head)}</div></div></div>
+    <div class="card"><b>${ic("hammer", 16)}${esc(x.label)}</b>
+      ${x.kind === "max" ? `<div class="muted small" style="margin-top:6px">${esc(x.why)}</div>` : `
+      <div class="small muted" style="margin:6px 0 2px">Składniki (masz / potrzeba)</div>${smithLines(x.lines, x.coins, x.coins_have, x.coins_ok)}`}</div>
+    ${rows ? `<div class="card"><b class="small">Przed → po</b>${rows}${x.ench ? `<div class="muted small" style="margin-top:4px">Zaklęcia (${x.ench}) zostają bez zmian.</div>` : ""}</div>` : ""}
+    ${x.kind === "quality" ? `<div class="muted small">Po podniesieniu jakości poziom wraca do 0 - nowa jakość na poziomie 0 jest i tak mocniejsza niż poprzednia na poziomie 10.</div>` : ""}
+    ${x.kind !== "max" ? `<div class="muted small" style="margin-top:6px">Ulepszenie zużywa składniki i blokuje cofnięcie wpisów, z których pochodzą - także wpisu, z którego masz ten przedmiot.</div>` : ""}
+    ${!x.can && x.kind !== "max" ? `<div class="small neg" style="margin-top:6px">${esc(x.why)}</div>` : ""}
+    <div class="btns"><button id="u0">Zamknij</button>${x.kind !== "max" ? `<button class="primary" id="u1" ${x.can ? "" : "disabled"}>${ic("hammer", 15)}Ulepsz</button>` : ""}</div>`, s => {
+    $("#u0", s).onclick = closeSheet;
+    const b = $("#u1", s);
+    if (b) b.onclick = () => {
+      if (!x.can) return;
+      const use = x.lines.map(l => `• ${l.name} (${l.qname}) ×${l.need}`).join("\n");
+      confirmSheet("Ulepszyć?", `${x.name}: ${x.label}\n\nZużyjesz:\n${use}\n• ${monet(x.coins)}`, "Ulepsz", () =>
+        smithRun(() => call("rpg_smith_do", iid, token, JSON.stringify(x.frm)), r => smithDone(r, iid)), false);
+    };
+  });
+}
+async function smithRun(doCall, done) {
+  S.saveFailed = false;
+  const r = doCall();
+  if (!r.ok) return toast(r.error, 4500);
+  try { await S.saving; } catch (e) { S.saveFailed = true; }
+  if (S.saveFailed) {                                  // zapis w pamięci telefonu nieudany - wycofanie (nic nie zużyte)
+    call("rpg_smith_rollback", r.id);
+    return infoSheet("Nie udało się zapisać", "Ulepszenie zostało anulowane - nic nie zostało zużyte. Spróbuj ponownie albo pobierz kopię danych (Ustawienia → Kopie zapasowe).");
+  }
+  forgeAnim(r.def_id, r.q, () => done(r));
+}
+function forgeAnim(defId, q, then) {
+  if (!smithAnimOK()) { FX.play("forge"); return then(); }
+  rpgIcons([defId]);
+  sheet(`<div class="forge" aria-label="Kowal pracuje"><svg viewBox="0 0 200 140" aria-hidden="true">
+      <g class="ember">${lowPoly([[[18, 132, 30, 104, 44, 132], "#ff8a1f"], [[24, 132, 32, 112, 40, 132], "#ffd447"]])}</g>
+      ${lowPoly([[[40, 50, 118, 47, 168, 50, 158, 58, 34, 58], "#9aa4b2"], [[60, 58, 142, 58, 130, 84, 72, 84], "#6e7785"],
+                 [[82, 84, 120, 84, 116, 104, 86, 104], "#5a626e"], [[62, 104, 138, 104, 148, 120, 52, 120], "#4a515c"]])}
+      <g class="heat" transform="translate(70,3) scale(.72)">${lowPoly(RPG.icons[defId] || [])}</g>
+      <g class="hammer">${lowPoly([[[104, 31, 190, 30, 191, 35, 105, 36], "#7a5230"], [[84, 16, 106, 16, 108, 44, 82, 44], "#b9c2cd"], [[84, 16, 95, 16, 95, 44, 82, 44], "#8c96a3"]])}</g>
+    </svg><div class="muted small">Kowal pracuje…</div></div>`);
+  const svg = $("#sheet .forge svg");
+  const hit = () => {
+    FX.play("anvil"); FX.vibrate(12);
+    if (svg) { const r = svg.getBoundingClientRect(); FX.burst("forge", { x: r.left + r.width * .5, y: r.top + r.height * .36 }); }
+  };
+  [280, 630, 980].forEach(t => setTimeout(hit, t));
+  setTimeout(() => { FX.play("forge"); then(); }, 1250);
+}
+function smithDone(r, iid) {
+  const rows = r.rows.map(x => `<div class="row small glowup"><span class="grow">${esc(x.label)}</span><b class="${x.up ? "pos" : "neg"}">${esc(x.after)}</b></div>`).join("");
+  sheet(`<h2>${ic("hammer", 22)}Ulepszono!</h2>
+    <div class="ihead">${itemIcon(r.def_id, r.q, { lvl: r.lvl, cls: "big" + (r.kind === "quality" ? " upq" : "") })}<div class="grow"><b style="color:${r.qcolor}">${esc(r.name)}</b>
+      <div class="small"><b style="color:${r.qcolor}">${r.qsym} · ${esc(r.qname)}</b> · poziom ${r.lvl}/10</div><div class="small pos">${esc(r.label)}</div></div></div>
+    ${rows ? `<div class="card">${rows}</div>` : ""}
+    <div class="btns"><button id="d0">Zamknij</button><button class="primary" id="d1">${ic("hammer", 15)}Dalej u kowala</button></div>`, s => {
+    $("#d0", s).onclick = () => { closeSheet(); render(); };
+    $("#d1", s).onclick = () => { render(); smithSheet(iid); };
+  });
+  FX.vibrate([20, 40, 20]);
+}
+function smithMatSheet(key, k) {
+  const x = call("rpg_smith_mat", key, k);
+  if (!x.ok) return toast(x.why || "Tego surowca nie można ulepszyć.", 4000);
+  rpgIcons([x.def_id, "mat_URANIT"]);
+  const token = smithToken(), max = Math.max(1, x.kmax);
+  sheet(`<div class="ihead">${itemIcon(x.def_id, x.q, { cls: "big" })}<div class="grow"><h2>${esc(x.name)}</h2>
+      <div class="small"><b style="color:${x.qcolor}">${x.qsym} · ${esc(x.qname)}</b> → <b style="color:${x.to_q.qcolor}">${x.to_q.qsym} · ${esc(x.to_q.qname)}</b></div>
+      <div class="muted small">${x.per.n} szt. + 1 Uranit + ${monet(x.per.coins)} = 1 szt. jakości wyżej</div></div></div>
+    ${max > 1 ? `<div class="setrow"><div class="row"><span class="grow">Ile przemian</span><b id="mk">${x.k}</b></div><input type="range" id="mkr" min="1" max="${max}" value="${x.k}" style="--v:${100 * (x.k - 1) / Math.max(1, max - 1)}%"></div>` : ""}
+    <div class="card"><div class="small muted" style="margin-bottom:2px">Składniki (masz / potrzeba)</div>${smithLines(x.lines, x.coins, x.coins_have, x.coins_ok)}
+      <div class="row small" style="margin-top:6px"><span class="grow">Otrzymasz</span><b style="color:${x.to_q.qcolor}">${x.k} × ${esc(x.name)} (${esc(x.to_q.qname)})</b></div></div>
+    <div class="muted small">Przemiana zużywa surowce i blokuje cofnięcie wpisów, z których pochodzą.</div>
+    ${!x.can ? `<div class="small neg" style="margin-top:6px">${esc(x.why)}</div>` : ""}
+    <div class="btns"><button id="m0">Zamknij</button><button class="primary" id="m1" ${x.can ? "" : "disabled"}>${ic("hammer", 15)}Przemień</button></div>`, s => {
+    $("#m0", s).onclick = closeSheet;
+    const r = $("#mkr", s);
+    if (r) r.onchange = () => smithMatSheet(key, +r.value);
+    if (r) r.oninput = () => { $("#mk", s).textContent = r.value; r.style.setProperty("--v", (100 * (r.value - 1) / Math.max(1, max - 1)) + "%"); };
+    $("#m1", s).onclick = () => {
+      if (!x.can) return;
+      confirmSheet("Przemienić?", `${x.lines.map(l => `• ${l.name} (${l.qname}) ×${l.need}`).join("\n")}\n• ${monet(x.coins)}\n\nOtrzymasz: ${x.k} × ${x.name} (${x.to_q.qname})`, "Przemień", () =>
+        smithRun(() => call("rpg_smith_mat_do", key, x.k, token), res => {
+          sheet(`<h2>${ic("hammer", 22)}Gotowe!</h2><div class="ihead">${itemIcon(res.def_id, res.q, { n: res.n, cls: "big upq" })}<div class="grow"><b>${esc(res.name)}</b>
+            <div class="small"><b style="color:${res.qcolor}">${res.qsym} · ${esc(res.qname)}</b> · otrzymano ${res.n} szt.</div></div></div>
+            <div class="btns"><button class="primary" id="g0">Zamknij</button></div>`, s2 => ($("#g0", s2).onclick = () => { closeSheet(); render(); }));
+        }), false);
     };
   });
 }

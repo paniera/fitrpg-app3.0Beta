@@ -5,11 +5,11 @@
    (animowany kod QR - fitrpg_przekaz.py, odczyt aparatem: BarcodeDetector albo jsqr.js). Trwający dungeon jest
    zapamiętany osobno (można go dokończyć po zamknięciu aplikacji). */
 "use strict";
-const APP_VERSION = "3.0-beta-1.0.1-mobile-20261203-e24fbc38";            // podmieniane przez zbuduj_mobile.py
+const APP_VERSION = "3.0-beta-1.1-mobile-20261203-4a91a453";            // podmieniane przez zbuduj_mobile.py
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/";
 const PY_FILES = ["fitrpg_core.py", "fitrpg_sync.py", "fitrpg_qrkod.py", "fitrpg_przekaz.py", "fitrpg_rpg_balans.py",
                   "fitrpg_rpg_katalog.py", "fitrpg_rpg_items.py", "fitrpg_rpg_grafika.py", "fitrpg_rpg_storage.py",
-                  "fitrpg_rpg_economy.py", "fitrpg_web.py"];
+                  "fitrpg_rpg_economy.py", "fitrpg_rpg_blacksmith.py", "fitrpg_web.py"];
 /* v3.0 Beta: OSOBNA PRZESTRZEŃ DANYCH. Beta działa pod tym samym adresem co stabilna 2.3.3 (paniera.github.io), a
    przeglądarka dzieli pamięć (IndexedDB, localStorage, Cache) w obrębie adresu - dlatego beta ma własną bazę, własny
    magazyn, prefiks wszystkich kluczy i własny kanał między kartami. Nigdy nie czyta ani nie zmienia danych 2.3.3. */
@@ -109,7 +109,7 @@ function persist(json) {                             // wywoływane z Pythona po
   if (!cs.includes(d)) { puts[`kopia:${id}:${d}`] = json; cs.push(d); cs.sort(); while (cs.length > DAILY_COPIES) dels.push(`kopia:${id}:${cs.shift()}`); }
   P.last[id] = json;
   S.saving = kvWrite(puts, dels).then(() => { if (bc) bc.postMessage({ t: "dane", id }); })
-    .catch(e => { console.error(e); toast("Nie udało się zapisać danych w pamięci telefonu - pobierz kopię (Ustawienia → Kopie zapasowe).", 7000); });
+    .catch(e => { console.error(e); S.saveFailed = true; toast("Nie udało się zapisać danych w pamięci telefonu - pobierz kopię (Ustawienia → Kopie zapasowe).", 7000); });   // v3.0 Beta 1.1: kowal wycofuje wtedy ulepszenie
 }
 function saveReg() {
   return kvWrite({ profile: JSON.stringify({ v: 1, active: P.active, list: P.list }) }).then(() => { if (bc) bc.postMessage({ t: "profile" }); });

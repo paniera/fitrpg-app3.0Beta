@@ -62,6 +62,9 @@ const FX = (() => {
     coin: (t, o) => { tone(t, 2093, .09, o, { type: "triangle", gain: .3 }); tone(t + .06, 2637, .16, o, { type: "triangle", gain: .28 }); tone(t + .13, 3136, .2, o, { gain: .14 }); },
     equip: (t, o) => { tone(t, 220, .12, o, { type: "triangle", gain: .5, to: 150 }); tone(t + .05, 1400, .05, o, { gain: .12, to: 900 }); },
     loot: (t, o) => { arp(t, [784, 988, 1319, 1568, 2093], .05, .2, o, { type: "triangle", gain: .3 }); },
+    // v3.0 Beta 1.1: kowal - uderzenie młota o kowadło (metaliczny dźwięk) i udane ulepszenie
+    anvil: (t, o) => { tone(t, 150, .09, o, { gain: .55, to: 70 }); tone(t, 1760, .32, o, { type: "triangle", gain: .3 }); tone(t, 2489, .22, o, { gain: .14 }); tone(t + .01, 3520, .12, o, { gain: .08 }); },
+    forge: (t, o) => { tone(t, 1319, .2, o, { type: "triangle", gain: .35 }); arp(t + .08, [1568, 2093, 2637], .07, .3, o, { type: "triangle", gain: .28 }); },
     save: (t, o) => { tone(t, 784, .18, o, { type: "triangle", gain: .5 }); tone(t + .09, 1175, .32, o, { type: "triangle", gain: .45 }); },
     quest: (t, o) => { tone(t, 988, .14, o, { type: "triangle", gain: .5 }); tone(t + .1, 1319, .34, o, { type: "triangle", gain: .5 }); },
     record: (t, o) => { arp(t, [1047, 1319, 1568, 2093], .06, .22, o, { type: "triangle", gain: .4 }); tone(t + .26, 2637, .45, o, { gain: .2 }); },
@@ -114,6 +117,7 @@ const FX = (() => {
     5: { cols: ["#ff2f45", "#ff8a1f", "#ffd447", "#fff3c4"], n: 70, shape: "ember", sp: [1.5, 5], g: -.05, life: [70, 125], size: [2, 5], fire: true, waves: 3 },
     record: { cols: ["#ffd056", "#fff1c2", "#f6bd47", "#5ccfee"], n: 40, shape: "star", sp: [3, 8], g: .12, life: [55, 90], size: [4, 7] },
     level: { cols: ["#f6bd47", "#ffffff", "#5ccfee", "#4fd88a", "#b48cff"], n: 70, shape: "confetti", sp: [4, 10], g: .18, life: [70, 110], size: [5, 9] },
+    forge: { cols: ["#ffd447", "#ff8a1f", "#fff3c4", "#ff5a1f"], n: 26, shape: "dot", sp: [2.5, 8], g: .3, life: [18, 38], size: [1.5, 3.2] },   // v3.0 Beta 1.1: iskry kuźni
   };
   let cv = null, g2 = null, parts = [], raf = 0, last = 0, dpr = 1;
   function canvas() {

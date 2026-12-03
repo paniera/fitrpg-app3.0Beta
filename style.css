@@ -311,8 +311,8 @@ input[type=range]:focus { outline: none; }
 .betatag { font-size: 13px; color: #fff; background: #c4161c; border-radius: 6px; padding: 2px 7px; vertical-align: middle; }
 /* v3.0 Beta 1.0.1: 4 zakładki zawsze mieszczą się w jednym rzędzie - bez przewijania w bok (dotknięcie nie jest
    brane za przesunięcie paska) */
-.rnav { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 4px; touch-action: manipulation; }
-.rnav button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 6px 2px; font-size: 12px; min-width: 0; touch-action: manipulation; }
+.rnav { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; margin-bottom: 4px; touch-action: manipulation; }
+.rnav button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 6px 1px; font-size: 11px; min-width: 0; touch-action: manipulation; overflow-wrap: anywhere; }
 .rnav button.on { background: var(--sel); border-color: var(--cyan); }
 .rsoon { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 2px 2px 10px; opacity: .8; }
 .rsoon .ic { vertical-align: -2px; filter: grayscale(.6); }
@@ -382,3 +382,24 @@ details.rpgrw summary { cursor: pointer; font-weight: 700; font-size: 13px; disp
 .qdots i.on { background: var(--qc); }
 .chip .qdot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: 0; }
 button[disabled] { opacity: .45; cursor: not-allowed; }
+/* v3.0 Beta 1.1: kowal - składniki, kuźnia (uderzenia młota, żar, iskry), efekt ulepszonych statystyk i jakości */
+.nm .blk { display: block; margin-top: 1px; }
+.qi.tiny { width: 26px; height: 26px; border-radius: 6px; border-width: 1.5px; } .qi.tiny svg { width: 90%; height: 90%; }
+.tinyc { width: 26px; display: inline-grid; place-items: center; flex: none; }
+.rtop .uran { color: #31c8a6; font-size: 18px; }
+.sline { padding: 3px 0; border-bottom: 1px solid #262b3a; } .sline:last-child { border-bottom: 0; }
+.sline b { flex: none; margin-left: 8px; } .sline.miss b, .sline.miss .grow { color: var(--red); }
+.forge { display: grid; place-items: center; gap: 6px; padding: 10px 0 4px; }
+.forge svg { width: min(100%, 320px); height: auto; overflow: visible; }
+.forge .hammer { transform-origin: 190px 33px; animation: smith-hit .35s ease-in 3; transform: rotate(-38deg); }
+.forge .heat { filter: drop-shadow(0 0 4px #ff8a1f) drop-shadow(0 0 9px rgba(255, 106, 31, .6)); animation: heat 1.05s ease-in-out; }
+.forge .ember { transform-origin: 32px 132px; animation: ember .5s ease-in-out infinite alternate; }
+@keyframes smith-hit { 0% { transform: rotate(-38deg); } 80% { transform: rotate(4deg); } 100% { transform: rotate(-38deg); } }
+@keyframes heat { 0% { filter: none; } 100% { filter: drop-shadow(0 0 4px #ff8a1f) drop-shadow(0 0 9px rgba(255, 106, 31, .6)); } }
+@keyframes ember { to { transform: scaleY(1.15); opacity: .85; } }
+.glowup { animation: statglow 1.4s ease-out; border-radius: 6px; }
+@keyframes statglow { 0%, 30% { background: rgba(79, 194, 107, .32); } 100% { background: transparent; } }
+.qi.upq { animation: qchange 1s ease-out; }
+@keyframes qchange { 0% { transform: scale(.85); box-shadow: 0 0 0 0 var(--qc); } 50% { transform: scale(1.08); box-shadow: 0 0 22px 4px var(--qc); } 100% { transform: none; } }
+.noanim .glowup, .noanim .qi.upq, .norpganim .glowup, .norpganim .qi.upq { animation: none; }
+@media (prefers-reduced-motion: reduce) { .forge .hammer, .forge .heat, .forge .ember, .glowup, .qi.upq { animation: none; } }

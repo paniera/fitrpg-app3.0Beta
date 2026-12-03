@@ -21,6 +21,7 @@ import fitrpg_core as C
 import fitrpg_przekaz as PX
 import fitrpg_qrkod as QK
 import fitrpg_rpg_balans as RB
+import fitrpg_rpg_blacksmith as RK
 import fitrpg_rpg_economy as RE
 import fitrpg_rpg_grafika as RG
 import fitrpg_rpg_items as RI
@@ -1269,7 +1270,9 @@ def rpg_state():
                    slots=slots, slot_names=RB.SLOT_NAMES, lock2h=lock,
                    stats=RI.panel_rows(cs["final"]), cp=int(round(cs["final"]["cp"])), effects=cs["effects"],
                    character=RG.character(r["cosmetics"], _equipped_defs(st)),
-                   inventory=_inventory(st), conflicts=r.get("conflicts", []),
+                   inventory=_inventory(st), conflicts=r.get("conflicts", []) + [
+                       dict(src=c["src"], why=c["why"], text="cofnięcie nagrody z drugiego telefonu nie zostało wykonane, "
+                                                             "bo " + c["why"]) for c in st.get("reverse_conflicts", [])],
                    cats=[[k, v] for k, v in RI.CATEGORY_NAMES.items()]))
 
 
@@ -1468,7 +1471,7 @@ def rpg_collection():
 
 def rpg_def(def_id, q=1, lvl=0):
     """Karta w kolekcji: dowolny z 66 stanów (jakość x poziom) bez posiadania przedmiotu - statystyki, cechy, koszty
-    ulepszenia (kowal w kolejnej becie), pula zaklęć z zakresami dla jakości, bonusy zestawu, opis."""
+    ulepszenia u kowala, pula zaklęć z zakresami dla jakości, bonusy zestawu, opis."""
     d = RI.DEFS[def_id]
     q = int(q) if int(q) in d["qualities"] else d["qualities"][0]
     lvl = max(0, min(RB.LEVEL_MAX, int(lvl)))
@@ -1545,3 +1548,139 @@ def rpg_sell(key, n=1, unequip=False):
         return _j(dict(ok=False, error=res))
     S["store"].save()
     return _j(dict(ok=True, coins=res, text=f"Sprzedano za {RE.monet(res)}."))
+
+
+# --------------------------------------------------------------------------------------
+#  v3.0 Beta 1.1 - KOWAL (rozdz. 12). Logika i wzory: fitrpg_rpg_blacksmith.py, fitrpg_rpg_items.upgrade_cost.
+# --------------------------------------------------------------------------------------
+def _smith_label(plan):
+    if plan.get("kind") == "level":
+        return f"Poziom {plan['frm'][1]} → {plan['to'][1]}"
+    if plan.get("kind") == "quality":
+        return f"Jakość {RB.QUALITY_SYMBOL[plan['frm'][0]]} → {RB.QUALITY_SYMBOL[plan['to'][0]]} (poziom 10 → 0)"
+    if plan.get("kind") == "max":
+        return "Najwyższa jakość i poziom"
+    return ""
+
+
+def _smith_lines(plan):
+    return [dict(def_id=x["def_id"], name=RI.DEFS[x["def_id"]]["name"], need=x["need"], have=x["have"], ok=x["ok"],
+                 **_qinfo(x["q"])) for x in plan.get("lines", [])]
+
+
+def _smith_conflicts(r):
+    out = []
+    for u in RK.conflicts(r):
+        if u.get("kind") == "material":
+            what = f"przemiana surowca {RI.DEFS.get(u.get('mats', [[None]])[0][0], {}).get('name', '')}"
+        else:
+            it = RS.state(r)["items"].get(u.get("iid"))
+            what = (RI.DEFS[it["def"]]["name"] if it else "przedmiot") + f" ({_smith_label(dict(kind=u['kind'], frm=u['frm'], to=u['to']))})"
+        out.append(dict(id=u["id"], text=f"{what} z {str(u.get('at', ''))[:16].replace('T', ' ')} nie zostało wykonane: "
+                                         f"{u['why']}. Monety i surowce z tego ulepszenia zostały w ekwipunku."))
+    return out
+
+
+def rpg_smith():
+    """Ekran kowala: wyposażenie (najpierw założone) z następnym krokiem ulepszenia, surowce do przemiany jakości."""
+    r = _rpg()
+    st = RS.state(r)
+    slot_of = {iid: s for s, iid in st["equipment"].items()}
+    items = []
+    for it in RS.owned_items(st).values():
+        d = RI.DEFS[it["def"]]
+        if not RI.is_equipment(d):
+            continue
+        p = RK.item_plan(r, it["iid"])
+        items.append(dict(_inv_entry_item(it, slot_of), action=_smith_label(p), can=p["ok"], max=p.get("kind") == "max"))
+    items.sort(key=lambda e: (not e["equipped"], not e["can"], e["max"], -e["q"], -e["lvl"], e["name"]))
+    stacks = RS.stacks(st)
+    mats = []
+    for (did, q), n in stacks.items():
+        cost = RI.material_upgrade_cost(did, q)
+        if not cost:
+            continue
+        d = RI.DEFS[did]
+        can = n >= cost["n"] and stacks.get(RK.URANIT, 0) >= cost["uranit"] and st["coins"] >= cost["coins"]
+        mats.append(dict(key=f"{did}|{q}", def_id=did, name=d["name"], n=n, need=cost["n"], coins=cost["coins"], can=can,
+                         to=_qinfo(q + 1), **_qinfo(q)))
+    mats.sort(key=lambda e: (not e["can"], -min(1.0, e["n"] / e["need"]), e["name"], e["q"]))
+    return _j(dict(coins=st["coins"], uranit=stacks.get(RK.URANIT, 0), items=items, mats=mats,
+                   conflicts=_smith_conflicts(r)))
+
+
+def rpg_smith_item(iid):
+    """Karta kowala dla egzemplarza: krok (poziom / jakość), składniki (masz / potrzeba), monety, „przed / po”."""
+    r = _rpg()
+    st = RS.state(r)
+    it = st["items"].get(iid)
+    p = RK.item_plan(r, iid)
+    if not it or p.get("kind") is None:
+        return _j(dict(ok=False, error=p.get("why") or "Nie masz już tego przedmiotu."))
+    d = RI.DEFS[it["def"]]
+    rows = RI.upgrade_rows(d["id"], p["frm"][0], p["frm"][1], p["to"][0], p["to"][1], it.get("ench", ())) \
+        if p["kind"] != "max" else []
+    return _j(dict(ok=True, iid=iid, def_id=d["id"], name=d["name"], head=_def_head(d), kind=p["kind"],
+                   label=_smith_label(p), frm=p["frm"], to=p["to"], can=p["ok"], why=p.get("why"),
+                   lines=_smith_lines(p), coins=p.get("coins", 0), coins_have=st["coins"], coins_ok=p.get("coins_ok", True),
+                   rows=rows, ench=len(it.get("ench", [])), equipped=bool(st["equipment"] and iid in st["equipment"].values()),
+                   to_q=_qinfo(p["to"][0]), **_qinfo(p["frm"][0])))
+
+
+def rpg_smith_do(iid, token, expect_json=""):
+    """Ulepszenie egzemplarza (po potwierdzeniu w interfejsie). Zwraca id zdarzenia - JavaScript cofnie je
+    (rpg_smith_rollback), jeśli zapis w pamięci telefonu się nie powiedzie."""
+    r = _rpg()
+    expect = json.loads(expect_json) if expect_json else None
+    ok, res = RK.upgrade_item(r, iid, token, expect)
+    if not ok:
+        return _j(dict(ok=False, error=res))
+    try:
+        S["store"].save()
+    except Exception as e:                              # zapis nieudany - nic nie zostaje zużyte
+        RK.rollback(r, res["id"])
+        return _j(dict(ok=False, error=f"Nie udało się zapisać danych - ulepszenie anulowane, nic nie zostało zużyte ({e})."))
+    it = RS.state(r)["items"][iid]
+    d = RI.DEFS[it["def"]]
+    return _j(dict(ok=True, id=res["id"], kind=res["kind"], name=d["name"], def_id=d["id"],
+                   rows=RI.upgrade_rows(d["id"], res["frm"][0], res["frm"][1], res["to"][0], res["to"][1], it.get("ench", ())),
+                   label=_smith_label(res), lvl=it["lvl"], **_qinfo(it["q"])))
+
+
+def rpg_smith_rollback(event_id):
+    """Wycofanie ulepszenia, którego nie udało się zapisać w pamięci telefonu (stan sprzed czynności)."""
+    r = _rpg()
+    RK.rollback(r, str(event_id))
+    S["store"].save()
+    return _j(dict(ok=True))
+
+
+def rpg_smith_mat(key, k=1):
+    did, q = str(key).split("|")
+    r = _rpg()
+    p = RK.material_plan(r, did, int(q), int(k))
+    d = RI.DEFS.get(did, {})
+    return _j(dict(ok=p["kind"] == "material" and "per" in p, key=key, def_id=did, name=d.get("name", ""), k=p.get("k", 1),
+                   kmax=p.get("kmax", 0), per=p.get("per"), can=p["ok"], why=p.get("why"), lines=_smith_lines(p),
+                   coins=p.get("coins", 0), coins_have=RS.state(r)["coins"], coins_ok=p.get("coins_ok", False),
+                   to_q=_qinfo(int(q) + 1) if int(q) < 6 else None, **_qinfo(int(q))))
+
+
+def rpg_smith_mat_do(key, k, token):
+    did, q = str(key).split("|")
+    r = _rpg()
+    ok, res = RK.upgrade_material(r, did, int(q), int(k), token)
+    if not ok:
+        return _j(dict(ok=False, error=res))
+    try:
+        S["store"].save()
+    except Exception as e:
+        RK.rollback(r, res["id"])
+        return _j(dict(ok=False, error=f"Nie udało się zapisać danych - przemiana anulowana, nic nie zostało zużyte ({e})."))
+    d = RI.DEFS[did]
+    return _j(dict(ok=True, id=res["id"], name=d["name"], def_id=did, n=res["k"], **_qinfo(int(q) + 1)))
+
+
+def rpg_smith_ack(event_id):
+    """Konflikt ulepszenia przyjęty do wiadomości (znika z listy)."""
+    return rpg_flag("ack:" + str(event_id), True)

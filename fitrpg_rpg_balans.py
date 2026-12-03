@@ -146,7 +146,16 @@ SELL_BASE = {"weapon1": 35, "weapon2": 55, "offhand": 30, "helm": 20, "chest": 4
 SELL_ENCHANT_BONUS = 0.08           # +8% wartości za każde zaklęcie
 UPGRADE_BASE_UNITS = {"weapon1": 4, "weapon2": 6, "shield": 4, "catalyst": 3, "helm": 3, "chest": 6, "gloves": 2,
                       "legs": 4, "boots": 3, "neck": 2, "ring": 1}
-ESSENCE_SELL = 250                  # Magiczna Esencja (zawsze Q4)
+# KOWAL (rozdz. 12, v3.0 Beta 1.1)
+#   poziom L -> L+1: główne = ceil(u x (1 + 0.15 L)), pomocniczy = ceil(u x 0.25 x (1 + 0.10 L)),
+#                    monety = ceil(40 x (L + 1)^1.30 x (1 + 0.30 (Q - 1))); materiały jakości przedmiotu
+#   jakość Q -> Q+1 (tylko L10): główne = u x (3 + Q), pomocniczy = ceil(u x 0.50) - jakości Q+1,
+#                    Uranit = Q + 1, monety = ceil(500 x Q^1.5); po ulepszeniu L0, zaklęcia bez zmian
+#   surowiec Q -> Q+1: 5 + (Q - 1) sztuk tego samego surowca, 1 Uranit, 50 x Q monet -> 1 sztuka Q+1
+SMITH_LEVEL = dict(main_step=0.15, sup_base=0.25, sup_step=0.10, coin_base=40, coin_exp=1.30, coin_q=0.30)
+SMITH_QUALITY = dict(main_add=3, sup=0.50, uranit_add=1, coin_base=500, coin_exp=1.5)
+SMITH_MATERIAL = dict(base=5, uranit=1, coins=50)
+ESSENCE_SELL = 250                 # Magiczna Esencja (zawsze Q4)
 SCROLL_SELL = 100                   # Magiczny Zwój: 100 x Q(jakość źródła)
 URANIT_SELL = 25                    # Uranit (zawsze Q3)
 EGG_SELL = 20                       # jajko: 20 x Q(q)
