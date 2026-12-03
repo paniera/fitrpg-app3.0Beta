@@ -22,6 +22,8 @@ import fitrpg_przekaz as PX
 import fitrpg_qrkod as QK
 import fitrpg_rpg_balans as RB
 import fitrpg_rpg_blacksmith as RK
+import fitrpg_rpg_chests as RC
+import fitrpg_rpg_dev as RD
 import fitrpg_rpg_economy as RE
 import fitrpg_rpg_enchanting as RN
 import fitrpg_rpg_grafika as RG
@@ -1234,6 +1236,12 @@ def _inv_entry_item(it, slot_of):
         sc = it["scroll"]
         e["scroll"] = dict(text=RI.enchant_text(sc), neg=float(sc["v"]) < 0, e=sc["e"])
         e["name"] = f"{d['name']}: {RI.enchant_text(sc)}"
+    if d["id"] == RC.CHEST:                              # v3.0 Beta 1.3: skrzynia - nazwa wg jakości, nie do sprzedania
+        e["name"], e["chest"] = RB.CHEST_NAMES[int(it["q"])], True
+    if d.get("nosell"):
+        e["nosell"] = True
+    if it.get("dev"):
+        e["dev"] = True
     return e
 
 
@@ -1270,7 +1278,7 @@ def rpg_state():
         it = eq.get(s)
         slots[s] = _inv_entry_item(it, slot_of) if it else None
     lock = RS.two_handed_lock(r)
-    return _j(dict(coins=st["coins"], activated=r.get("activatedAt", ""), flags=r.get("flags", {}),
+    return _j(dict(coins=st["coins"], crystals=st["crystals"], activated=r.get("activatedAt", ""), flags=r.get("flags", {}),
                    cosmetics={k: r["cosmetics"].get(k, v) for k, v in RB.COSMETIC_DEFAULT.items()},
                    slots=slots, slot_names=RB.SLOT_NAMES, lock2h=lock,
                    stats=RI.panel_rows(cs["final"]), cp=int(round(cs["final"]["cp"])), effects=cs["effects"],
@@ -1368,14 +1376,21 @@ def rpg_item(key):
         if dd.get("set"):
             eq_counts[dd["set"]] = eq_counts.get(dd["set"], 0) + 1
     src = next((h for h in _d()["history"] if h.get("eid") == it.get("src")), None)
+    s0 = str(it.get("src", ""))
     origin = (f"{C.entry_name(src)} · {src['date']}" if src else
-              "Zakup u handlarza" if str(it.get("src", "")).startswith("by:") else
-              "Zaklinacz - zaklęcie wyciągnięte z przedmiotu" if str(it.get("src", "")).startswith("en:") else "nagroda RPG")
+              "Zakup u handlarza" if s0.startswith("by:") else
+              "Zaklinacz - zaklęcie wyciągnięte z przedmiotu" if s0.startswith("en:") else
+              "Zakup za kryształy" if s0.startswith("cb:") else
+              "Zawartość skrzyni" if s0.startswith("co:") else
+              "Tryb developerski" if s0.startswith("dv:") else "nagroda RPG")
     allowed = RI.slots_for(d)
     target = slot_of.get(key) or (allowed[0] if allowed else None)
     if d.get("slot") == "ring" and not slot_of.get(key):
         target = "ring1" if "ring1" not in st["equipment"] else ("ring2" if "ring2" not in st["equipment"] else "ring1")
-    return _j(dict(ok=True, kind="item", key=key, def_id=d["id"], name=d["name"], desc=d["desc"], head=_def_head(d),
+    chest = d["id"] == RC.CHEST
+    return _j(dict(ok=True, kind="item", key=key, def_id=d["id"], name=RB.CHEST_NAMES[int(it["q"])] if chest else d["name"],
+                   desc=d["desc"], head=_def_head(d), chest=chest, nosell=bool(d.get("nosell")),
+                   chest_info=_chest_info(it["q"]) if chest else None,
                    lvl=it.get("lvl", 0), lines=RI.item_lines(d["id"], it["q"], it.get("lvl", 0), it.get("ench", ())),
                    value=RE.item_sell_value(it), equipped=slot_of.get(key, ""), slots=allowed,
                    slot_names={s: RB.SLOT_NAMES[s] for s in allowed}, set=_set_info(d, eq_counts), origin=origin,
@@ -1536,8 +1551,9 @@ def rpg_merchant():
         out.append(dict(id=o["id"], def_id=o["def_id"], name=d["name"], head=_def_head(d), n=o["n"], price=o["price"],
                         bought=o["bought"], can=st["coins"] >= o["price"], **_qinfo(o["q"])))
     S["store"].save()
-    return _j(dict(day=day, coins=st["coins"], offers=out, reset=f"{mins // 60} h {mins % 60:02d} min",
-                   inventory=_inventory(st)))
+    return _j(dict(day=day, coins=st["coins"], crystals=st["crystals"], offers=out,
+                   reset=f"{mins // 60} h {mins % 60:02d} min",
+                   inventory=[e for e in _inventory(st) if not e.get("nosell")]))      # skrzyń się nie sprzedaje
 
 
 def rpg_buy(offer_id):
@@ -1865,3 +1881,125 @@ def rpg_ench_rollback(event_id):
 
 def rpg_ench_ack(event_id):
     return rpg_flag("ack:" + str(event_id), True)
+
+
+# --------------------------------------------------------------------------------------
+#  v3.0 Beta 1.3 - KRYSZTAŁY I SKRZYNIE (rozdz. 15). Logika: fitrpg_rpg_chests.py, naliczanie: fitrpg_rpg_economy.
+# --------------------------------------------------------------------------------------
+def _chest_info(q):
+    q = int(q)
+    lo, hi = RB.CHEST_MAT_COUNT[q]
+    return dict(q=q, name=RB.CHEST_NAMES[q], price=RB.CHEST_PRICE[q], mats=f"{lo}-{hi}",
+                equip=int(round(RB.CHEST_EQUIP_CHANCE * 100)), ench=int(round(RB.CHEST_ENCHANT_CHANCE * 100)))
+
+
+def _save_or_rollback(r, ok, res, what):
+    """Zapis po czynności; gdy zapis w pamięci telefonu się nie uda - wycofanie zdarzenia (nic nie zużyte)."""
+    if not ok:
+        return None, _j(dict(ok=False, error=res))
+    try:
+        S["store"].save()
+    except Exception as e:
+        RK.rollback(r, res["id"])
+        return None, _j(dict(ok=False, error=f"Nie udało się zapisać danych - {what} anulowane, nic nie zostało zużyte ({e})."))
+    return res, None
+
+
+def rpg_chests():
+    """Ekran skrzyń: saldo i zasady kryształów (dzisiejsza premia za regularność), 6 skrzyń do kupienia, posiadane
+    skrzynie, ostatnie nagrody kryształowe, konflikty po połączeniu danych."""
+    r = _rpg()
+    st = RS.state(r)
+    cs = RC.crystal_status(_d(), r)
+    slot_of = {}
+    owned = [_inv_entry_item(it, slot_of) for it in RC.owned_chests(st)]
+    shop = [dict(_chest_info(q), can=st["crystals"] >= RB.CHEST_PRICE[q], **_qinfo(q)) for q in RB.QUALITIES]
+    conf = [dict(id=x["id"], text=f"{'zakup' if x.get('kind') == 'buy' else 'otwarcie'} skrzyni z "
+                                  f"{str(x.get('at', ''))[:16].replace('T', ' ')} nie zostało wykonane: {x['why']}.")
+            for x in RC.conflicts(r)]
+    return _j(dict(crystals=st["crystals"], coins=st["coins"], status=dict(cs, mult=f"×{cs['mult']:.2f}"),
+                   shop=shop, owned=owned, conflicts=conf))
+
+
+def rpg_chest_buy(q, token):
+    r = _rpg()
+    ok, res = RC.buy(r, int(q), token)
+    res, err = _save_or_rollback(r, ok, res, "zakup skrzyni")
+    if err:
+        return err
+    return _j(dict(ok=True, id=res["id"], key=res["out"]["iid"], price=res["price"], crystals=RS.state(r)["crystals"],
+                   name=RB.CHEST_NAMES[res["q"]], **_qinfo(res["q"])))
+
+
+def rpg_chest_open(iid):
+    """Otwarcie skrzyni - zawartość (zapisana w zdarzeniu) do animacji: surowce i ewentualny przedmiot."""
+    r = _rpg()
+    ok, res = RC.open_chest(r, iid)
+    res, err = _save_or_rollback(r, ok, res, "otwieranie skrzyni")
+    if err:
+        return err
+    st = RS.state(r)
+    mats = [dict(def_id=m["def"], name=RI.DEFS[m["def"]]["name"], n=m["n"], **_qinfo(m["q"])) for m in res["mats"]]
+    items = []
+    for it in res["items"]:
+        d = RI.DEFS[it["def"]]
+        items.append(dict(key=it["iid"], def_id=d["id"], name=d["name"], head=_def_head(d), lvl=0,
+                          rows=_ench_rows(it.get("ench")), ench=len(it.get("ench") or []), **_qinfo(it["q"])))
+    return _j(dict(ok=True, id=res["id"], name=RB.CHEST_NAMES[res["q"]], mats=mats, items=items,
+                   crystals=st["crystals"], **_qinfo(res["q"])))
+
+
+def rpg_chest_rollback(event_id):
+    return rpg_smith_rollback(event_id)
+
+
+def rpg_chest_ack(event_id):
+    return rpg_flag("ack:" + str(event_id), True)
+
+
+# --------------------------------------------------------------------------------------
+#  v3.0 Beta 1.3 - TRYB DEVELOPERSKI (prośba użytkownika). Włącznik jest ustawieniem telefonu (app.js), czynności
+#  zapisują zdarzenia "dev" w danych RPG aktywnego profilu. Bez XP, bez wpisów w historii (fitrpg_rpg_dev.py).
+# --------------------------------------------------------------------------------------
+def dev_info():
+    return _j(dict(catalog=RD.catalog(), tiers=[dict(i=i, name=n, color=C.TIER_TEXT[i]) for i, n in enumerate(C.TIER_NAMES)],
+                   max_n=RB.DEV_MAX_COUNT, max_coins=RB.DEV_MAX_COINS, max_dg=RB.DEV_MAX_DUNGEONS,
+                   qualities=[_qinfo(q) for q in RB.QUALITIES], cats=[[k, v] for k, v in RI.CATEGORY_NAMES.items()]))
+
+
+def _dev_result(r, ev):
+    sm = RD.summary(ev)
+    sm["mats_q"] = [dict(n=sm["mats_q"][q], **_qinfo(q)) for q in sorted(sm["mats_q"])]
+    sm["equip_q"] = [dict(n=sm["equip_q"][q], **_qinfo(q)) for q in sorted(sm["equip_q"])]
+    st = RS.state(r)
+    return dict(ok=True, id=ev["id"], kind=ev["kind"], summary=sm, coins=st["coins"], crystals=st["crystals"])
+
+
+def dev_add(def_id, q, n, lvl=0, enchants="none", token=""):
+    r = _rpg()
+    ok, res = RD.grant(r, str(def_id), int(q or 1), int(n or 1), int(lvl or 0), str(enchants or "none"), token or None)
+    res, err = _save_or_rollback(r, ok, res, "dodawanie")
+    if err:
+        return err
+    out = _dev_result(r, res)
+    if str(def_id) in (RD.COINS, RD.CRYSTALS):
+        out["text"] = f"Dodano: {RE.monet(res['coins'])}." if res["coins"] else f"Dodano: {RE.krysztalow(res['crystals'])}."
+    else:
+        d = RI.DEFS[str(def_id)]
+        nm = RB.CHEST_NAMES[res["q"]] if d["id"] == RC.CHEST else d["name"]
+        out["text"] = f"Dodano: {nm} ×{res['count']} ({RB.QUALITY_NAMES[res['q']]})" + \
+            (f", poziom {res['lvl']}" if RI.is_equipment(d) and res.get("lvl") else "") + \
+            (", z losowymi zaklęciami" if RI.is_equipment(d) and res.get("enchants") == "random" else "") + "."
+    return _j(out)
+
+
+def dev_sim(tier, n, token=""):
+    r = _rpg()
+    t0 = time.time()
+    ok, res = RD.simulate(_d(), r, int(tier), int(n), token or None)
+    res, err = _save_or_rollback(r, ok, res, "symulacja")
+    if err:
+        return err
+    out = _dev_result(r, res)
+    out.update(tier=C.TIER_NAMES[res["tier"]], n=res["count"], secs=round(time.time() - t0, 2))
+    return _j(out)

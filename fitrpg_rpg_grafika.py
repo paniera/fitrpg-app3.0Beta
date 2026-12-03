@@ -541,6 +541,15 @@ def _special(d, out):
         facet(rect(8, 8, 56, 16), "#b89a6a", out)
         facet(rect(8, 48, 56, 56), "#b89a6a", out)
         facet(circle(32, 32, 7, n=6), "#a65cff", out, .4)
+    elif sid == "special_CHEST":                                         # v3.0 Beta 1.3: skrzynia za kryształy
+        facet([(7, 31), (57, 31), (55, 57), (9, 57)], "#8a5a32", out, .25)          # skrzynia
+        facet([(7, 31), (11, 15), (53, 15), (57, 31)], "#a8703e", out, .3)          # wieko
+        facet(rect(7, 28, 57, 34), "#d6a845", out, .2)                              # okucie
+        facet(rect(14, 15, 19, 57), "#c79a3c", out, .15)
+        facet(rect(45, 15, 50, 57), "#c79a3c", out, .15)
+        facet(rect(27, 25, 37, 41), "#f2c230", out, .2)                             # zamek
+        facet(rect(30.5, 31, 33.5, 37), "#3a2a14", out, .05)
+        facet(circle(32, 21, 3.2, n=6), "#9be8ff", out, .2)                         # kryształ na wieku
     else:
         egg = [(32 + 18 * math.sin(2 * math.pi * i / 12) * (1 - .12 * math.cos(2 * math.pi * i / 12)),
                 34 - 24 * math.cos(2 * math.pi * i / 12)) for i in range(12)]

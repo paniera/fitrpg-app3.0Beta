@@ -10,7 +10,7 @@ punkty procentowe ("pp", np. szansa krytyczna), mnożnik procentowy ("pct", np. 
 czy mnożnik krytyka ("mult"). Warstwa RPG NIE wpływa na XP, poziomy, rekordy, progres ani odznaki.
 """
 
-BALANCE_VERSION = "3.0-beta-1.2"    # zapisywana w każdej nowej nagrodzie (pole "bal")
+BALANCE_VERSION = "3.0-beta-1.3"    # zapisywana w każdej nowej nagrodzie (pole "bal")
 REWARD_SYSTEM_VERSION = 1           # część klucza idempotencji i ziarna łupu (rozdz. 22.9)
 CATALOG_VERSION = 1
 MERCHANT_VERSION = 1
@@ -203,7 +203,9 @@ DG_EGG_CHANCE = [0.008, 0.012, 0.018, 0.025, 0.035, 0.045]
 DG_ENCHANT_CHANCE = [0.01, 0.03, 0.06, 0.10, 0.15, 0.20]
 DG_URANIT_CHANCE = [0.12, 0.16, 0.20, 0.25, 0.30, 0.35]
 DG_URANIT_COUNT = (1, 2)
-DG_ESSENCE_CHANCE = [0.03, 0.04, 0.05, 0.07, 0.09, 0.12]
+# v3.0 Beta 1.3 (decyzja użytkownika 03.12.2026: „zwiększ jeszcze trochę szansę na esencję”): ok. 2 razy częściej
+# (w Becie 1.2: 3/4/5/7/9/12%).
+DG_ESSENCE_CHANCE = [0.06, 0.08, 0.11, 0.14, 0.18, 0.22]
 # v3.0 Beta 1.2 - surowce do receptur:
 #  - zwykłe surowce z łupu (dungeony i zadania): 75% jednostek losowanych wg zapotrzebowania receptur (surowiec
 #    potrzebny w wielu przepisach - np. Stal - wypada częściej), 25% - równo spośród wszystkich 108 surowców,
@@ -243,6 +245,27 @@ MERCHANT_QUALITY = [0.62, 0.28, 0.10]               # zwykła pula Q1-Q3
 MERCHANT_Q4_CHANCE = 0.01                           # do 1% szansy na Q4 w slocie
 MERCHANT_ESSENCE_CHANCE = 0.005                     # 0,5% na Magiczną Esencję w ofercie specjalnej
 MERCHANT_MAT_COUNT = (3, 6)                         # sztuk w ofercie surowca
+
+# ------------------------------------------------------------------------------------------------
+#  KRYSZTAŁY I SKRZYNIE (rozdz. 15, 31.3-31.4) - od Bety 1.3
+# ------------------------------------------------------------------------------------------------
+# Kryształy: +5 za dzień treningowy (min. 150 XP z ćwiczeń - ten sam próg co premia za regularność w rdzeniu), gdy
+# premia za regularność w tym dniu wynosi x1.20 (pełna). Raz na dzień, tylko za dni od aktywacji RPG.
+CRYSTALS_PER_DAY = 5
+CRYSTAL_MIN_MULT = 1.20
+CHEST_PRICE = {1: 20, 2: 40, 3: 75, 4: 140, 5: 260, 6: 480}                 # kryształów
+CHEST_MAT_COUNT = {1: (2, 4), 2: (2, 4), 3: (3, 5), 4: (3, 6), 5: (4, 7), 6: (5, 8)}
+CHEST_EQUIP_CHANCE = 0.50           # dokładnie jeden przedmiot wyposażenia (L0, jakość skrzyni) albo nic
+CHEST_ENCHANT_CHANCE = 0.05         # przedmiot ze skrzyni: 5% szansy na dokładnie jedno zaklęcie
+CHEST_NAMES = {1: "Skrzynia Pospolita", 2: "Skrzynia Niepospolita", 3: "Skrzynia Rzadka", 4: "Skrzynia Epicka",
+               5: "Skrzynia Legendarna", 6: "Skrzynia Elitarna"}
+
+# ------------------------------------------------------------------------------------------------
+#  TRYB DEVELOPERSKI (Beta 1.3, prośba użytkownika 03.12.2026) - tylko do testów w becie
+# ------------------------------------------------------------------------------------------------
+DEV_MAX_COUNT = 9999                # sztuk jednego przedmiotu albo surowca na jedno dodanie
+DEV_MAX_COINS = 10_000_000          # monet / kryształów na jedno dodanie
+DEV_MAX_DUNGEONS = 10_000           # dungeonów w jednej symulacji (można powtarzać)
 
 # ------------------------------------------------------------------------------------------------
 #  ZAKLĘCIA I ZAKLINACZ (rozdz. 14) - zaklęcia na łupie od Bety 1.0, zaklinacz od Bety 1.2

@@ -11,12 +11,14 @@ nienaruszone). Nie zmienia XP ani niczego w dotychczasowych danych - czyta tylko
   wpis ćwiczenia (także etap dungeonu)  -> tylko monety: floor(XP serii / 12) x 0,8-1,2 (+ wkład w wyklucie jajek),
   nagroda za zadanie (wpis w historii)  -> monety + 1-4 surowce maks. Q3 (+ 0,5% na jajko, raz dziennie),
   ukończenie dungeonu (wpis w historii) -> monety, surowce, szansa na wyposażenie, skarb, Uranit, esencję, jajko;
-                                           pierwszy dungeon od aktywacji - gwarantowane jajko Q1.
+                                           pierwszy dungeon od aktywacji - gwarantowane jajko Q1,
+  dzień treningowy przy regularności x1.20 -> 5 kryształów raz na dzień (Beta 1.3, rozdz. 15.1, 31.3).
 """
+import bisect
 import math
 import random
 import secrets
-from datetime import date
+from datetime import date, timedelta
 
 import fitrpg_core as C
 import fitrpg_rpg_balans as B
@@ -69,8 +71,9 @@ def pick_material(rng):
 
 def gear_needs(st):
     """Składniki następnego ulepszenia założonego wyposażenia: [((surowiec, jakość), potrzeba, brakuje)] w stałej
-    kolejności slotów (bez Uranitu - ten wypada osobno)."""
-    have = R.stacks(st)
+    kolejności slotów (bez Uranitu - ten wypada osobno). st["have"] (symulacja w trybie developerskim) zastępuje
+    stosy z dziennika."""
+    have = st["have"] if "have" in st else R.stacks(st)
     need = {}
     for slot in B.SLOTS:
         it = st["items"].get(st["equipment"].get(slot))
@@ -159,6 +162,21 @@ def roll_enchants(rng, def_id, q, essences=1, at_least_one=False):
         v = rngv[0] + (rngv[1] - rngv[0]) * f
         out.append({"e": eid, "v": round(v, 5)})
     return out
+
+
+def roll_one_enchant(rng, def_id, q):
+    """Dokładnie jedno zaklęcie (skrzynia, rozdz. 15.3): rodzaj z puli, znak dodatni 75%, moc jak przy 1 esencji.
+    None, gdy przedmiot nie ma puli zaklęć."""
+    pool = I.pool_of(I.DEFS[def_id])
+    if not pool:
+        return None
+    eid = rng.choice(sorted(pool))
+    _, pos, neg = I.enchant_range(eid, q)
+    xb, f0, xs = rng.random(), rng.random(), rng.random()
+    positive = xs < B.ENCHANT_POSITIVE
+    lo, hi = B.ENCHANT_BANDS[_band(xb, B.ENCHANT_POWER[1]) - 1]
+    rngv = pos if positive else neg
+    return {"e": eid, "v": round(rngv[0] + (rngv[1] - rngv[0]) * (lo + (hi - lo) * f0), 5)}
 
 
 # ------------------------------------------------------------------------------------------------
@@ -303,7 +321,14 @@ def undo_sources(data, i):
     if eng.undo_entry(i, save=False) is None:
         return None
     after = {h.get("eid") for h in eng.s.data.get("history", []) if h.get("eid")}
-    return sorted(before - after)
+    out = sorted(before - after)
+    rpg = data.get("rpg")
+    if isinstance(rpg, dict):                     # v3.0 Beta 1.3: dni z kryształami, które po cofnięciu przestałyby
+        days = sorted(s for s in R.state(rpg)["rewards"] if s.startswith("day:"))     # się kwalifikować (rozdz. 31.3)
+        if days:
+            ok = set(crystal_days(eng.s.data, rpg.get("activatedAt")))
+            out += [s for s in days if s[4:] not in ok]
+    return out
 
 
 def undo_check(data, i):
@@ -326,13 +351,59 @@ def _kind(h):
     return None
 
 
+def crystal_days(data, act):
+    """Dni z prawem do kryształów (rozdz. 15.1): dzień treningowy (min. REG_MIN_XP XP z samych ćwiczeń - ta sama
+    definicja co w premii za regularność), od dnia aktywacji RPG, z co najmniej jednym wpisem ćwiczenia zapisanym po
+    aktywacji (nowe zdarzenie, nie historia), i premia za regularność w tym dniu co najmniej x1.20.
+    Premia liczona dokładnie jak w rdzeniu (regularity_state: dni treningowe z 60 dni przed dniem, train_chains) -
+    tylko dni treningowe są wyliczone raz dla całej historii. XP ani premia za regularność się nie zmieniają."""
+    hist = data.get("history", [])
+    act = act or ""
+    by = C.day_exercise_xp(hist)
+    post = {h.get("date") for h in hist if h.get("ex") and (h.get("ts") or "") >= act}
+    tdays = C.training_days(hist)
+    out = []
+    for d in sorted(by):
+        if d < act[:10] or by[d] < C.REG_MIN_XP or d not in post:
+            continue
+        try:
+            day = date.fromisoformat(d)
+        except ValueError:
+            continue
+        lo = bisect.bisect_left(tdays, day - timedelta(days=60))
+        hi = bisect.bisect_left(tdays, day)
+        chains, alive, _ = C.train_chains(tdays[lo:hi], day - timedelta(days=1))
+        n = chains[-1][2] if alive else 0
+        if 1.0 + min(C.REG_MAX, C.REG_STEP * n) >= B.CRYSTAL_MIN_MULT - 1e-9:
+            out.append(d)
+    return out
+
+
+def regularity_mult(hist, d):
+    return C.regularity_state(hist, date.fromisoformat(d))["mult"]
+
+
+def make_crystal_reward(data, rpg, d, gen=1, now=None):
+    """Nagroda 5 kryształów za dzień d (rozdz. 31.3): data, wpisy dnia, wynik sprawdzenia regularności, kwota, partia."""
+    hist = data.get("history", [])
+    day_entries = [h for h in hist if h.get("ex") and h.get("date") == d and h.get("eid")]
+    rid = "rw:day:" + d + ("" if gen <= 1 else f":{gen}")
+    return dict(t="reward", id=rid, src="day:" + d, stype="regularity", at=now or R.now_iso(), day=d,
+                ts=max((h.get("ts") or "" for h in day_entries), default=""), coins=0, crystals=B.CRYSTALS_PER_DAY,
+                mats=[], items=[], hatch=[], bal=B.BALANCE_VERSION, entries=[h["eid"] for h in day_entries],
+                xp=round(sum(float(h.get("xp", 0) or 0) for h in day_entries), 1), mult=round(regularity_mult(hist, d), 2))
+
+
 def sync_rewards(data, now=None):
-    """Nagrody RPG za nowe zdarzenia i cofnięcie nagród wpisów, których już nie ma. Zwraca listę nowych nagród."""
+    """Nagrody RPG za nowe zdarzenia i cofnięcie nagród wpisów, których już nie ma. Zwraca listę nowych nagród.
+    v3.0 Beta 1.3: także kryształy za dni treningowe przy regularności x1.20 (i ich cofnięcie, gdy dzień przestał się
+    kwalifikować, a kryształy nie zostały wydane - rozdz. 31.3)."""
     rpg = R.ensure(data, now)
     act = rpg.get("activatedAt") or ""
     hist = data.get("history", [])
     eids = {h.get("eid") for h in hist if h.get("eid")}
-    R.reverse_missing(rpg, eids, now)
+    cdays = crystal_days(data, act)
+    R.reverse_missing(rpg, eids | {"day:" + d for d in cdays}, now)
     st = R.state(rpg)
     known = set(st["rewards"]) | {e["src"] for e in rpg["events"] if e.get("t") == "reward"}
     new = []
@@ -342,6 +413,14 @@ def sync_rewards(data, now=None):
         if k is None:
             continue
         ev = make_reward(data, rpg, h, k, st)
+        if R.add_event(rpg, ev):
+            new.append(ev)
+            st = R.state(rpg)
+    for d in cdays:                                     # kryształy (po nagrodach za wpisy tego dnia)
+        if "day:" + d in st["rewards"]:
+            continue
+        gen = 1 + sum(1 for e in rpg["events"] if e.get("t") == "reward" and e.get("src") == "day:" + d)
+        ev = make_crystal_reward(data, rpg, d, gen, now)
         if R.add_event(rpg, ev):
             new.append(ev)
             st = R.state(rpg)
@@ -369,6 +448,10 @@ def monet(n):
     return f"{n} {plural(n, 'moneta', 'monety', 'monet')}"
 
 
+def krysztalow(n):
+    return f"{n} {plural(n, 'kryształ', 'kryształy', 'kryształów')}"
+
+
 def egg_goal_text(goal, target):
     one, few, many, extra = B.EGG_GOAL_NAMES[goal]
     return f"{target} {plural(target, one, few, many)}{extra}"
@@ -376,9 +459,10 @@ def egg_goal_text(goal, target):
 
 def merge_events(evs):
     """Kilka nagród naraz (np. dungeon + zadanie) jako jedna - do okna nagrody: monety razem, surowce zsumowane."""
-    out, mats = {"coins": 0, "items": [], "mats": []}, {}
+    out, mats = {"coins": 0, "crystals": 0, "items": [], "mats": []}, {}
     for e in evs:
         out["coins"] += int(e.get("coins", 0) or 0)
+        out["crystals"] += int(e.get("crystals", 0) or 0)
         out["items"] += e.get("items", [])
         for m in e.get("mats", []):
             k = (m["def"], m["q"], bool(m.get("gear")))
@@ -395,6 +479,8 @@ def reward_lines(ev):
     out = []
     if ev.get("coins"):
         out.append([f"+{monet(ev['coins'])}", "#f2c230"])
+    if ev.get("crystals"):                               # v3.0 Beta 1.3
+        out.append([f"+{krysztalow(ev['crystals'])} za regularny trening (premia ×1.20)", "#5ccfee"])
     for it in ev.get("items", []):
         d = I.DEFS[it["def"]]
         if it.get("egg"):
@@ -515,6 +601,8 @@ def sell_item(rpg, iid, now=None):
         return False, "Nie masz tego przedmiotu."
     if it["state"] == "equipped":
         return False, "Najpierw zdejmij przedmiot (Zdejmij i sprzedaj)."
+    if I.DEFS[it["def"]].get("nosell"):
+        return False, "Skrzyni nie można sprzedać - otwórz ją (Handlarz → Skrzynie albo karta skrzyni)."
     v = item_sell_value(it)
     R.add_event(rpg, dict(t="sale", id="sl:" + secrets.token_hex(6), at=now or R.now_iso(), iid=iid, coins=v))
     return True, v

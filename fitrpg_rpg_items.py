@@ -129,6 +129,8 @@ def _build():
             d.update(stack=True, qualities=[B.ESSENCE_QUALITY], sell=B.ESSENCE_SELL, color="#a65cff")
         elif sid == "SCROLL":
             d.update(stack=False, qualities=list(B.QUALITIES), sell=B.SCROLL_SELL, color="#e8dcc0")
+        elif sid == "CHEST":                             # v3.0 Beta 1.3: skrzynia za kryształy - nie do sprzedania
+            d.update(stack=False, qualities=list(B.QUALITIES), sell=0, color="#a8703e", nosell=True)
         else:
             d.update(stack=False, qualities=list(B.QUALITIES), sell=B.EGG_SELL, color="#f3ead7")
         DEFS[d["id"]] = d
@@ -253,6 +255,8 @@ def sell_value(def_id, q, level=0, n_ench=0):
         return int(math.ceil(B.SELL_BASE[d["sellKey"]] * M(q, level) * (1 + B.SELL_ENCHANT_BONUS * n_ench) - 1e-9))
     if d["id"] == "special_ESSENCE":
         return B.ESSENCE_SELL
+    if d.get("nosell"):
+        return 0
     if d["id"] == "mat_URANIT":
         return B.URANIT_SELL
     return int(math.ceil(d["sell"] * Qm(q) - 1e-9))

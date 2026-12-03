@@ -5,11 +5,12 @@
    (animowany kod QR - fitrpg_przekaz.py, odczyt aparatem: BarcodeDetector albo jsqr.js). Trwający dungeon jest
    zapamiętany osobno (można go dokończyć po zamknięciu aplikacji). */
 "use strict";
-const APP_VERSION = "3.0-beta-1.2-mobile-20261203-66d36a5f";            // podmieniane przez zbuduj_mobile.py
+const APP_VERSION = "3.0-beta-1.3-mobile-20261203-76b64989";            // podmieniane przez zbuduj_mobile.py
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/";
 const PY_FILES = ["fitrpg_core.py", "fitrpg_sync.py", "fitrpg_qrkod.py", "fitrpg_przekaz.py", "fitrpg_rpg_balans.py",
                   "fitrpg_rpg_katalog.py", "fitrpg_rpg_items.py", "fitrpg_rpg_grafika.py", "fitrpg_rpg_storage.py",
-                  "fitrpg_rpg_economy.py", "fitrpg_rpg_blacksmith.py", "fitrpg_rpg_enchanting.py", "fitrpg_web.py"];
+                  "fitrpg_rpg_economy.py", "fitrpg_rpg_blacksmith.py", "fitrpg_rpg_enchanting.py", "fitrpg_rpg_chests.py",
+                  "fitrpg_rpg_dev.py", "fitrpg_web.py"];
 /* v3.0 Beta: OSOBNA PRZESTRZEŃ DANYCH. Beta działa pod tym samym adresem co stabilna 2.3.3 (paniera.github.io), a
    przeglądarka dzieli pamięć (IndexedDB, localStorage, Cache) w obrębie adresu - dlatego beta ma własną bazę, własny
    magazyn, prefiks wszystkich kluczy i własny kanał między kartami. Nigdy nie czyta ani nie zmienia danych 2.3.3. */
@@ -782,11 +783,13 @@ function finishRun(cleared) {
 function betaInfo(key, label, then) {
   const ver = String(call("header").version || ""), flag = `${NS}beta_info:${ver}:${key}`;
   if (!/beta/i.test(ver) || localStorage.getItem(flag)) return then && then();
+  if (betaInfo.open === flag && !$("#modal").hidden && $("#sheet #bok")) return;   // to samo okienko już jest na ekranie
+  betaInfo.open = flag;
   sheet(`<h2>${ic("flask", 22)}Funkcja eksperymentalna</h2>
     <div class="small">„${esc(label)}” to nowość w wersji testowej <b>${esc(ver)}</b>. Może jeszcze nie działać zgodnie z założeniami.</div>
     <div class="muted small" style="margin-top:8px">Jeśli wolisz pewne działanie, poczekaj na pełną wersję. Jeśli coś działa nie tak, daj znać twórcy aplikacji.</div>
     <div class="btns"><button class="primary" id="bok">Rozumiem</button></div>`, s => {
-    $("#bok", s).onclick = () => { localStorage.setItem(flag, "1"); closeSheet(); if (then) then(); };
+    $("#bok", s).onclick = () => { localStorage.setItem(flag, "1"); betaInfo.open = ""; closeSheet(); if (then) then(); };
   });
 }
 
@@ -908,7 +911,7 @@ const MORE = () => [
 function renderMore() {
   if (S.sub) return ({ hero: renderHero, pc: renderPC, body: renderBody, records: renderRecords, badges: renderBadges, stats: renderStats,
                        data: renderData, about: renderAbout, profiles: renderProfiles, transfer: renderTransfer, notes: renderNotes,
-                       settings: renderSettings, sound: renderSound })[S.sub]();
+                       settings: renderSettings, sound: renderSound, dev: renderDev })[S.sub]();
   main().innerHTML = MORE().map(([title, items]) => `<div class="dayhead"><span>${title}</span></div><div class="list menu">
     ${items.map(([k, icn, t, sub]) => `<div class="item tap" data-sub="${k}"><span class="mic">${ic(icn, 26)}</span><div class="nm"><b>${t}</b><span class="muted small">${esc(sub)}</span></div><span class="muted">›</span></div>`).join("")}</div>`).join("");
   main().onclick = e => {
@@ -948,7 +951,7 @@ function welcomeSheet() {
   });
 }
 /* v2.3: ekrany w Ustawieniach wracają do Ustawień (przycisk „‹” i strzałka „wstecz” telefonu) */
-const SUB_PARENT = { sound: "settings", data: "settings", about: "settings" };
+const SUB_PARENT = { sound: "settings", data: "settings", about: "settings", dev: "settings" };
 const backBtn = () => `<button class="ghost back" id="mback">‹ ${SUB_PARENT[S.sub] ? "Ustawienia" : "Więcej"}</button>`;
 function bindBack() { $("#mback").onclick = () => { S.sub = SUB_PARENT[S.sub] || null; render(); window.scrollTo(0, 0); }; main().onclick = null; }
 
@@ -958,7 +961,8 @@ function renderSettings() {
   const c = FX.cfg();
   const items = [["sound", "sound", "Dźwięki i wibracje", `dźwięki ${c.vol ? c.vol + "%" : "wyłączone"} · wibracje ${c.vib ? "wł." : "wył."} · stoper osobno`],
                  ["data", "disk", "Kopie zapasowe", "zapisz dane w pliku albo je wczytaj"],
-                 ["about", "info", "Aplikacja", "nazwa telefonu, wersja, aktualizacje, instalacja"]];
+                 ["about", "info", "Aplikacja", "nazwa telefonu, wersja, aktualizacje, instalacja"],
+                 ["dev", "dev", "Tryb developerski", devOn() ? "WŁĄCZONY · dodawanie przedmiotów, symulacja dungeonów" : "wyłączony · narzędzia do testów RPG"]];
   main().innerHTML = backBtn() + `<div class="dayhead"><span>USTAWIENIA</span></div><div class="list menu">
     ${items.map(([k, icn, t, sub]) => `<div class="item tap" data-sub="${k}"><span class="mic">${ic(icn, 26)}</span><div class="nm"><b>${t}</b><span class="muted small">${esc(sub)}</span></div><span class="muted">›</span></div>`).join("")}</div>
     <div class="muted small" style="padding:8px 4px">Profil zmienisz w <b>Więcej → Profile</b>.</div>`;
@@ -996,6 +1000,28 @@ function renderSound() {
   }));
   $("#tvol").onclick = () => { FX.play("record"); FX.vibrate([40, 40, 90]); FX.burst("record", { y: innerHeight * .3 }); };
   $("#tsw").onclick = () => { [0, 1, 2].forEach(i => setTimeout(() => { FX.play("swCount"); FX.vibrate(40, true); }, i * 1000)); setTimeout(() => { FX.play("swGo"); FX.vibrate(200, true); }, 3000); };
+}
+
+/* ---------------- TRYB DEVELOPERSKI (v3.0 Beta 1.3) ----------------
+   Włącznik jest ustawieniem tego telefonu (wspólnym dla profili, nie trafia do danych profilu). Narzędzia (rpg.js:
+   devAddSheet, devSimSheet) zmieniają dane RPG aktywnego profilu - bez XP i bez wpisów w historii. */
+function renderDev() {
+  const on = devOn(), h = call("header");
+  main().innerHTML = backBtn() + `<div class="card"><h3>${ic("dev", 18)}TRYB DEVELOPERSKI</h3>
+    <div class="muted small">Narzędzia do testowania warstwy RPG: dodanie dowolnego przedmiotu, surowca, monet lub kryształów w wybranej ilości oraz symulacja przejścia dowolnej liczby dungeonów dowolnego poziomu jednym dotknięciem.</div>
+    <label class="setrow switch"><span class="grow"><b>Tryb developerski</b><span class="muted small">przycisk ${ic("dev", 14)} pojawi się też na ekranie RPG → Postać</span></span>
+      <input type="checkbox" id="devsw" ${on ? "checked" : ""}><i aria-hidden="true"></i></label>
+    ${on ? `<div class="btns"><button class="primary" id="deva">${ic("chest", 15)}Dodaj przedmiot</button><button class="primary" id="devs">${ic("swords", 15)}Symuluj dungeony</button></div>` : ""}</div>
+  <div class="card small lockwhy">${ic("info", 14)}Zmiany trafiają do danych RPG profilu <b>${esc(h.name)}</b> i zostają na stałe (tak jak zwykły łup - można je sprzedać, ulepszyć albo zaklnąć). Nie dają XP i nie zmieniają poziomu, rekordów, odznak, zadań ani regularności. Przedmioty mają pochodzenie „Tryb developerski”. Do testów najlepiej użyj osobnego profilu (Więcej → Profile) albo najpierw pobierz kopię zapasową.</div>`;
+  bindBack();
+  $("#devsw").onchange = e => {
+    if (e.target.checked) localStorage.setItem(KEY_DEV, "1"); else localStorage.removeItem(KEY_DEV);
+    toast(e.target.checked ? "Tryb developerski włączony." : "Tryb developerski wyłączony.");
+    renderDev();
+  };
+  if ($("#deva")) $("#deva").onclick = () => devAddSheet();
+  if ($("#devs")) $("#devs").onclick = () => devSimSheet();
+  betaInfo("dev", "Tryb developerski");
 }
 
 /* ---------------- POSTAĆ ---------------- */

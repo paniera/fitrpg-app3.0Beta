@@ -10,7 +10,11 @@ Dane RPG są w osobnym obiekcie data["rpg"] - dotychczasowe pola profilu (histor
   sale     - sprzedaż u handlarza (egzemplarz albo część stosu) -> nowa partia monet,
   buy      - zakup u handlarza (monety z partii FIFO) -> egzemplarz albo partia surowca,
   upgrade  - kowal (Beta 1.1): poziom / jakość egzemplarza, przemiana surowca,
-  enchant  - zaklinacz (Beta 1.2): przelosowanie zaklęć, wyciągnięcie zaklęcia do zwoju, nałożenie zwoju.
+  enchant  - zaklinacz (Beta 1.2): przelosowanie zaklęć, wyciągnięcie zaklęcia do zwoju, nałożenie zwoju,
+  chest    - skrzynie (Beta 1.3): zakup za kryształy (partie FIFO) i otwarcie (zawartość zapisana w zdarzeniu),
+  dev      - tryb developerski (Beta 1.3): przedmioty, surowce, monety i kryształy dodane ręcznie albo łup
+             z symulacji dungeonów - bez związku z historią treningów (nie cofają się i nie blokują cofania).
+Kryształy (Beta 1.3) to nagroda "reward" za dzień (src = "day:RRRR-MM-DD", rozdz. 31.3) w osobnej partii "cr-".
 Stan (ekwipunek, saldo, partie, odkrycia kolekcji, blokady cofania) jest wyliczany z dziennika - zawsze tak samo, także
 po połączeniu danych z dwóch telefonów (suma zdarzeń po id). Wyposażenie postaci i wygląd to małe stany z czasem zmiany
 (nowsza zmiana wygrywa przy łączeniu).
@@ -91,9 +95,10 @@ def touch(rpg):
 
 def _intact(e, items, lots):
     """Czy nagroda jest jeszcze w pierwotnej postaci w danej chwili przebiegu dziennika."""
-    lot = lots.get("cn-" + e["id"])
-    if lot and lot["rem"] < lot["amt"]:
-        return False
+    for k in ("cn-", "cr-"):
+        lot = lots.get(k + e["id"])
+        if lot and lot["rem"] < lot["amt"]:
+            return False
     for m in e.get("mats", []):
         l = lots.get(m["lot"])
         if l and l["rem"] < l["amt"]:
@@ -113,9 +118,9 @@ def _rebuild(rpg):
     Ulepszenia u kowala są stosowane tylko, gdy przedmiot jest wtedy w stanie „sprzed” ulepszenia i wszystkie
     składniki są dostępne - inaczej trafiają do konfliktów (składniki nie są zużyte)."""
     items, lots, rewards, reversed_, discovered = {}, {}, {}, set(), set()
-    debt, sales, buys, upgrades, enchants, rev_conf = 0, [], [], [], [], []
+    debt, sales, buys, upgrades, enchants, rev_conf, chests, devs = 0, [], [], [], [], [], [], []
     events = sorted(rpg.get("events", []), key=_ev_key)
-    used_iids = {x for e in events if e.get("t") in ("sale", "upgrade", "enchant")
+    used_iids = {x for e in events if e.get("t") in ("sale", "upgrade", "enchant", "chest")
                  for x in (e.get("iid"), e.get("scroll")) if isinstance(x, str) and x}
     for o, e in enumerate(events):
         t = e.get("t")
@@ -123,17 +128,13 @@ def _rebuild(rpg):
             if e["src"] in rewards:                     # ta sama nagroda drugi raz (nie powinno się zdarzyć)
                 continue
             rewards[e["src"]] = e
-            if e.get("coins"):
-                lots["cn-" + e["id"]] = dict(id="cn-" + e["id"], kind="coin", amt=int(e["coins"]), rem=int(e["coins"]),
-                                             src=e["src"], at=e["at"], ord=o, used=[])
-            for m in e.get("mats", []):
-                lots[m["lot"]] = dict(id=m["lot"], kind="stack", def_=m["def"], q=int(m["q"]), amt=int(m["n"]),
-                                      rem=int(m["n"]), src=e["src"], at=e["at"], ord=o, used=[])
-                discovered.add((m["def"], int(m["q"])))
-            for it in e.get("items", []):
-                items[it["iid"]] = dict(it, src=e["src"], at=e["at"], state="inventory", lvl=it.get("lvl", 0),
-                                        ench=list(it.get("ench", [])), hist=[])
-                discovered.add((it["def"], int(it["q"])))
+            _grant(e, e["src"], o, items, lots, discovered)
+        elif t == "dev":                                 # v3.0 Beta 1.3: tryb developerski (bez związku z historią)
+            _grant(e, e["id"], o, items, lots, discovered, dev=True)
+            devs.append(e)
+        elif t == "chest":                               # v3.0 Beta 1.3: zakup / otwarcie skrzyni
+            ok, why = _apply_chest(e, o, items, lots, discovered)
+            chests.append(dict(e, ok=ok, why=why))
         elif t == "reverse":
             src = next((s for s, r in rewards.items() if r["id"] == e.get("ref")), None)
             if src is None:
@@ -145,6 +146,7 @@ def _rebuild(rpg):
             reversed_.add(e.get("ref"))
             del rewards[src]
             lots.pop("cn-" + r["id"], None)
+            lots.pop("cr-" + r["id"], None)
             for m in r.get("mats", []):
                 lots.pop(m["lot"], None)
             for it in r.get("items", []):
@@ -182,6 +184,7 @@ def _rebuild(rpg):
                 discovered.add((out["def"], int(out["q"])))
             buys.append(e)
     coins = sum(l["rem"] for l in lots.values() if l["kind"] == "coin") - debt
+    crystals = sum(l["rem"] for l in lots.values() if l["kind"] == "crystal")
     # jajka: postęp wyklucia z wkładów nagród (tylko niecofniętych)
     hatch = {}
     for r in rewards.values():
@@ -202,7 +205,73 @@ def _rebuild(rpg):
     return dict(items=items, lots=lots, rewards=rewards, reversed=reversed_, discovered=discovered, coins=coins,
                 debt=debt, sales=sales, buys=buys, equipment=eq, upgrades=upgrades,
                 upgrade_conflicts=[u for u in upgrades if not u["ok"]], reverse_conflicts=rev_conf,
-                enchants=enchants, enchant_conflicts=[x for x in enchants if not x["ok"]])
+                enchants=enchants, enchant_conflicts=[x for x in enchants if not x["ok"]],
+                crystals=crystals, chests=chests, chest_conflicts=[x for x in chests if not x["ok"]], devs=devs)
+
+
+def _lot(lots, lid, kind, n, src, at, o, def_=None, q=None):
+    l = dict(id=lid, kind=kind, amt=int(n), rem=int(n), src=src, at=at, ord=o, used=[])
+    if def_ is not None:
+        l.update(def_=def_, q=int(q))
+    lots[lid] = l
+
+
+def _grant(e, src, o, items, lots, discovered, dev=False):
+    """Monety, kryształy, partie surowców i egzemplarze z nagrody (albo z trybu developerskiego)."""
+    at = e.get("at", "")
+    if e.get("coins"):
+        _lot(lots, "cn-" + e["id"], "coin", e["coins"], src, at, o)
+    if e.get("crystals"):
+        _lot(lots, "cr-" + e["id"], "crystal", e["crystals"], src, at, o)
+    for m in e.get("mats", []):
+        _lot(lots, m["lot"], "stack", m["n"], src, at, o, m["def"], m["q"])
+        discovered.add((m["def"], int(m["q"])))
+    for it in e.get("items", []):
+        items[it["iid"]] = dict(it, src=src, at=at, state="inventory", lvl=it.get("lvl", 0),
+                                ench=list(it.get("ench", [])), hist=[])
+        if dev:
+            items[it["iid"]]["dev"] = True
+        discovered.add((it["def"], int(it["q"])))
+
+
+CHEST = "special_CHEST"
+
+
+def _apply_chest(e, o, items, lots, discovered):
+    """Skrzynie (rozdz. 15.4, v3.0 Beta 1.3) - wszystko albo nic.
+    buy  - kryształy z partii FIFO (dokładna cena), nowa skrzynia w ekwipunku z własnym ziarnem otwarcia,
+    open - skrzynia znika (stan „consumed”), zawartość zapisana w zdarzeniu trafia do ekwipunku. Id zdarzenia otwarcia
+           = id skrzyni, więc tej samej skrzyni nie da się otworzyć dwa razy (także na dwóch telefonach)."""
+    kind, at = e.get("kind"), e.get("at", "")
+    if kind == "buy":
+        out, q, price = e.get("out") or {}, int(e.get("q", 0) or 0), int(e.get("price", 0) or 0)
+        if q not in B.QUALITIES or price != B.CHEST_PRICE[q] or not isinstance(out.get("iid"), str) or out["iid"] in items:
+            return False, "nieprawidłowy zakup skrzyni"
+        if _avail(lots, "crystal") < price:
+            return False, "zabrakło kryształów (wydane na innym urządzeniu)"
+        _consume(lots, "crystal", price, e["id"])
+        items[out["iid"]] = dict(iid=out["iid"], **{"def": CHEST}, q=q, lvl=0, ench=[], src=e["id"], at=at,
+                                 state="inventory", hist=[], seed=out.get("seed"))
+        discovered.add((CHEST, q))
+        return True, None
+    if kind == "open":
+        ch = items.get(e.get("iid"))
+        if not ch or ch.get("def") != CHEST or ch["state"] != "inventory":
+            return False, "tej skrzyni nie ma już w ekwipunku (otwarta albo zużyta na innym urządzeniu)"
+        if int(ch["q"]) != int(e.get("q", 0) or 0):
+            return False, "nieprawidłowe otwarcie skrzyni"
+        ch["state"], ch["consumedBy"] = "consumed", e["id"]
+        for m in e.get("mats", []):
+            _lot(lots, m["lot"], "stack", m["n"], e["id"], at, o, m["def"], m["q"])
+            discovered.add((m["def"], int(m["q"])))
+        for it in e.get("items", []):
+            if it["iid"] in items:
+                continue
+            items[it["iid"]] = dict(it, src=e["id"], at=at, state="inventory", lvl=0, ench=list(it.get("ench", [])),
+                                    hist=[])
+            discovered.add((it["def"], int(it["q"])))
+        return True, None
+    return False, "nieznana czynność skrzyni"
 
 
 def _avail(lots, kind, def_=None, q=None):
@@ -456,6 +525,10 @@ def reward_lock(st, src):
     lot = st["lots"].get("cn-" + e["id"])
     if lot and lot["rem"] < lot["amt"]:
         return "monety z tej nagrody zostały wydane"
+    lot = st["lots"].get("cr-" + e["id"])                # v3.0 Beta 1.3: kryształy za dzień (rozdz. 31.3)
+    if lot and lot["rem"] < lot["amt"]:
+        return (f"kryształy za dzień {e.get('day', '')} zostały wydane na skrzynię, a bez tego wpisu ten dzień "
+                f"nie dawałby kryształów")
     for m in e.get("mats", []):
         l = st["lots"].get(m["lot"])
         if l and l["rem"] < l["amt"]:
@@ -512,7 +585,10 @@ def reverse_missing(rpg, history_eids, now=None):
             if not any(c.get("src") == src for c in rpg.get("conflicts", [])):
                 rpg.setdefault("conflicts", []).append(dict(src=src, why=why, at=now or now_iso()))
             continue
-        add_event(rpg, dict(t="reverse", id="rv:" + src, ref=e["id"], at=now or now_iso()))
+        # kryształy za dzień mogą zostać przyznane ponownie (np. wpis cofnięty i wpisany jeszcze raz) - cofnięcie
+        # każdej z tych nagród ma własny identyfikator
+        rid = "rv:" + (e["id"] if src.startswith("day:") else src)
+        add_event(rpg, dict(t="reverse", id=rid, ref=e["id"], at=now or now_iso()))
         done.append(src)
     if done:
         for slot, v in list((rpg.get("equipment") or {}).items()):     # zdjęte przy cofnięciu

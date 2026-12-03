@@ -464,7 +464,8 @@ JEWELRY = [
 #  PRZEDMIOTY SPECJALNE (rozdz. 10.5, 13, 14)
 # ------------------------------------------------------------------------------------------------
 SPECIALS = [
-    ("ESSENCE", "Magiczna Esencja", "Fiolka zaklętej mgły. Zaklinacz wykorzysta ją do losowania i przenoszenia zaklęć (w kolejnej becie)."),
+    ("ESSENCE", "Magiczna Esencja", "Fiolka zaklętej mgły. Zaklinacz zużywa ją do losowania zaklęć, wyciągania ich do zwojów i nakładania zwojów."),
     ("SCROLL", "Magiczny Zwój", "Zwój przechowujący dokładnie jedno zaklęcie, gotowe do nałożenia na inny przedmiot."),
     ("EGG", "Jajko peta", "Ciepłe jajko, które wykluje się, gdy wykonasz zapisany na nim cel treningowy. Gatunek poznasz dopiero przy wykluciu."),
+    ("CHEST", "Skrzynia", "Okuta skrzynia kupiona za kryształy z regularnych treningów. Zawsze kryje surowce swojej jakości, a czasem także przedmiot wyposażenia."),
 ]

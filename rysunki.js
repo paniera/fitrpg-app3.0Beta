@@ -232,6 +232,13 @@ const ICONS = {
   paw: `<ellipse cx="12" cy="16" rx="5" ry="4.2" fill="#f6bd47"/><circle cx="6" cy="10.5" r="2.1" fill="#f6bd47"/><circle cx="9.6" cy="6.6" r="2.1" fill="#f6bd47"/><circle cx="14.4" cy="6.6" r="2.1" fill="#f6bd47"/><circle cx="18" cy="10.5" r="2.1" fill="#f6bd47"/>`,
   tree: `<rect x="10.8" y="14" width="2.4" height="7.5" fill="#a87b48"/><circle cx="12" cy="9" r="6.5" fill="#4fd88a"/><circle cx="8" cy="12" r="3.8" fill="#3fbf78"/><circle cx="16" cy="12" r="3.8" fill="#2f9e62"/>`,
   duel: `<polygon points="3,4 14,15 12.5,16.5 1.5,5.5" fill="#eef2f9"/><polygon points="21,4 10,15 11.5,16.5 22.5,5.5" fill="#aeb8cc"/>` + icLine("M8 18l3-3M16 18l-3-3", "#f6bd47", 2.4),
+  // v3.0 Beta 1.3: kryształ (waluta za regularność), skrzynia, tryb developerski
+  crystal: `<polygon points="12,2 19,8 12,22 5,8" fill="#5ccfee"/><polygon points="12,2 19,8 12,9.5" fill="#9be8ff"/><polygon points="12,2 5,8 12,9.5" fill="#c9f6ff"/>` +
+    `<polygon points="5,8 12,9.5 12,22" fill="#2f97ba"/><polygon points="19,8 12,9.5 12,22" fill="#3fb6dc"/>`,
+  chest: `<path d="M3 11h18v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 20z" fill="#8a5a32"/><path d="M3 11c0-4 2.5-6.5 9-6.5s9 2.5 9 6.5z" fill="#a8703e"/>` +
+    `<rect x="3" y="10" width="18" height="2.4" fill="#f2c230"/><rect x="10" y="9.2" width="4" height="6" rx=".8" fill="#ffd056"/><rect x="11.4" y="11.6" width="1.2" height="2.2" fill="#3a2a14"/>`,
+  dev: `<rect x="2" y="3.5" width="20" height="17" rx="2.5" fill="#1d2433" stroke="#4fd88a" stroke-width="1.4"/>` +
+    icLine("M7 9l-2.5 3L7 15M17 9l2.5 3L17 15", "#4fd88a", 1.9) + icLine("M13.2 7.5l-2.4 9", "#f6bd47", 1.9),
 };
 /* v3.0 Beta: grafika low-poly z rdzenia (fitrpg_rpg_grafika.py) - lista [[x1, y1, x2, y2, ...], kolor] na SVG.
    Krawędź w kolorze trójkąta zakrywa szczeliny między sąsiednimi trójkątami (bez ciemnych linii). */

@@ -70,6 +70,10 @@ const FX = (() => {
     runeGood: (t, o) => { tone(t, 1568, .16, o, { type: "triangle", gain: .3 }); tone(t + .07, 2349, .3, o, { gain: .16 }); },
     runeBad: (t, o) => { tone(t, 392, .22, o, { type: "triangle", gain: .35, to: 330 }); tone(t + .05, 466, .25, o, { gain: .12, to: 392 }); },
     fizzle: (t, o) => { tone(t, 880, .5, o, { gain: .18, to: 220 }); tone(t + .1, 660, .45, o, { type: "triangle", gain: .1, to: 180 }); },
+    // v3.0 Beta 1.3: skrzynie - stuk przy potrząsaniu, otwarcie wieka (skrzypnięcie + blask), kryształy
+    knock: (t, o) => { tone(t, 140, .08, o, { gain: .5, to: 90 }); tone(t, 520, .05, o, { type: "triangle", gain: .12, to: 380 }); },
+    chestOpen: (t, o) => { tone(t, 180, .28, o, { type: "sawtooth", gain: .06, to: 260 }); arp(t + .18, [1047, 1319, 1568, 2093, 2637], .06, .32, o, { type: "triangle", gain: .26 }); tone(t + .5, 3136, .6, o, { gain: .1 }); },
+    crystal: (t, o) => { tone(t, 2349, .12, o, { gain: .22 }); tone(t + .05, 3136, .22, o, { gain: .16 }); tone(t + .1, 3951, .3, o, { type: "triangle", gain: .1 }); },
     save: (t, o) => { tone(t, 784, .18, o, { type: "triangle", gain: .5 }); tone(t + .09, 1175, .32, o, { type: "triangle", gain: .45 }); },
     quest: (t, o) => { tone(t, 988, .14, o, { type: "triangle", gain: .5 }); tone(t + .1, 1319, .34, o, { type: "triangle", gain: .5 }); },
     record: (t, o) => { arp(t, [1047, 1319, 1568, 2093], .06, .22, o, { type: "triangle", gain: .4 }); tone(t + .26, 2637, .45, o, { gain: .2 }); },
@@ -124,6 +128,7 @@ const FX = (() => {
     level: { cols: ["#f6bd47", "#ffffff", "#5ccfee", "#4fd88a", "#b48cff"], n: 70, shape: "confetti", sp: [4, 10], g: .18, life: [70, 110], size: [5, 9] },
     forge: { cols: ["#ffd447", "#ff8a1f", "#fff3c4", "#ff5a1f"], n: 26, shape: "dot", sp: [2.5, 8], g: .3, life: [18, 38], size: [1.5, 3.2] },   // v3.0 Beta 1.1: iskry kuźni
     magic: { cols: ["#c79bff", "#a65cff", "#5ccfee", "#ffffff"], n: 30, shape: "star", sp: [1.5, 5], g: -.02, life: [40, 70], size: [3, 6] },   // v3.0 Beta 1.2: zaklinacz
+    chest: { cols: ["#ffd056", "#fff1c2", "#9be8ff", "#ffffff", "#f6bd47"], n: 44, shape: "star", sp: [2.5, 8], g: .1, life: [50, 85], size: [3, 7], tw: true },   // v3.0 Beta 1.3: skrzynia
   };
   let cv = null, g2 = null, parts = [], raf = 0, last = 0, dpr = 1;
   function canvas() {

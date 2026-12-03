@@ -23,7 +23,9 @@ function rpgIcons(ids) {
 }
 function itemIcon(def, q, o = {}) {
   const qc = (S.rq || {})[q] || "#9aa1ad";
-  return `<span class="qi q${q}${o.gray ? " gray" : ""}${o.ench ? " ench" : ""}${o.cls ? " " + o.cls : ""}" style="--qc:${qc}">
+  /* v3.0 Beta 1.3: zaklęte przedmioty świecą mocniej - tym silniej, im więcej zaklęć (e1-e3) */
+  const en = o.ench === true ? 1 : Math.min(3, o.ench | 0);
+  return `<span class="qi q${q}${o.gray ? " gray" : ""}${en && !o.gray ? ` ench e${en}` : ""}${o.cls ? " " + o.cls : ""}" style="--qc:${qc}">
     <svg viewBox="0 0 64 64" aria-hidden="true">${lowPoly(RPG.icons[def] || [])}</svg>
     ${o.nosym ? "" : `<b class="qs">${["", "I", "II", "III", "IV", "V", "VI"][q] || ""}</b>`}
     ${o.lvl ? `<i class="ql">+${o.lvl}</i>` : ""}${o.n > 1 ? `<i class="qn">×${o.n}</i>` : ""}${o.lock ? `<i class="qlock">${ic("lock", 13)}</i>` : ""}</span>`;
@@ -73,6 +75,8 @@ function renderRPG() {
 function rpgFirstEntry(sub) {
   const labels = { char: "RPG - postać i ekwipunek", smith: "Kowal", ench: "Zaklinacz", merchant: "Handlarz", collection: "Kolekcja" };
   betaInfo("rpg_" + sub, labels[sub] || "RPG", () => {
+    // Beta 1.3: okienko Handlarza zastępuje okienko skrzyń - po „Rozumiem” pokaż też to drugie
+    if (sub === "merchant" && RPG.mtab === "chest") return betaInfo("rpg_chests", "Kryształy i skrzynie");
     if (sub !== "char" || RPG.infoShown) return;
     const st = RPG.st || call("rpg_state");
     if ((st.flags || {}).infoNever) return;
@@ -91,8 +95,8 @@ function rpgFirstEntry(sub) {
 }
 function rpgTutorial() {
   const steps = [["rpg", "Postać i ekwipunek", "Postać ma 10 miejsc na wyposażenie: zbroję (5 części), broń w prawej i lewej ręce, naszyjnik i dwa pierścienie. Dotknij pustego miejsca, żeby zobaczyć pasujące przedmioty, albo przedmiotu - żeby go założyć, zdjąć lub porównać."],
-                 ["coin", "Monety i łup", "Każdy trening daje monety (1 za ok. 12 XP z serii). Zadania dają monety i surowce, a ukończony dungeon - monety, surowce i szansę na wyposażenie, skarb, Uranit, Magiczną Esencję lub jajko. Pierwszy dungeon od teraz daje jajko na pewno."],
-                 ["shop", "Handlarz i kolekcja", "Handlarz codziennie o północy ma 8 nowych towarów i skupuje wszystko z ekwipunku. Kolekcja pokazuje każdy przedmiot gry w 6 jakościach i 11 poziomach - zdobyte w kolorze, pozostałe w szarości."]];
+                 ["coin", "Monety i łup", "Każdy trening daje monety (1 za ok. 12 XP z serii). Zadania dają monety i surowce, a ukończony dungeon - monety, surowce i szansę na wyposażenie, skarb, Uranit, Magiczną Esencję lub jajko. Pierwszy dungeon od teraz daje jajko na pewno. Regularny trening (premia ×1.20) daje też 5 kryształów dziennie - na skrzynie."],
+                 ["shop", "Handlarz i kolekcja", "Handlarz codziennie o północy ma 8 nowych towarów i skupuje wszystko z ekwipunku, a w zakładce Skrzynie sprzedaje skrzynie za kryształy. Kolekcja pokazuje każdy przedmiot gry w 6 jakościach i 11 poziomach - zdobyte w kolorze, pozostałe w szarości."]];
   let k = 0;
   const show = () => {
     const [icn, t, txt] = steps[k];
@@ -120,7 +124,7 @@ function renderRpgChar() {
   rpgIcons([...Object.values(SLOT_PH), ...st.inventory.map(e => e.def_id)]);
   const f = RPG.inv;
   main().innerHTML = rpgNav() + `
-  <div class="rtop"><span class="coins">${ic("coin", 20)}<b>${st.coins}</b> ${monetW(st.coins)}</span><span class="cp">Moc bojowa <b>${st.cp}</b></span></div>
+  <div class="rtop"><span class="coins">${ic("coin", 20)}<b>${st.coins}</b> ${monetW(st.coins)}</span><button class="ghost crys" id="rcrys" title="Kryształy - skrzynie u handlarza">${ic("crystal", 18)}<b>${st.crystals}</b></button><span class="cp">Moc bojowa <b>${st.cp}</b></span>${devOn() ? `<button class="ghost devbtn" id="rdev" aria-label="Tryb developerski">${ic("dev", 20)}</button>` : ""}</div>
   ${st.conflicts && st.conflicts.length ? `<div class="card small lockwhy">${ic("lock", 14)}Po połączeniu danych z drugim telefonem: ${esc(st.conflicts.map(c => c.text || ("nagroda wpisu nie mogła zostać cofnięta - " + c.why)).join("; "))}.</div>` : ""}
   <div class="rchar">
     <div class="rslots">${RSLOTS_L.map(s => slotBtn(st, s)).join("")}</div>
@@ -164,6 +168,8 @@ function renderRpgChar() {
   };
   $("#rsrc").onclick = sourcesSheet;
   $("#rcust").onclick = customSheet;
+  $("#rcrys").onclick = () => { S.rsub = "merchant"; RPG.mtab = "chest"; render(); window.scrollTo(0, 0); };
+  if ($("#rdev")) $("#rdev").onclick = devMenu;
 }
 function itemSheet(key, wantSlot = "") {
   const x = call("rpg_item", key);
@@ -187,14 +193,18 @@ function itemSheet(key, wantSlot = "") {
     else if (x.slots.length > 1) acts += x.slots.map(s => `<button class="primary" data-eq="${s}">${s === "offHand" ? "Do lewej ręki" : s === "mainHand" ? "Do prawej ręki" : "Załóż: " + esc(x.slot_names[s])}</button>`).join("");
     else acts += `<button class="primary" data-eq="${x.slots[0]}">Załóż</button>`;
   }
-  sheet(`<div class="ihead">${itemIcon(x.def_id, x.q, { lvl: x.lvl, cls: "big" })}<div class="grow">
+  const nEnch = (x.lines || []).filter(l => l.t === "enchant").length;
+  const chest = x.chest ? `<div class="card small">${ic("chest", 16)}<b>Zawartość:</b> ${esc(x.chest_info.mats)} szt. surowców jakości ${x.qsym} (${esc(x.qname)}) na pewno, ${x.chest_info.equip}% szans na jeden przedmiot wyposażenia tej jakości (poziom 0, ${x.chest_info.ench}% na zaklęcie).
+      <div class="muted">Skrzynia nie zawiera esencji, jajek ani petów. Nie można jej sprzedać.</div></div>` : "";
+  sheet(`<div class="ihead">${itemIcon(x.def_id, x.q, { lvl: x.lvl, ench: nEnch, cls: "big" })}<div class="grow">
       <h2 style="color:${x.qcolor}">${esc(x.name)}${x.kind === "stack" && x.n > 1 ? ` <span class="muted">×${x.n}</span>` : ""}</h2>
       <div class="small"><b style="color:${x.qcolor}">${x.qsym} · ${esc(x.qname)}</b>${x.kind === "item" && x.equipable ? ` · poziom ${x.lvl}/10` : ""}${x.equipped ? ` · <span class="pos">założone</span>` : ""}</div>
       <div class="muted small">${esc(x.head)}</div></div></div>
-    ${lines ? `<div class="card">${lines}</div>` : ""}${set}${cmp}${egg}${scr}
+    ${lines ? `<div class="card">${lines}</div>` : ""}${set}${cmp}${egg}${scr}${chest}
     <div class="lore small">${esc(x.desc)}</div>
-    <div class="muted small">Wartość u handlarza: ${monet(x.value)}${x.kind === "stack" ? " za sztukę" : ""}${x.origin ? ` · pochodzenie: ${esc(x.origin)}` : ""}</div>
+    <div class="muted small">${x.nosell ? "Nie do sprzedania" : `Wartość u handlarza: ${monet(x.value)}${x.kind === "stack" ? " za sztukę" : ""}`}${x.origin ? ` · pochodzenie: ${esc(x.origin)}` : ""}</div>
     ${acts ? `<div class="btns">${acts}</div>` : ""}
+    ${x.chest ? `<div class="btns"><button class="primary" id="iopen">${ic("chest", 16)}Otwórz skrzynię</button></div>` : ""}
     <div class="btns">${x.equipable ? `<button id="iup">${ic("hammer", 15)}Ulepsz</button>` : ""}${x.enchantable ? `<button id="ien">${ic("enchant", 15)}Zaklnij</button>` : ""}${x.scroll ? `<button id="isc">${ic("enchant", 15)}Nałóż u zaklinacza</button>` : ""}<button id="icol">${ic("book", 15)}Pokaż w kolekcji</button></div>
     <div class="btns"><button id="ix">Zamknij</button></div>`, s => {
     $("#ix", s).onclick = closeSheet;
@@ -208,6 +218,7 @@ function itemSheet(key, wantSlot = "") {
     if ($("#iup", s)) $("#iup", s).onclick = () => smithSheet(key);
     if ($("#ien", s)) $("#ien", s).onclick = () => enchSheet(key, 1);
     if ($("#isc", s)) $("#isc", s).onclick = () => scrollSheet(key);
+    if ($("#iopen", s)) $("#iopen", s).onclick = () => chestOpen(key);
   });
 }
 function sourcesSheet() {
@@ -325,13 +336,15 @@ function defSheet(id, q, lvl) {
 }
 
 /* ---------------- HANDLARZ (rozdz. 10.6-10.7) ---------------- */
+const mSeg = t => `<div class="seg"><button data-mt="buy" class="${t === "buy" ? "on" : ""}">Kup</button><button data-mt="sell" class="${t === "sell" ? "on" : ""}">Sprzedaj</button><button data-mt="chest" class="${t === "chest" ? "on" : ""}">${ic("chest", 15)}Skrzynie</button></div>`;
 function renderMerchant() {
+  if (RPG.mtab === "chest") return renderChests();
   const m = call("rpg_merchant");
   rpgIcons([...m.offers.map(o => o.def_id), ...m.inventory.map(e => e.def_id)]);
   const buy = RPG.mtab === "buy";
   main().innerHTML = rpgNav() + `
   <div class="rtop"><span class="coins">${ic("coin", 20)}<b>${m.coins}</b> ${monetW(m.coins)}</span><span class="muted small">nowe towary za ${esc(m.reset)}</span></div>
-  <div class="seg"><button data-mt="buy" class="${buy ? "on" : ""}">Kup</button><button data-mt="sell" class="${buy ? "" : "on"}">Sprzedaj</button></div>
+  ${mSeg(RPG.mtab)}
   ${buy ? `<div class="rgrid offers">${m.offers.map(o => `<button class="rcell offer${o.bought ? " sold" : ""}" data-of="${o.id}">${itemIcon(o.def_id, o.q, { n: o.n })}
       <span class="nm">${esc(o.name)}</span><span class="price${o.can || o.bought ? "" : " neg"}">${o.bought ? "kupione" : `${ic("coin", 13)}${o.price}`}</span></button>`).join("")}</div>
     <div class="muted small" style="padding:6px">Towary zmieniają się codziennie o północy. Cena zakupu to 3-5 razy wartość sprzedaży.</div>`
@@ -376,6 +389,110 @@ function sellSheet(e) {
       FX.play("coin"); FX.vibrate(20); closeSheet(); toast(res.text); renderMerchant();
     };
   });
+}
+
+/* ---------------- KRYSZTAŁY I SKRZYNIE (v3.0 Beta 1.3, rozdz. 15) ----------------
+   Naliczanie kryształów, ceny i zawartość skrzyń liczy rdzeń (fitrpg_rpg_chests.py) - tu wyświetlanie, potwierdzenie
+   i animacja. Zakup od razu zużywa kryształy; otwarcie to osobna czynność: najpierw zapis wyniku, dopiero potem
+   animacja (zamknięcie aplikacji w trakcie nie zmienia wyniku - skrzynia jest już otwarta, zawartość w ekwipunku). */
+const crysW = n => plW(n, "kryształ", "kryształy", "kryształów");
+function renderChests() {
+  const c = call("rpg_chests"), s = c.status;
+  rpgIcons(["special_CHEST"]);
+  const today = s.got_today ? `<span class="pos">Dzisiaj kryształy już są (+${s.per_day}).</span>`
+    : !s.mult_ok ? `Premia za regularność dzisiaj: <b>${esc(s.mult)}</b> (seria ${s.n} ${plW(s.n, "dzień", "dni", "dni")}). Kryształy dostaniesz, gdy premia dojdzie do ×1.20 - jeszcze ${s.missing} ${plW(s.missing, "dzień treningowy", "dni treningowe", "dni treningowych")} w serii.`
+    : s.xp_today >= s.xp_need ? `Premia ×1.20 i dzień treningowy - kryształy pojawią się po zapisaniu ćwiczenia.`
+    : `Premia za regularność: <b class="pos">${esc(s.mult)}</b>. Zrób dzisiaj jeszcze <b>${Math.ceil(s.xp_need - s.xp_today)} XP</b> z ćwiczeń (dzień treningowy = ${s.xp_need} XP), a dostaniesz <b>+${s.per_day}</b> ${crysW(s.per_day)}.`;
+  const conf = c.conflicts.map(x => `<div class="card small lockwhy">${ic("info", 14)}Po połączeniu danych z drugim telefonem: ${esc(x.text)}
+      <div class="btns"><button data-cack="${esc(x.id)}">Rozumiem</button></div></div>`).join("");
+  main().innerHTML = rpgNav() + `
+  <div class="rtop"><span class="coins">${ic("crystal", 20)}<b class="crysv">${c.crystals}</b> ${crysW(c.crystals)}</span><span class="coins">${ic("coin", 18)}<b>${c.coins}</b></span></div>
+  ${mSeg("chest")}${conf}
+  <div class="card small crysinfo">${ic("crystal", 16)}<b>Kryształy za regularność</b> - ${s.per_day} za każdy dzień treningowy (min. ${s.xp_need} XP z ćwiczeń) przy pełnej premii za regularność ×1.20, raz dziennie. Nie da się ich kupić.
+    <div style="margin-top:6px">${today}</div></div>
+  ${c.owned.length ? `<div class="card"><h3>TWOJE SKRZYNIE (${c.owned.length})</h3><div class="list">${c.owned.map(e => `<div class="item tap" data-co="${esc(e.key)}">${itemIcon(e.def_id, e.q)}
+      <div class="nm"><b style="color:${e.qcolor}">${esc(e.name)}</b><span class="muted small blk">${esc(e.qsym)} · ${esc(e.qname)}${e.dev ? " · tryb developerski" : ""}</span></div><button class="primary small-btn" data-co="${esc(e.key)}">Otwórz</button></div>`).join("")}</div></div>` : ""}
+  <div class="rgrid offers chests">${c.shop.map(o => `<button class="rcell offer" data-cb="${o.q}">${itemIcon("special_CHEST", o.q)}
+      <span class="nm" style="color:${o.qcolor}">${esc(o.name)}</span><span class="price${o.can ? " crys" : " neg"}">${ic("crystal", 13)}${o.price}</span></button>`).join("")}</div>
+  <div class="muted small" style="padding:6px">Każda skrzynia zawiera na pewno surowce dokładnie swojej jakości (od 2-4 szt. w Pospolitej do 5-8 w Elitarnej) i z szansą 50% jeden przedmiot wyposażenia tej jakości (poziom 0, 5% na zaklęcie). Bez esencji, jajek i petów. Kupioną skrzynię otwierasz osobno - możesz ją zachować na później.</div>
+  ${s.recent.length ? `<details class="card small pool"><summary>Ostatnie kryształy (${s.recent.length})</summary>${s.recent.map(r => `<div class="row"><span class="grow">${esc(r.day)} · ${Math.round(r.xp || 0)} XP · premia ×${(r.mult || 1.2).toFixed(2)}</span><b>+${r.n}</b>${r.spent ? `<span class="muted" style="margin-left:6px">wydane</span>` : ""}</div>`).join("")}
+    <div class="muted" style="margin-top:4px">Kryształy wydane na skrzynię blokują cofnięcie wpisów, bez których dzień nie dawałby kryształów.</div></details>` : ""}`;
+  main().onclick = e => {
+    const t = e.target.closest("[data-mt]");
+    if (t) { RPG.mtab = t.dataset.mt; return renderMerchant(); }
+    const a = e.target.closest("[data-cack]");
+    if (a) { call("rpg_chest_ack", a.dataset.cack); return renderChests(); }
+    const op = e.target.closest("[data-co]");
+    if (op) return op.tagName === "BUTTON" ? chestOpen(op.dataset.co) : itemSheet(op.dataset.co);
+    const b = e.target.closest("[data-cb]");
+    if (b) return chestBuy(c.shop.find(o => o.q === +b.dataset.cb), c.crystals);
+  };
+  betaInfo("rpg_chests", "Kryształy i skrzynie");
+}
+function chestBuy(o, have) {
+  if (!o.can) return toast(`Brakuje kryształów: masz ${have}, potrzeba ${o.price}.`, 3500);
+  const token = smithToken();
+  confirmSheet("Kupić skrzynię?", `${o.name} (${o.qname})\nCena: ${o.price} ${crysW(o.price)}\nPo zakupie zostanie: ${have - o.price} ${crysW(have - o.price)}\n\nZawartość: ${o.mats} szt. surowców jakości ${o.qsym} i ${o.equip}% szans na przedmiot wyposażenia.`, "Kup", async () => {
+    S.saveFailed = false;
+    const r = call("rpg_chest_buy", o.q, token);
+    if (!r.ok) return toast(r.error, 4500);
+    try { await S.saving; } catch (e) { S.saveFailed = true; }
+    if (S.saveFailed) { call("rpg_chest_rollback", r.id); return infoSheet("Nie udało się zapisać", "Zakup został anulowany - kryształy nie zostały zużyte."); }
+    FX.play("crystal"); FX.vibrate(20); renderChests();
+    sheet(`<h2>${ic("chest", 22)}Kupiono skrzynię</h2><div class="ihead">${itemIcon("special_CHEST", r.q, { cls: "big" })}<div class="grow"><b style="color:${r.qcolor}">${esc(r.name)}</b>
+      <div class="muted small">Zostało ${r.crystals} ${crysW(r.crystals)}. Skrzynia czeka w ekwipunku - otwórz ją teraz albo później.</div></div></div>
+      <div class="btns"><button id="k0">Później</button><button class="primary" id="k1">${ic("chest", 15)}Otwórz teraz</button></div>`, s2 => {
+      $("#k0", s2).onclick = () => { closeSheet(); renderChests(); };
+      $("#k1", s2).onclick = () => chestOpen(r.key);
+    });
+  }, false);
+}
+async function chestOpen(iid) {
+  if (RPG.opening) return;                             // podwójne dotknięcie w trakcie - nic
+  RPG.opening = true;
+  try {
+    S.saveFailed = false;
+    const r = call("rpg_chest_open", iid);
+    if (!r.ok) return toast(r.error, 4000);
+    try { await S.saving; } catch (e) { S.saveFailed = true; }
+    if (S.saveFailed) { call("rpg_chest_rollback", r.id); return infoSheet("Nie udało się zapisać", "Otwarcie zostało anulowane - skrzynia jest nadal zamknięta."); }
+    rpgIcons([...r.mats.map(m => m.def_id), ...r.items.map(x => x.def_id)]);
+    chestAnim(r.q, () => chestDone(r));
+  } finally { RPG.opening = false; }
+}
+/* Skrzynia potrząsa się, wieko się unosi, wybucha blask (ok. 1,5 s). Bez „Animacji RPG” - wynik od razu. */
+function chestAnim(q, then) {
+  if (!smithAnimOK()) { FX.play("chestOpen"); return then(); }
+  sheet(`<div class="chestanim" aria-label="Otwieranie skrzyni" style="--qc:${(S.rq || {})[q] || "#f6bd47"}"><svg viewBox="0 0 200 170" aria-hidden="true">
+      <g class="rays">${Array.from({ length: 10 }, (_, i) => `<polygon points="100,96 ${(100 + 95 * Math.cos(i * Math.PI / 5)).toFixed(1)},${(96 + 95 * Math.sin(i * Math.PI / 5)).toFixed(1)} ${(100 + 95 * Math.cos(i * Math.PI / 5 + .18)).toFixed(1)},${(96 + 95 * Math.sin(i * Math.PI / 5 + .18)).toFixed(1)}" fill="var(--qc)" opacity=".35"/>`).join("")}</g>
+      <g class="box">${lowPoly([[[38, 92, 162, 92, 157, 150, 43, 150], "#8a5a32"], [[38, 92, 162, 92, 162, 103, 38, 103], "#d6a845"],
+                             [[56, 92, 68, 92, 68, 150, 56, 150], "#c79a3c"], [[132, 92, 144, 92, 144, 150, 132, 150], "#c79a3c"]])}
+        <g class="lid">${lowPoly([[[38, 92, 46, 62, 154, 62, 162, 92], "#a8703e"], [[56, 62, 68, 62, 68, 92, 56, 92], "#c79a3c"], [[132, 62, 144, 62, 144, 92, 132, 92], "#c79a3c"],
+                                 [[88, 82, 112, 82, 112, 104, 88, 104], "#f2c230"]])}</g></g>
+    </svg><div class="muted small">Otwieranie…</div></div>`);
+  const svg = $("#sheet .chestanim svg");
+  [120, 380, 640].forEach(t => setTimeout(() => { FX.play("knock"); FX.vibrate(15); }, t));
+  setTimeout(() => {
+    FX.play("chestOpen"); FX.vibrate([20, 30, 40]);
+    if (svg) { const b = svg.getBoundingClientRect(); FX.burst("chest", { x: b.left + b.width / 2, y: b.top + b.height * .5, color: (S.rq || {})[q] }); }
+  }, 950);
+  setTimeout(then, 1550);
+}
+function chestDone(r) {
+  const anim = smithAnimOK(), d0 = 120, step = 260;
+  const rows = [...r.items.map(x => ({ x, it: true })), ...r.mats.map(x => ({ x }))];
+  const html = rows.map(({ x, it }, i) => `<div class="item lootrow${anim ? " lappear" : ""}${it ? " tap" : ""}" ${it ? `data-lk="${esc(x.key)}"` : ""} style="animation-delay:${d0 + i * step}ms">${itemIcon(x.def_id, x.q, { n: x.n, ench: x.ench })}
+      <div class="nm"><b style="color:${x.qcolor}">${esc(x.name)}${x.n > 1 ? ` ×${x.n}` : ""}</b><span class="muted small blk">${it ? `${esc(x.head)} · poziom 0` : "Surowiec"} · ${esc(x.qname)}</span>${it && x.rows.length ? `<div class="ench-list">${enchRows(x.rows)}</div>` : ""}</div>${it ? `<span class="muted">›</span>` : ""}</div>`).join("");
+  sheet(`<h2>${ic("chest", 22)}${esc(r.name)} - otwarta!</h2>
+    ${r.items.length ? `<div class="small pos" style="margin-bottom:4px">${ic("sparkle", 13)}W skrzyni był przedmiot wyposażenia!</div>` : ""}
+    <div class="list">${html}</div>
+    <div class="btns"><button id="o0">Zamknij</button><button class="primary" id="o1">${ic("chest", 15)}Skrzynie</button></div>`, s => {
+    $("#o0", s).onclick = () => { closeSheet(); render(); };
+    $("#o1", s).onclick = () => { closeSheet(); S.rsub = "merchant"; RPG.mtab = "chest"; render(); };
+    s.querySelectorAll("[data-lk]").forEach(b => (b.onclick = () => itemSheet(b.dataset.lk)));
+  });
+  if (anim) rows.forEach(({ it }, i) => setTimeout(() => FX.play(it ? "loot" : "coin"), d0 + i * step));
+  else FX.play(r.items.length ? "loot" : "coin");
 }
 
 /* ---------------- KOWAL (v3.0 Beta 1.1, rozdz. 12) ----------------
@@ -724,4 +841,132 @@ function enchDone(r) {
   else if (anim) r.rows.forEach((x, i) => setTimeout(() => FX.play(x.neg ? "runeBad" : "runeGood"), d0 + i * step));
   else FX.play(r.rows.some(x => !x.neg) ? "runeGood" : "runeBad");
   FX.vibrate([20, 40, 20]);
+}
+
+/* ---------------- TRYB DEVELOPERSKI (v3.0 Beta 1.3) ----------------
+   Włącznik: Ustawienia → Tryb developerski (ustawienie tego telefonu, wspólne dla profili). Czynności zapisują dane RPG
+   AKTYWNEGO profilu jako zdarzenia „dev” (fitrpg_rpg_dev.py): bez XP, bez wpisów w historii, bez wpływu na cofanie. */
+const KEY_DEV = "fitrpg_v3beta_dev";
+const devOn = () => localStorage.getItem(KEY_DEV) === "1";
+const DEV = { cat: "", text: "", sel: null, q: 1, n: 1, lvl: 0, ench: "none", tier: 5, dn: 10, info: null };
+const DEV_CATS = [["", "Wszystko"], ["currency", "Waluty"], ["weapon", "Broń"], ["armor", "Zbroje"], ["offhand", "Lewa ręka"],
+                  ["jewelry", "Biżuteria"], ["material", "Surowce"], ["treasure", "Skarby"], ["special", "Specjalne"]];
+function devInfo() { if (!DEV.info) DEV.info = call("dev_info"); return DEV.info; }
+function devMenu() {
+  sheet(`<h2>${ic("dev", 22)}Tryb developerski</h2>
+    <div class="muted small">Zmienia dane RPG aktywnego profilu. Nie daje XP i nie dodaje wpisów do historii treningów. Najlepiej testuj na osobnym profilu albo po zrobieniu kopii zapasowej.</div>
+    <div class="list menu" style="margin-top:8px">
+      <div class="item tap" id="dva"><span class="mic">${ic("chest", 24)}</span><div class="nm"><b>Dodaj przedmiot</b><span class="muted small">dowolny przedmiot, surowiec, monety lub kryształy w wybranej ilości</span></div><span class="muted">›</span></div>
+      <div class="item tap" id="dvs"><span class="mic">${ic("swords", 24)}</span><div class="nm"><b>Symuluj dungeony</b><span class="muted small">łup z dowolnej liczby dungeonów dowolnego poziomu jednym dotknięciem</span></div><span class="muted">›</span></div></div>
+    <div class="btns"><button id="dvx">Zamknij</button></div>`, s => {
+    $("#dvx", s).onclick = closeSheet;
+    $("#dva", s).onclick = () => devAddSheet();
+    $("#dvs", s).onclick = () => devSimSheet();
+  });
+}
+const devNum = (v, max) => Math.max(1, Math.min(max, Math.floor(+String(v).replace(/\s/g, "")) || 1));
+function devAddSheet() {
+  const info = devInfo();
+  rpgIcons(info.catalog.filter(x => x.cat !== "currency").map(x => x.id));
+  const sel = DEV.sel && info.catalog.find(x => x.id === DEV.sel);
+  const icon = x => x.cat === "currency" ? `<span class="qi q1 curr">${ic(x.id === "dev_COINS" ? "coin" : "crystal", 30)}</span>` : itemIcon(x.id, x.qs.includes(DEV.q) ? DEV.q : x.qs[0], { nosym: true });
+  const list = () => {
+    const ws = words(DEV.text);
+    const it = info.catalog.filter(x => (!DEV.cat || x.cat === DEV.cat) && ws.every(w => norm(x.name).includes(w)));
+    return it.slice(0, 80).map(x => `<div class="item tap${x.id === DEV.sel ? " on" : ""}" data-dv="${x.id}">${icon(x)}<div class="nm"><b>${esc(x.name)}</b><span class="muted small blk">${esc(x.cat === "currency" ? "waluta" : (info.cats.find(c => c[0] === x.cat) || ["", x.cat])[1])}${x.stack ? " · stos" : ""}</span></div></div>`).join("")
+      + (it.length > 80 ? `<div class="muted small" style="padding:6px">…i ${it.length - 80} więcej - zawęź wyszukiwanie.</div>` : "")
+      || `<div class="item muted">Nic nie pasuje.</div>`;
+  };
+  const curr = sel && sel.cat === "currency", max = curr ? info.max_coins : info.max_n;
+  if (sel && !curr && !sel.qs.includes(DEV.q)) DEV.q = sel.qs[0];
+  const quick = curr ? [100, 1000, 10000, 100000] : [1, 5, 10, 100, 1000];
+  const form = !sel ? `<div class="muted small" style="margin:6px 0">Wybierz pozycję z listy.</div>` : `<div class="card devform">
+      <div class="ihead">${icon(sel)}<div class="grow"><b>${esc(sel.name)}</b><div class="muted small">${curr ? "dodaje do salda" : sel.stack ? "stos (jedna partia)" : "osobne egzemplarze"}</div></div></div>
+      ${curr ? "" : `<div class="small muted">Jakość</div><div class="chips">${info.qualities.filter(q => sel.qs.includes(q.q)).map(q => `<button class="chip ${q.q === DEV.q ? "on" : ""}" data-dq="${q.q}"><i class="qdot" style="background:${q.qcolor}"></i>${q.qsym} ${esc(q.qname)}</button>`).join("")}</div>`}
+      <div class="small muted" style="margin-top:6px">Ilość (maks. ${max.toLocaleString("pl-PL")})</div>
+      <div class="row"><input id="dvn" inputmode="numeric" value="${DEV.n}" style="flex:1"></div>
+      <div class="chips">${quick.map(n => `<button class="chip" data-dn="${n}">${n.toLocaleString("pl-PL")}</button>`).join("")}</div>
+      ${sel.equip ? `<div class="setrow"><div class="row"><span class="grow">Poziom</span><b id="dvl">${DEV.lvl}</b></div><input type="range" id="dvlr" min="0" max="10" value="${DEV.lvl}" style="--v:${DEV.lvl * 10}%"></div>
+        <div class="chips"><button class="chip ${DEV.ench === "none" ? "on" : ""}" data-de="none">Bez zaklęć</button><button class="chip ${DEV.ench === "random" ? "on" : ""}" data-de="random">${ic("sparkle", 12)}Losowe zaklęcia (1-3)</button></div>` : ""}
+      ${sel.id === "special_SCROLL" ? `<div class="muted small">Każdy zwój dostanie losowe zaklęcie pasujące do losowego wyposażenia.</div>` : ""}
+      ${!curr && !sel.stack ? `<div class="small lockwhy" id="dvwarn"${DEV.n > 300 ? "" : ' style="display:none"'}>${ic("info", 14)}Setki osobnych przedmiotów mogą spowolnić ekwipunek na telefonie.</div>` : ""}
+      <div class="btns"><button class="primary" id="dvgo">${ic("tick", 15)}Dodaj</button></div></div>`;
+  sheet(`<h2>${ic("chest", 22)}Dodaj przedmiot</h2>${form}
+    <input id="dvq" type="search" placeholder="Szukaj (np. stal, esencja, miecz)…" value="${esc(DEV.text)}">
+    <div class="chips">${DEV_CATS.map(([k, l]) => `<button class="chip ${DEV.cat === k ? "on" : ""}" data-dc="${k}">${l}</button>`).join("")}</div>
+    <div class="list" id="dvlist">${list()}</div>
+    <div class="btns"><button id="dvb">‹ Wróć</button><button id="dvx">Zamknij</button></div>`, s => {
+    $("#dvb", s).onclick = devMenu;
+    $("#dvx", s).onclick = () => { closeSheet(); render(); };
+    $("#dvq", s).oninput = e => { DEV.text = e.target.value; $("#dvlist", s).innerHTML = list(); };
+    const n = $("#dvn", s);
+    if (n) n.oninput = () => { DEV.n = devNum(n.value, max); const w = $("#dvwarn", s); if (w) w.style.display = DEV.n > 300 ? "" : "none"; };
+    const lr = $("#dvlr", s);
+    if (lr) lr.oninput = () => { DEV.lvl = +lr.value; $("#dvl", s).textContent = lr.value; lr.style.setProperty("--v", lr.value * 10 + "%"); };
+    s.onclick = e => {
+      const c = e.target.closest("[data-dc]"); if (c) { DEV.cat = c.dataset.dc; return devAddSheet(); }
+      // nowa pozycja = ilość od 1 (inaczej np. 1000 kryształów zamieniłoby się w 1000 osobnych mieczy)
+      const it = e.target.closest("[data-dv]"); if (it) { if (DEV.sel !== it.dataset.dv) DEV.n = 1; DEV.sel = it.dataset.dv; return devAddSheet(); }
+      const q = e.target.closest("[data-dq]"); if (q) { DEV.q = +q.dataset.dq; return devAddSheet(); }
+      const dn = e.target.closest("[data-dn]"); if (dn) { DEV.n = +dn.dataset.dn; return devAddSheet(); }
+      const de = e.target.closest("[data-de]"); if (de) { DEV.ench = de.dataset.de; return devAddSheet(); }
+    };
+    const go = $("#dvgo", s);
+    if (go) go.onclick = () => devRun(() => call("dev_add", sel.id, DEV.q, devNum(n.value, max), DEV.lvl, DEV.ench, smithToken()), r => {
+      FX.play("loot"); FX.vibrate(20); toast(r.text, 3500); devAddSheet();
+    });
+  });
+}
+async function devRun(doCall, done) {
+  S.saveFailed = false;
+  const r = doCall();
+  if (!r.ok) return toast(r.error, 4500);
+  try { await S.saving; } catch (e) { S.saveFailed = true; }
+  if (S.saveFailed) { call("rpg_chest_rollback", r.id); return infoSheet("Nie udało się zapisać", "Czynność została anulowana - dane się nie zmieniły."); }
+  done(r);
+}
+function devSimSheet() {
+  const info = devInfo();
+  sheet(`<h2>${ic("swords", 22)}Symuluj dungeony</h2>
+    <div class="muted small">Łup liczony tym samym generatorem co prawdziwe dungeony (obecny balans, także surowce dla założonego wyposażenia), bez ograniczeń poziomu. Bez XP, bez wpisów w historii, bez postępu wyklucia jajek.</div>
+    <div class="small muted" style="margin-top:8px">Poziom dungeonu</div>
+    <div class="chips">${info.tiers.map(t => `<button class="chip ${t.i === DEV.tier ? "on" : ""}" data-dt="${t.i}" style="color:${t.color}">${esc(t.name)}</button>`).join("")}</div>
+    <div class="small muted" style="margin-top:6px">Liczba dungeonów (maks. ${info.max_dg.toLocaleString("pl-PL")} naraz - można powtarzać)</div>
+    <input id="dsn" inputmode="numeric" value="${DEV.dn}">
+    <div class="chips">${[1, 10, 50, 100, 500, 1000].map(n => `<button class="chip" data-dsn="${n}">${n}</button>`).join("")}</div>
+    ${DEV.dn > 1000 ? `<div class="small lockwhy">${ic("info", 14)}Ponad 1000 dungeonów to setki przedmiotów - ekwipunek może działać wolniej.</div>` : ""}
+    <div class="btns"><button id="dsb">‹ Wróć</button><button class="primary" id="dsgo">${ic("swords", 15)}Symuluj</button></div>`, s => {
+    $("#dsb", s).onclick = devMenu;
+    const n = $("#dsn", s);
+    n.oninput = () => { DEV.dn = devNum(n.value, info.max_dg); };
+    s.onclick = e => {
+      const t = e.target.closest("[data-dt]"); if (t) { DEV.tier = +t.dataset.dt; DEV.dn = devNum(n.value, info.max_dg); return devSimSheet(); }
+      const k = e.target.closest("[data-dsn]"); if (k) { DEV.dn = +k.dataset.dsn; return devSimSheet(); }
+    };
+    $("#dsgo", s).onclick = () => {
+      DEV.dn = devNum(n.value, info.max_dg);
+      const go = $("#dsgo", s); go.disabled = true; go.textContent = "Symuluję…";
+      setTimeout(() => devRun(() => call("dev_sim", DEV.tier, DEV.dn, smithToken()), devSimDone), 40);   // najpierw napis, potem obliczenia
+    };
+  });
+}
+function devSimDone(r) {
+  const m = r.summary, chip = x => `<span class="qtag" style="--qc:${x.qcolor}">${x.qsym} ${x.n}</span>`;
+  sheet(`<h2>${ic("swords", 22)}Symulacja: ${r.n} × ${esc(r.tier)}</h2>
+    <div class="muted small">Obliczono w ${String(r.secs).replace(".", ",")} s. Łup jest już w ekwipunku.</div>
+    <div class="card small">
+      <div class="row"><span class="grow">${ic("coin", 14)}Monety</span><b class="gold">+${m.coins.toLocaleString("pl-PL")}</b></div>
+      <div class="row"><span class="grow">Magiczna Esencja</span><b>+${m.essences}</b></div>
+      <div class="row"><span class="grow">Uranit</span><b>+${m.uranit}</b></div>
+      <div class="row"><span class="grow">Skarby</span><b>+${m.treasures}</b></div>
+      <div class="row"><span class="grow">Surowce (sztuk)</span><b>+${m.mats}</b></div><div class="qtags">${m.mats_q.map(chip).join("")}</div>
+      ${m.gear ? `<div class="row"><span class="grow">w tym dla założonego wyposażenia</span><b>${m.gear}</b></div>` : ""}
+      <div class="row"><span class="grow">Wyposażenie</span><b>+${m.equip}</b></div><div class="qtags">${m.equip_q.map(chip).join("")}</div>
+      <div class="row"><span class="grow">w tym zaklęte</span><b>${m.enchanted}</b></div>
+      <div class="row"><span class="grow">Jajka</span><b>+${m.eggs}</b></div></div>
+    <div class="btns"><button id="dr0">Zamknij</button><button class="primary" id="dr1">Jeszcze raz</button></div>`, s => {
+    $("#dr0", s).onclick = () => { closeSheet(); render(); };
+    $("#dr1", s).onclick = devSimSheet;
+  });
+  FX.play("loot"); FX.vibrate([20, 40, 20]);
 }
