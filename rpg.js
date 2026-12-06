@@ -415,7 +415,7 @@ function sourcesSheet() {
   const r = call("rpg_sources");
   sheet(`<h2>Skąd pochodzą statystyki?</h2><div class="muted small">${esc(r.base)}</div>
     ${r.sources.map(x => `<div class="card"><b class="small">${esc(x.src)}: ${esc(x.name)}</b>${x.stats.map(t => `<div class="small">${esc(t)}</div>`).join("")}</div>`).join("") || `<div class="muted small" style="margin:8px 0">Nic nie jest założone.</div>`}
-    ${r.specials.length ? `<div class="card"><b class="small">Efekty specjalne (pojedynki - kolejne bety)</b>${r.specials.map(t => `<div class="small">${esc(t)}</div>`).join("")}</div>` : ""}
+    ${r.specials.length ? `<div class="card"><b class="small">Efekty specjalne</b><div class="muted small">Obrażenia od żywiołów, obrażenia dystansowe i blok tarczą są wliczone w statystyki. Pozostałe efekty nie zmieniają statystyk ani pojedynków.</div>${r.specials.map(t => `<div class="small">${esc(t)}</div>`).join("")}</div>` : ""}
     ${r.capped.length ? `<div class="card"><b class="small">Ograniczone limitem</b>${r.capped.map(t => `<div class="small neg">${esc(t)}</div>`).join("")}</div>` : ""}
     <div class="btns"><button id="sx">Zamknij</button></div>`, s => ($("#sx", s).onclick = closeSheet));
 }
@@ -717,7 +717,7 @@ function defSheet(id, q, lvl) {
   sheet(`<div class="ihead">${itemIcon(id, x.q, { gray, lvl: x.lvl, cls: "big" })}<div class="grow"><h2 style="color:${x.qcolor}">${esc(x.name)}</h2>
       <div class="small"><b style="color:${x.qcolor}">${x.qsym} · ${esc(x.qname)}</b>${x.equip ? ` · poziom ${x.lvl}/10 · mnożnik ×${x.m}` : ""}</div>
       <div class="muted small">${esc(x.head)}${gray ? " · jeszcze nie zdobyty w tej jakości" : ""}</div></div></div>
-    ${x.legacy ? `<div class="card small archive">${ic("lock", 13)}${x.alias ? esc(x.alias) : "Archiwalny przedmiot (od Bety 1.6) - nie wypada już z łupu, skrzyń ani u handlarza. Zdobyte egzemplarze możesz nosić, ulepszać, zaklinać i sprzedać."}</div>` : ""}
+    ${x.legacy ? `<div class="card small archive">${ic("lock", 13)}${x.alias ? esc(x.alias) : "Archiwalny przedmiot - nie wypada już z łupu, skrzyń ani u handlarza. Zdobyte egzemplarze możesz nosić, ulepszać, zaklinać i sprzedać."}</div>` : ""}
     ${x.can_wish ? `<div class="btns"><button id="dws" class="${x.wish ? "" : "primary"}">${ic(x.wish ? "star" : "star0", 15)}${x.wish ? "Już nie szukam" : "Szukam takiego"}</button></div>` : ""}
     <div class="chips">${x.qualities.map(qq => `<button class="chip ${qq === x.q ? "on" : ""}" data-q="${qq}" style="--qc:${S.rq[qq]}"><i class="qdot" style="background:${S.rq[qq]}"></i>${["", "I", "II", "III", "IV", "V", "VI"][qq]}</button>`).join("")}</div>
     ${x.equip ? `<div class="setrow"><div class="row"><span class="grow">Poziom</span><b id="dl">${x.lvl}</b></div><input type="range" id="dlv" min="0" max="10" step="1" value="${x.lvl}" style="--v:${x.lvl * 10}%"></div>` : ""}
@@ -1212,7 +1212,7 @@ function enchPanel(k) {
   const seg = RPG.etab || "eq", box = $("#epanel");
   if (seg === "eq") {
     box.innerHTML = `<div class="list vlist" id="eeq"></div>
-    <div class="muted small" style="padding:6px">Przelosowanie: 1-5 Magicznych Esencji + 50 monet × jakość × liczba esencji. Nowe losowanie zastępuje wszystkie zaklęcia: 0 zaklęć (5%), 1 (70%), 2 (20%) albo 3 (5%), każde może być ujemne (25%). Więcej esencji = wyższe wartości zaklęć dodatnich. Wartości zależą od jakości przedmiotu, nie od poziomu. Esencje wypadają w dungeonach (od Bety 1.2 w każdym, częściej w trudniejszych).</div>`;
+    <div class="muted small" style="padding:6px">Przelosowanie: 1-5 Magicznych Esencji + 50 monet × jakość × liczba esencji. Nowe losowanie zastępuje wszystkie zaklęcia: 0 zaklęć (5%), 1 (70%), 2 (20%) albo 3 (5%), każde może być ujemne (25%). Więcej esencji = wyższe wartości zaklęć dodatnich. Wartości zależą od jakości przedmiotu, nie od poziomu. Esencje wypadają w dungeonach (w każdym, częściej w trudniejszych).</div>`;
     vlist($("#eeq"), { cols: 1, rowH: 74, cell: enchEqRow, icons: e => e.def_id,
       empty: `<div class="item muted">Nie masz jeszcze wyposażenia. Zdobywaj je w dungeonach albo kup u handlarza.</div>` }).set(vPy("ench"), false);
   } else {
@@ -1611,7 +1611,7 @@ function petSheet(pid) {
     <div class="muted small" style="text-align:center">${esc(p.spname)} · ${esc(p.spec)} · ${p.qsym} ${esc(p.qname)} · poziom ${p.lvl} / ${p.lvl_max}${p.active ? ` · <span class="pos">aktywny</span>` : ""}</div>
     <div class="card">${petXpBar(p)}<div class="small" style="margin-top:6px"><b>Premie</b> <span class="muted">(baza × jakość × poziom = ${esc(p.mult)})</span></div>${petBonus(p.bonus)}
       ${p.active ? "" : `<div class="muted small">Premie działają, gdy pet jest aktywny.</div>`}</div>
-    <div class="card small"><b>${esc(p.ability.name)}</b> - ${esc(p.ability.text)}; odnowienie ${p.ability.cd} rundy.<div class="muted">Zdolność w pojedynkach - pojedynki dojdą w kolejnej becie.</div></div>
+    <div class="card small"><b>${esc(p.ability.name)}</b> - ${esc(p.ability.text)}; odnowienie ${p.ability.cd} rundy.<div class="muted">Zdolność w pojedynkach - akcja „Zdolność peta”.</div></div>
     <div class="lore small">${esc(p.desc)}</div>
     <div class="muted small">Wykluty ${esc(p.at)}${p.dev ? " · z trybu developerskiego" : ""} · nie do sprzedania</div>
     <div class="btns">${p.active ? `<button id="ps0">Zdejmij</button>` : `<button class="primary" id="ps1">${ic("paw", 15)}Ustaw jako aktywnego</button>`}<button id="psn">Zmień imię</button></div>
@@ -1729,7 +1729,7 @@ function petDefSheet(species, q, lvl) {
     <div class="chips">${x.qualities.map(qq => `<button class="chip ${qq === x.q ? "on" : ""}" data-q="${qq}"><i class="qdot" style="background:${S.rq[qq]}"></i>${["", "I", "II", "III", "IV", "V", "VI"][qq]}</button>`).join("")}</div>
     <div class="setrow"><div class="row"><span class="grow">Poziom peta</span><b id="pdl">${x.lvl}</b></div><input type="range" id="pdlv" min="0" max="${x.lvl_max}" step="1" value="${x.lvl}" style="--v:${100 * x.lvl / x.lvl_max}%"></div>
     <div class="card"><div class="small"><b>Premie</b></div>${petBonus(x.bonus)}</div>
-    <div class="card small"><b>${esc(x.ability.name)}</b> - ${esc(x.ability.text)}; odnowienie ${x.ability.cd} rundy. <span class="muted">(pojedynki - kolejna beta)</span></div>
+    <div class="card small"><b>${esc(x.ability.name)}</b> - ${esc(x.ability.text)}; odnowienie ${x.ability.cd} rundy.</div>
     <div class="lore small">${esc(x.desc)}</div>
     <div class="muted small">Pety nie mają ceny - nie można ich sprzedać. Pet wykluwa się z jajka tej samej jakości.</div>
     <div class="btns"><button id="pdx">Zamknij</button></div>`, s => {

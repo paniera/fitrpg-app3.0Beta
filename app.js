@@ -5,7 +5,7 @@
    (animowany kod QR - fitrpg_przekaz.py, odczyt aparatem: BarcodeDetector albo jsqr.js). Trwający dungeon jest
    zapamiętany osobno (można go dokończyć po zamknięciu aplikacji). */
 "use strict";
-const APP_VERSION = "3.0-beta-1.8-mobile-20261206-6048d4eb";            // podmieniane przez zbuduj_mobile.py
+const APP_VERSION = "3.0-beta-1.8-mobile-20261206-5844204b";            // podmieniane przez zbuduj_mobile.py
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/";
 const PY_FILES = ["fitrpg_core.py", "fitrpg_sync.py", "fitrpg_qrkod.py", "fitrpg_przekaz.py", "fitrpg_rpg_balans.py",
                   "fitrpg_rpg_katalog.py", "fitrpg_rpg_items.py", "fitrpg_rpg_grafika.py", "fitrpg_rpg_storage.py",
@@ -936,7 +936,7 @@ function supportSheet() {
 function canAddProfile() {
   const max = S.filters.max_profiles;
   if (P.list.length < max) return true;
-  infoSheet("Limit profili", `W tej wersji aplikacji można mieć najwyżej ${max} profile.\n\nUsuń nieużywany profil (Więcej → Profile), aby dodać nowy. Więcej profili będzie dostępne w przyszłej wersji.`);
+  infoSheet("Limit profili", `W tej wersji aplikacji można mieć najwyżej ${max} profile.\n\nUsuń nieużywany profil (Więcej → Profile), aby dodać nowy.`);
   return false;
 }
 
