@@ -850,9 +850,69 @@ def sell_item(rpg, iid, now=None):
         return False, "Najpierw zdejmij przedmiot (Zdejmij i sprzedaj)."
     if I.DEFS[it["def"]].get("nosell"):
         return False, "Skrzyni nie można sprzedać - otwórz ją (Handlarz → Skrzynie albo karta skrzyni)."
+    if R.is_locked(rpg, iid):                            # Beta 1.8: kłódka chroni przed sprzedażą
+        return False, LOCKED
     v = item_sell_value(it)
     R.add_event(rpg, dict(t="sale", id="sl:" + secrets.token_hex(6), at=now or R.now_iso(), iid=iid, coins=v))
     return True, v
+
+
+LOCKED = "Ten przedmiot jest zablokowany (kłódka) - odblokuj go na karcie przedmiotu, jeśli naprawdę chcesz go sprzedać."
+
+
+def sell_batch_plan(rpg, entries):
+    """Sprzedaż zbiorcza (Beta 1.8, rozdz. 8.5): sprawdzenie listy {"key", "n"} - klucz egzemplarza (iid) albo stosu
+    ("def|q"). Odrzuca całość, jeśli choć jedna pozycja jest niedozwolona (nie ma jej, założona, zablokowana, skrzynia,
+    za mało sztuk, powtórzona). Kwota liczona tutaj, nie w interfejsie. (True, pozycje zdarzenia, kwota) albo
+    (False, powód, 0)."""
+    st = R.state(rpg)
+    stk = R.stacks(st)
+    out, total, seen = [], 0, set()
+    if not entries:
+        return False, "Nic nie zaznaczono.", 0
+    for x in entries:
+        key = str(x.get("key", ""))
+        if key in seen:
+            return False, "Ta sama pozycja jest zaznaczona dwa razy.", 0
+        seen.add(key)
+        if "|" in key:
+            did, q = key.split("|", 1)
+            q, n = int(q), int(x.get("n", 0) or 0)
+            d = I.DEFS.get(did)
+            if not d or d.get("nosell") or n <= 0 or n > stk.get((did, q), 0):
+                return False, f"{d['name'] if d else 'Pozycja'}: nie masz tylu sztuk (masz {stk.get((did, q), 0)}).", 0
+            out.append({"def": did, "q": q, "n": n})
+            total += I.sell_value(did, q) * n
+        else:
+            it = st["items"].get(key)
+            if not it or it["state"] not in ("inventory", "equipped"):
+                return False, "Jednego z zaznaczonych przedmiotów już nie masz.", 0
+            name = I.DEFS[it["def"]]["name"]
+            if it["state"] == "equipped":
+                return False, f"{name} jest założony - najpierw go zdejmij.", 0
+            if I.DEFS[it["def"]].get("nosell"):
+                return False, f"{name}: tego nie można sprzedać.", 0
+            if R.is_locked(rpg, key):
+                return False, f"{name} jest zablokowany (kłódka) - odznacz go albo odblokuj.", 0
+            out.append({"iid": key})
+            total += item_sell_value(it)
+    return True, out, total
+
+
+def sell_batch(rpg, entries, token, now=None):
+    """Jedno zdarzenie "sale" z listą "batch" - wszystko albo nic; token z interfejsu = id zdarzenia (podwójne
+    dotknięcie nie sprzeda drugi raz)."""
+    ok, res, total = sell_batch_plan(rpg, entries)
+    if not ok:
+        return False, res
+    ev = dict(t="sale", id="sl:b" + str(token), at=now or R.now_iso(), batch=res, coins=total)
+    if not R.add_event(rpg, ev):
+        return False, "Ta sprzedaż została już wykonana."
+    if not next((s for s in R.state(rpg)["sales"] if s["id"] == ev["id"]), {}).get("ok"):
+        rpg["events"] = [e for e in rpg["events"] if e.get("id") != ev["id"]]      # nie powinno się zdarzyć
+        R.touch(rpg)
+        return False, "Nie udało się sprzedać - nic się nie zmieniło."
+    return True, ev
 
 
 def sell_stack(rpg, def_id, q, n, now=None):

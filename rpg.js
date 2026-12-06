@@ -159,7 +159,7 @@ function petSvg(art, cls = "", label = "Pet") {
 /* ---------------- RPG: wejście, podstrony ---------------- */
 /* v3.0 Beta 1.5: 5 zakładek głównych (było 7 i robiło się ciasno) - Bohater (postać, pety, drzewko) i Miasto (kowal,
    zaklinacz, handlarz) mają drugi, mały pasek z podstronami. Każda grupa pamięta ostatnio otwartą podstronę. */
-const RGROUPS = [["hero", "rpg", "Bohater", [["char", "Postać"], ["pets", "Pety"], ["tree", "Drzewko"]]],
+const RGROUPS = [["hero", "rpg", "Bohater", [["char", "Postać"], ["builds", "Buildy"], ["pets", "Pety"], ["tree", "Drzewko"]]],
                  ["dungeons", "swords", "Dungeony", [["dungeons", "Dungeony"]]],
                  ["city", "shop", "Miasto", [["smith", "Kowal"], ["ench", "Zaklinacz"], ["merchant", "Handlarz"]]],
                  ["duel", "duel", "Pojedynki", [["duel", "Pojedynki"]]],
@@ -202,7 +202,7 @@ function renderRPG() {
       }
       return;
     }
-    ({ char: renderRpgChar, smith: renderSmith, ench: renderEnch, merchant: renderMerchant, pets: renderPets, tree: renderTree,
+    ({ char: renderRpgChar, builds: renderBuilds, smith: renderSmith, ench: renderEnch, merchant: renderMerchant, pets: renderPets, tree: renderTree,
        duel: renderDuel, collection: renderCollection })[sub]();
     animWatch(main());
     rpgFirstEntry(sub);
@@ -214,7 +214,7 @@ function renderRPG() {
 /* Rozdz. 1.5: przy pierwszym wejściu - informacja o warstwie RPG i cofaniu wpisów (można wyłączyć na stałe),
    krótkie wprowadzenie do pominięcia. Wersja Beta: okienko „Funkcja eksperymentalna” przy każdej nowej podstronie. */
 function rpgFirstEntry(sub) {
-  const labels = { char: "RPG - postać i ekwipunek", smith: "Kowal", ench: "Zaklinacz", merchant: "Handlarz", pets: "Pety",
+  const labels = { builds: "Buildy", char: "RPG - postać i ekwipunek", smith: "Kowal", ench: "Zaklinacz", merchant: "Handlarz", pets: "Pety",
                    tree: "Drzewko umiejętności", duel: "Pojedynki", collection: "Kolekcja" };
   betaInfo("rpg_" + sub, labels[sub] || "RPG", () => {
     // Beta 1.3: okienko Handlarza zastępuje okienko skrzyń - po „Rozumiem” pokaż też to drugie
@@ -276,10 +276,12 @@ const charStats = st => `<h3>STATYSTYKI BOJOWE</h3>
     <div class="muted small">Tylko do walki w RPG - nie wpływają na XP ani na trening.</div>
     <div class="rstats">${st.stats.map(r => `<div class="row small"><span class="grow">${esc(r.label)}</span><b>${esc(r.value)}</b><button class="ghost icbtn rinfo" data-k="${r.key}" data-l="${esc(r.label)}" aria-label="Jak to liczone?">${ic("info", 15)}</button></div>`).join("")}</div>
     ${st.effects.length ? `<div class="small gold" style="margin-top:6px">${st.effects.map(x => `${esc(x.name)} (${esc(x.set)}): ${esc(x.text)}`).join("<br>")}</div>` : ""}
-    <div class="btns"><button id="rsrc">Skąd pochodzą statystyki?</button></div>`;
-const charChips = st => { const f = RPG.inv; return INV_CATS.map(([k, l]) => `<button class="chip ${f.cat === k && !f.slot ? "on" : ""}" data-ic2="${k}">${l}</button>`).join("") +
+    <div class="btns"><button id="rsrc">Skąd pochodzą statystyki?</button><button id="rreco">${ic("star", 15)}Znajdź najlepszy zestaw</button></div>`;
+const INV_CHIPS = [INV_CATS[0], ["fav", "Ulubione"], ...INV_CATS.slice(1)];   // Beta 1.8: filtr Ulubione
+const charChips = st => { const f = RPG.inv; return INV_CHIPS.map(([k, l]) => `<button class="chip ${f.cat === k && !f.slot ? "on" : ""}" data-ic2="${k}">${l}</button>`).join("") +
   (f.slot ? `<button class="chip on" id="rislot">${ic("close", 12)}${esc(st.slot_names[f.slot])}</button>` : ""); };
-const invCell = (e, i, pos) => `<div class="vc" style="${pos}"><button class="rcell${e.equipped ? " eq" : ""}" data-key="${esc(e.key)}">${itemIcon(e.def_id, e.q, { lvl: e.lvl, ench: e.ench, n: e.n })}
+const favLock = e => `${e.fav ? `<i class="cfav">${ic("star", 13)}</i>` : ""}${e.lock ? `<i class="clock">${ic("lock", 12)}</i>` : ""}`;
+const invCell = (e, i, pos) => `<div class="vc" style="${pos}"><button class="rcell${e.equipped ? " eq" : ""}" data-key="${esc(e.key)}">${favLock(e)}${itemIcon(e.def_id, e.q, { lvl: e.lvl, ench: e.ench, n: e.n })}
       <span class="nm">${esc(e.name)}</span>${e.egg ? (e.egg.ready ? `<span class="eqm ready">gotowe!</span>` : `<span class="pbar thin"><i style="width:${Math.min(100, 100 * e.egg.progress / e.egg.target)}%"></i></span>`) : ""}${e.target ? `<span class="eqm tgt">cel ulepszania</span>` : e.equipped ? `<span class="eqm">założone</span>` : ""}${e.legacy ? `<span class="eqm arch">archiwalny</span>` : ""}</button></div>`;
 function invReload(reset) {
   const f = RPG.inv;
@@ -318,6 +320,7 @@ function renderRpgChar() {
     const inf = e.target.closest(".rinfo");
     if (inf) return infoSheet(inf.dataset.l, call("rpg_stat_info", inf.dataset.k).text);
     if (e.target.closest("#rsrc")) return sourcesSheet();
+    if (e.target.closest("#rreco")) return recoSheet(RPG.recoMode || "cp");
     if (e.target.closest("#rcust")) return customSheet();
     if (e.target.closest("#rpet")) return st.pet ? petSheet(st.pet.id) : (S.rsub = "pets", render(), window.scrollTo(0, 0));
     if (e.target.closest("#rcrys")) { S.rsub = "merchant"; RPG.mtab = "chest"; render(); return window.scrollTo(0, 0); }
@@ -377,9 +380,21 @@ function itemSheet(key, wantSlot = "") {
     ${acts ? `<div class="btns">${acts}</div>` : ""}
     ${x.chest ? `<div class="btns"><button class="primary" id="iopen">${ic("chest", 16)}Otwórz skrzynię</button></div>` : ""}
     <div class="btns">${x.equipable ? `<button id="iup">${ic("hammer", 15)}Ulepsz</button>` : ""}${x.enchantable ? `<button id="ien">${ic("enchant", 15)}Zaklnij</button>` : ""}${x.scroll ? `<button id="isc">${ic("enchant", 15)}Nałóż u zaklinacza</button>` : ""}<button id="icol">${ic("book", 15)}Pokaż w kolekcji</button></div>
+    ${x.kind === "item" && x.meta ? `<div class="btns metab"><button id="ifav" class="${x.meta.fav ? "on" : ""}">${ic(x.meta.fav ? "star" : "star0", 15)}${x.meta.fav ? "Ulubiony" : "Do ulubionych"}</button><button id="ilock" class="${x.meta.lock ? "on" : ""}">${ic("lock", 15)}${x.meta.lock ? "Zablokowany" : "Zablokuj"}</button></div>
+    ${x.meta.lock ? `<div class="muted small">Kłódka chroni przed sprzedażą i wyciągnięciem zaklęcia (zniszczeniem). Zakładać, ulepszać i zaklinać można normalnie.</div>` : ""}` : ""}
+    ${x.builds && x.builds.length ? `<div class="small gold">Pasuje do planowanego buildu: ${esc(x.builds.join(", "))}</div>` : ""}
     ${x.equipable || x.can_wish ? `<div class="btns">${x.equipable ? `<button id="itg">${ic("hammer", 15)}${x.is_target ? "Usuń cel ulepszania" : "Cel ulepszania"}</button>` : ""}${x.can_wish ? `<button id="iws">${ic(x.wish ? "star" : "star0", 15)}${x.wish ? "Już nie szukam" : "Szukam takiego"}</button>` : ""}</div>` : ""}
     <div class="btns"><button id="ix">Zamknij</button></div>`, s => {
     $("#ix", s).onclick = closeSheet;
+    const meta = (fld, v) => {                        // Beta 1.8: ulubiony / blokada (bez zdarzenia w dzienniku)
+      const r = call("rpg_meta_set", key, fld, v);
+      if (!r.ok) return toast(r.error, 3500);
+      FX.play("tap");
+      if (S.tab === "rpg" && S.rsub === "char" && $("#rig")) invReload(false);
+      itemSheet(key, wantSlot);
+    };
+    if ($("#ifav", s)) $("#ifav", s).onclick = () => meta("fav", !x.meta.fav);
+    if ($("#ilock", s)) $("#ilock", s).onclick = () => meta("lock", !x.meta.lock);
     if ($("#itg", s)) $("#itg", s).onclick = () => huntTarget(x.is_target ? "" : key, () => itemSheet(key, wantSlot));
     if ($("#iws", s)) $("#iws", s).onclick = () => huntWish(x.def_id, () => itemSheet(key, wantSlot));
     s.querySelectorAll("[data-eq]").forEach(b => (b.onclick = () => {
@@ -461,12 +476,201 @@ function huntCard(opts = {}) {
     ${h.hint ? `<div class="small gold" style="margin-top:4px">${ic("sparkle", 12)}${esc(h.hint)}</div>` : ""}
     ${t ? `<div class="item tap" data-ht="${esc(t.key)}" style="margin-top:6px">${itemIcon(t.def_id, t.q, { lvl: t.lvl, ench: t.ench })}<div class="nm"><b>${esc(t.name)}</b><span class="muted small">cel ulepszania · ${t.ok ? `<span class="pos">gotowe do ulepszenia u kowala</span>` : t.missing.length ? "brakuje: " + esc(t.missing.slice(0, 3).join(", ")) + (t.missing.length > 3 ? "…" : "") : esc(t.kind === "max" ? "najwyższy poziom i jakość" : "brakuje monet")}</span></div></div>`
       : `<div class="muted small" style="margin-top:6px">Brak celu ulepszania - łup uzupełnia braki założonego wyposażenia. Cel ustawisz na karcie przedmiotu (także niezałożonego).</div>`}
-    ${opts.note ? `<div class="muted small" style="margin-top:4px">${opts.note}</div>` : ""}</div>`;
+    ${opts.note ? `<div class="muted small" style="margin-top:4px">${opts.note}</div>` : ""}
+    ${RPG.lastReward ? `<div class="btns"><button id="lastrw">${ic("chest", 15)}Ostatnie nagrody z dungeonu</button></div>` : ""}</div>`;
 }
 function bindHunt(root) {
   root.addEventListener("click", e => {
     const w = e.target.closest("[data-hw]"); if (w) { e.stopPropagation(); return defSheet(w.dataset.hw, null, 0); }
     const t = e.target.closest("[data-ht]"); if (t) { e.stopPropagation(); return itemSheet(t.dataset.ht); }
+    if (e.target.closest("#lastrw") && RPG.lastReward) { e.stopPropagation(); return reward(Object.assign({}, RPG.lastReward, { again: true })); }
+  });
+}
+
+/* ---------------- v3.0 Beta 1.8: ROZBUDOWANY EKRAN NAGRÓD PO DUNGEONIE (specyfikacja wybranych funkcji, rozdz. 9) ----
+   Pokazuje JUŻ ZAPISANY wynik (dungeon_finish -> loot): wyposażenie z akcjami (Szczegóły i porównanie, Załóż,
+   ulubiony, kłódka), surowce wg rodzaju i jakości („Kowal” - karta wytwarzania o jakość wyżej), rzeczy specjalne,
+   jajka i postęp wyklucia. Nic tu nie losuje ani nie wypłaca. Wejście kafelków - krótka kolejka (maks. 8, ok. 0,5 s),
+   „Pokaż wszystko” ją pomija; w trybie Wydajność wszystko od razu. */
+function lootHtml(L) {
+  const tag = (t, cls = "") => `<span class="ltag ${cls}">${esc(t)}</span>`;
+  const items = L.items.map((e, i) => `<div class="lcard lappear" style="animation-delay:${Math.min(i, 8) * 60}ms" data-lk="${esc(e.key)}">
+      ${itemIcon(e.def_id, e.q, { lvl: e.lvl, ench: e.ench })}
+      <div class="grow"><b style="color:${e.qcolor}">${esc(e.name)}</b><div class="small muted">${esc(e.qname)} · poziom 0</div>
+        <div>${e.wish ? tag("poszukiwany", "gold") : ""}${e.new_def ? tag("nowy w Kolekcji", "pos") : e.new_q ? tag("nowa jakość w Kolekcji", "pos") : ""}${(e.builds || []).map(b => tag("pasuje do buildu " + b, "gold")).join("")}</div>
+        ${e.rows && e.rows.length ? `<div class="small">${enchInline(e.rows)}</div>` : ""}
+        <div class="lbtns"><button data-la="info">Szczegóły</button>${e.can_equip ? `<button data-la="eq">Załóż</button>` : ""}
+          <button data-la="fav" class="${e.fav ? "on" : ""}">${ic(e.fav ? "star" : "star0", 14)}</button><button data-la="lock" class="${e.lock ? "on" : ""}">${ic("lock", 14)}</button></div></div></div>`).join("");
+  const mats = L.mats.map(m => `<div class="row small lmat${m.smith_q ? " tap" : ""}" ${m.smith_q ? `data-lm="${m.smith}" data-lq="${m.smith_q}"` : ""}>${itemIcon(m.def_id, m.q, { nosym: true, cls: "tiny" })}
+      <span class="grow">${esc(m.name)} ×${m.n} <span style="color:${m.qcolor}">(${esc(m.qname)})</span>${m.gear ? ` <span class="gold">· do ulepszenia</span>` : ""}${m.new ? ` <span class="pos">· nowe</span>` : ""}</span>${m.smith_q ? `<span class="muted">Kowal ›</span>` : ""}</div>`).join("");
+  const spec = L.special.map(m => `<div class="row small">${itemIcon(m.def_id, m.q, { nosym: true, cls: "tiny" })}<span class="grow">${esc(m.name)} ×${m.n} <span style="color:${m.qcolor}">(${esc(m.qname)})</span></span></div>`).join("");
+  const eggs = L.eggs.map(e => `<div class="row small tap" data-lk="${esc(e.key)}">${itemIcon(e.def_id, e.q, { cls: "tiny" })}<span class="grow">${esc(e.name)} (${esc(e.qname)}) - cel: ${esc(e.egg.goal)}</span></div>`).join("") +
+    L.hatch.map(h => `<div class="row small"><span class="grow">${esc(h.name)} ${["", "I", "II", "III", "IV", "V", "VI"][h.q]}: +${h.n} → ${h.progress}/${h.target}${h.ready ? ` <b class="pos">gotowe do wyklucia!</b>` : ""}</span></div>`).join("");
+  return `<div class="loot">
+    ${L.coins || L.crystals ? `<div class="row lcur">${L.coins ? `<span class="coins">${ic("coin", 18)}<b>+${L.coins}</b></span>` : ""}${L.crystals ? `<span class="coins">${ic("crystal", 16)}<b>+${L.crystals}</b></span>` : ""}</div>` : ""}
+    ${items ? `<div class="lsec"><div class="row"><b class="grow small">WYPOSAŻENIE (${L.items.length})</b>${L.items.length > 3 ? `<button class="ghost small" id="lall">Pokaż wszystko</button>` : ""}</div>${items}</div>` : ""}
+    ${mats ? `<div class="lsec"><b class="small">SUROWCE</b>${mats}</div>` : ""}
+    ${spec ? `<div class="lsec"><b class="small">SPECJALNE</b>${spec}</div>` : ""}
+    ${eggs ? `<div class="lsec"><b class="small">JAJKA I WYKLUWANIE</b>${eggs}</div>` : ""}</div>`;
+}
+function lootBind(s, L) {
+  const box = s.querySelector(".loot");                 // odbiornik na zawartości okna (znika razem z nią)
+  if (!box) return;
+  box.onclick = e => {
+    if (e.target.closest("#lall")) { s.querySelectorAll(".lappear").forEach(x => { x.style.animation = "none"; x.style.opacity = 1; }); return; }
+    const m = e.target.closest("[data-lm]");
+    if (m) { S.tab = "rpg"; S.rsub = "smith"; RPG.stab = "mat"; render(); return matTargetSheet(m.dataset.lm, +m.dataset.lq); }
+    const card = e.target.closest("[data-lk]"); if (!card) return;
+    const key = card.dataset.lk, a = e.target.closest("[data-la]");
+    const it = L.items.find(x => x.key === key);
+    if (!a) return itemSheet(key);
+    const act = a.dataset.la;
+    if (act === "info") return itemSheet(key);
+    if (act === "eq") {
+      const r = call("rpg_equip", key, "");
+      if (!r.ok) return toast(r.error, 4000);
+      FX.play("equip"); a.textContent = "Założone"; a.disabled = true; toast("Założono.");
+      if (S.tab === "rpg") RPG.st = null;
+      return;
+    }
+    if (act === "fav" || act === "lock") {
+      const v = !(it && it[act]);
+      const r = call("rpg_meta_set", key, act, v);
+      if (!r.ok) return toast(r.error, 3500);
+      if (it) it[act] = v;
+      a.classList.toggle("on", v);
+      if (act === "fav") a.innerHTML = ic(v ? "star" : "star0", 14);
+      FX.play("tap");
+      toast(act === "fav" ? (v ? "Dodano do ulubionych." : "Usunięto z ulubionych.") : (v ? "Zablokowano - nie sprzedasz go przypadkiem." : "Odblokowano."));
+    }
+  };
+}
+
+/* ---------------- v3.0 Beta 1.8: REKOMENDATOR ZESTAWU (specyfikacja wybranych funkcji, rozdz. 3) ----------------
+   Liczy rdzeń (fitrpg_rpg_builds - prawdziwe statystyki postaci); tu tylko podgląd i założenie po potwierdzeniu. */
+const RECO_MODES = [["cp", "Uniwersalny"], ["dmg", "Obrażenia"], ["surv", "Przeżywalność"]];
+const slotRow = (name, a, b, extra = "") => `<div class="row small rchg"><span class="rsl">${esc(name)}</span>
+  ${a ? itemIcon(a.def_id, a.q, { lvl: a.lvl, ench: a.ench, cls: "tiny" }) : `<span class="muted">—</span>`}<span class="muted">→</span>
+  ${b ? itemIcon(b.def_id, b.q, { lvl: b.lvl, ench: b.ench, cls: "tiny" }) : `<span class="muted">pusto</span>`}<span class="grow">${b ? esc(b.name) : ""}${extra}</span></div>`;
+function recoSheet(mode) {
+  RPG.recoMode = mode;
+  sheet(`<h2>${ic("star", 22)}Najlepszy zestaw</h2>
+    <div class="seg" id="rmode">${RECO_MODES.map(([k, l]) => `<button data-rm="${k}" class="${k === mode ? "on" : ""}">${l}</button>`).join("")}</div>
+    <div id="rbody" class="muted small" style="padding:10px 2px">Szukam najlepszego zestawu spośród Twoich przedmiotów…</div>`, s => {
+    $("#rmode", s).onclick = e => { const b = e.target.closest("[data-rm]"); if (b) recoSheet(b.dataset.rm); };
+  });
+  setTimeout(() => {                                  // najpierw napis „Szukam…”, potem obliczenia
+    const r = call("rpg_reco", mode), box = $("#rbody");
+    if (!box) return;
+    const d = r.best_cp - r.cur_cp;
+    box.className = "";
+    box.innerHTML = `<div class="card"><div class="row"><span class="grow">Moc bojowa teraz</span><b>${r.cur_cp}</b></div>
+        <div class="row"><span class="grow">Z rekomendowanym zestawem</span><b class="${d > 0 ? "pos" : d < 0 ? "neg" : ""}">${r.best_cp} (${d >= 0 ? "+" : "−"}${Math.abs(d)})</b></div>
+        ${r.note ? `<div class="muted small">${esc(r.note)}</div>` : ""}</div>
+      ${!r.better ? `<div class="card small pos">${ic("check", 14)}Masz już najlepszy zestaw dla tego trybu.</div>` : `
+      <div class="card"><b class="small">Zmiany (${r.changes.length})</b>${r.changes.map(c => slotRow(c.slot_name, c.old, c.new, c.locked ? ` <span class="muted">${ic("lock", 11)}zablokowany</span>` : "")).join("")}</div>
+      ${r.why.length ? `<div class="card small"><b>Dlaczego?</b>${r.why.map(w => `<div>• ${esc(w)}</div>`).join("")}</div>` : ""}
+      ${r.rows.length ? `<details class="card small"><summary><b>Wszystkie różnice statystyk</b></summary>${r.rows.map(x => `<div class="row"><span class="grow">${esc(x.label)}</span><b class="${x.good ? "pos" : "neg"}">${esc(x.text)}</b></div>`).join("")}</details>` : ""}`}
+      <div class="muted small">Nic nie zostanie założone bez Twojego potwierdzenia.</div>
+      <div class="btns"><button id="r0">Anuluj</button>${r.better ? `<button class="primary" id="r1">Załóż cały zestaw</button>` : ""}</div>`;
+    $("#r0").onclick = closeSheet;
+    if ($("#r1")) $("#r1").onclick = () => {
+      const go = () => {
+        const a = call("rpg_reco_apply", JSON.stringify(r.slots));
+        if (!a.ok) return toast(a.error, 4500);
+        FX.play("equip"); FX.vibrate(20); closeSheet(); toast("Zestaw założony."); rpgAfter();
+      };
+      const locked = r.changes.filter(c => c.locked).map(c => c.new.name);
+      if (locked.length) return confirmSheet("Zablokowane przedmioty", `W zestawie są zablokowane przedmioty: ${locked.join(", ")}.\nKłódka nie zabrania zakładania - założyć cały zestaw?`, "Załóż", go, false);
+      go();
+    };
+  }, 40);
+}
+
+/* ---------------- v3.0 Beta 1.8: BUILDY (specyfikacja wybranych funkcji, rozdz. 6) ----------------
+   Zapisany build = identyfikatory Twoich przedmiotów (zakładany naraz albo wcale); planowany = definicje z Kolekcji z
+   docelową jakością i poziomem. Dane w rpg["builds"] (bez dziennika), logika w fitrpg_rpg_builds.py. */
+function nameSheet(title, name, note, max, onOk) {
+  sheet(`<h2>${esc(title)}</h2><div class="fields"><div style="grid-column:1/-1"><label for="bn">Nazwa</label><input id="bn" maxlength="${max.name}" value="${esc(name || "")}" autocomplete="off"></div>
+    <div style="grid-column:1/-1"><label for="bno">Notatka (opcjonalnie)</label><input id="bno" maxlength="${max.note}" value="${esc(note || "")}" autocomplete="off"></div></div>
+    <div class="btns"><button id="b0">Anuluj</button><button class="primary" id="b1">Zapisz</button></div>`, s => {
+    $("#bn", s).focus();
+    $("#b0", s).onclick = closeSheet;
+    $("#b1", s).onclick = () => onOk($("#bn", s).value, $("#bno", s).value);
+  });
+}
+const buildRes = (r, msg) => { if (!r.ok) { toast(r.error, 4000); return false; } FX.play("save"); closeSheet(); if (msg) toast(msg); renderBuilds(); return true; };
+function buildCard(b, names) {
+  const head = `<div class="row"><b class="grow">${b.fav ? ic("star", 14) : ""}${esc(b.name)}</b><span class="muted small">${b.kind === "saved" ? "zapisany" : "planowany"}</span></div>
+    ${b.note ? `<div class="muted small">${esc(b.note)}</div>` : ""}`;
+  if (b.kind === "saved") {
+    const icons = Object.entries(b.slots).map(([s, x]) => x && x.missing ? `<span class="bmiss" title="${esc(names[s])}">${ic("close", 12)}</span>` : x ? itemIcon(x.def_id, x.q, { lvl: x.lvl, ench: x.ench, cls: "tiny" }) : "").join("");
+    return `<div class="card buildc" data-b="${b.id}">${head}
+      <div class="small">Moc bojowa <b>${b.cp}</b>${b.worn ? ` · <span class="pos">założony</span>` : ""}${b.pet ? ` · pet: ${esc(b.pet)}` : ""}</div>
+      <div class="bicons">${icons}</div>
+      ${b.missing.length ? `<div class="small neg">Brakuje: ${esc(b.missing.join(", "))}</div>` : ""}
+      <div class="btns"><button class="primary" data-bx="equip">Załóż</button><button data-bx="resave">Zapisz obecny</button><button data-bx="edit">Zmień</button><button data-bx="del">Usuń</button></div></div>`;
+  }
+  const rows = Object.entries(b.slots).map(([s, p]) => `<div class="row small bslot tap" data-bs="${s}"><span class="rsl">${esc(names[s])}</span>
+      ${p ? `${itemIcon(p.def_id, p.q, { lvl: p.lvl, cls: "tiny", gray: !p.have })}<span class="grow">${esc(p.name)} <span style="color:${p.tq.qcolor}">${p.tq.qsym}</span> +${p.lvl}
+        <span class="muted blk">${p.done ? `<span class="pos">${ic("check", 11)}masz (${["", "I", "II", "III", "IV", "V", "VI"][p.have_q]} +${p.have_lvl})</span>` : p.have ? `masz ${["", "I", "II", "III", "IV", "V", "VI"][p.have_q]} +${p.have_lvl}${p.cost ? ` · do celu: ${monet(p.cost.coins)}${p.cost.uranit ? `, Uranit ×${p.cost.uranit}` : ""}, ${esc(p.cost.mats.slice(0, 2).join(", "))}${p.cost.mats.length > 2 ? "…" : ""}` : ""}` : p.discovered ? "jeszcze nie masz" : "jeszcze nieodkryty"}</span></span>`
+        : `<span class="grow muted">wybierz…</span>`}</div>`).join("");
+  return `<div class="card buildc" data-b="${b.id}">${head}
+    <div class="small">Szacunek (bez zaklęć): Moc bojowa <b>${b.cp_est}</b> · zebrane ${b.done}/${b.total}</div>
+    <div class="bplan">${rows}</div>
+    <div class="btns"><button data-bx="edit">Zmień</button><button data-bx="del">Usuń</button></div></div>`;
+}
+function renderBuilds() {
+  const x = RPG.builds = call("rpg_builds"), max = { name: x.name_max, note: x.note_max };
+  main().innerHTML = rpgNav() + `<div class="card"><h3>${ic("star", 15)}BUILDY</h3>
+    <div class="muted small">Zapisany build to Twoje przedmioty (i aktywny pet) - zakładasz je jednym dotknięciem. Planowany build to cel z Kolekcji z docelową jakością i poziomem: pokazuje, co już masz i ile kosztują ulepszenia. Najwyżej ${x.max} buildów. Obecna Moc bojowa: <b>${x.cur_cp}</b>.</div>
+    <div class="btns"><button class="primary" id="bsave">Zapisz obecny ekwipunek</button><button id="bplan">Nowy planowany</button></div></div>
+    ${x.builds.map(b => buildCard(b, x.slot_names)).join("") || `<div class="card muted small">Nie masz jeszcze buildów.</div>`}`;
+  main().onclick = e => {
+    if (e.target.closest("#bsave")) return nameSheet("Zapisz obecny ekwipunek", "", "", max, (n, no) => buildRes(call("rpg_build_save", n, no, ""), "Build zapisany."));
+    if (e.target.closest("#bplan")) return nameSheet("Nowy planowany build", "", "", max, (n, no) => buildRes(call("rpg_build_plan_new", n, no), "Dotknij slotu, żeby wybrać przedmiot."));
+    const card = e.target.closest("[data-b]"); if (!card) return;
+    const b = RPG.builds.builds.find(y => y.id === card.dataset.b);
+    const slot = e.target.closest("[data-bs]");
+    if (slot) return planSlotSheet(b, slot.dataset.bs);
+    const act = e.target.closest("[data-bx]"); if (!act) return;
+    const a = act.dataset.bx;
+    if (a === "edit") return nameSheet("Zmień build", b.name, b.note, max, (n, no) => buildRes(call("rpg_build_edit", b.id, n, no, null)));
+    if (a === "del") return confirmSheet("Usunąć build?", `„${b.name}” - przedmioty zostają w ekwipunku, znika tylko zapis buildu.`, "Usuń", () => buildRes(call("rpg_build_delete", b.id), "Build usunięty."));
+    if (a === "resave") return confirmSheet("Zapisać obecny ekwipunek?", `Build „${b.name}” zostanie nadpisany tym, co masz teraz założone.`, "Zapisz", () => buildRes(call("rpg_build_save", b.name, b.note, b.id), "Build zapisany."), false);
+    if (a === "equip") {
+      const done = r => { if (!r.ok) return toast(r.error, 4000); FX.play("equip"); FX.vibrate(20); toast("Build założony."); renderBuilds(); };
+      const r = call("rpg_build_equip", b.id, false);
+      if (!r.ok && r.missing) return confirmSheet("Brakuje przedmiotów", `Nie masz już: ${r.missing.join(", ")}.\nZałożyć tylko dostępne części? (Domyślnie nic się nie zmienia.)`, "Załóż dostępne", () => done(call("rpg_build_equip", b.id, true)), false);
+      done(r);
+    }
+  };
+}
+function planSlotSheet(b, slot) {
+  const cur = b.slots[slot] || null;
+  let sel = cur ? cur.def_id : "", q = cur ? cur.q : 1, lvl = cur ? cur.lvl : 0, text = "";
+  sheet(`<h2>${esc(RPG.builds.slot_names[slot])} - planowany przedmiot</h2>
+    <input id="pq" type="search" placeholder="Szukaj w Kolekcji…">
+    <div class="list" id="pl" style="max-height:38vh;overflow:auto"></div>
+    <div class="small" style="margin-top:8px"><b>Docelowa jakość</b></div><div class="chips" id="pqq">${[1, 2, 3, 4, 5, 6].map(k => `<button class="chip ${k === q ? "on" : ""}" data-q="${k}">${["", "I", "II", "III", "IV", "V", "VI"][k]}</button>`).join("")}</div>
+    <div class="setrow"><div class="row"><span class="grow">Docelowy poziom</span><b id="plv">${lvl}</b></div><input type="range" id="plr" min="0" max="10" value="${lvl}" style="--v:${lvl * 10}%"></div>
+    <div class="btns"><button id="p0">Anuluj</button>${cur ? `<button id="pc">Wyczyść slot</button>` : ""}<button class="primary" id="p1">Ustaw</button></div>`, s => {
+    const fill = () => {
+      const r = call("rpg_build_defs", slot, text);
+      rpgIcons(r.items.map(x => x.def_id));
+      $("#pl", s).innerHTML = r.items.map(x => `<div class="item tap${x.def_id === sel ? " on" : ""}" data-d="${x.def_id}">${itemIcon(x.def_id, q, { nosym: true, gray: !x.found, cls: "tiny" })}
+        <div class="nm"><b>${esc(x.name)}</b><span class="muted small">${esc(x.head)}${x.found ? "" : " · nieodkryty"}${x.legacy ? " · archiwalny" : ""}</span></div></div>`).join("") || `<div class="item muted">Brak pasujących przedmiotów.</div>`;
+    };
+    fill();
+    let t = 0;
+    $("#pq", s).oninput = e => { text = e.target.value; clearTimeout(t); t = setTimeout(fill, 150); };
+    $("#pl", s).onclick = e => { const d = e.target.closest("[data-d]"); if (d) { sel = d.dataset.d; fill(); } };
+    $("#pqq", s).onclick = e => { const c = e.target.closest("[data-q]"); if (!c) return; q = +c.dataset.q; $("#pqq", s).querySelectorAll("[data-q]").forEach(x => x.classList.toggle("on", x === c)); };
+    const r = $("#plr", s);
+    r.oninput = () => { lvl = +r.value; $("#plv", s).textContent = r.value; r.style.setProperty("--v", lvl * 10 + "%"); };
+    $("#p0", s).onclick = closeSheet;
+    if ($("#pc", s)) $("#pc", s).onclick = () => buildRes(call("rpg_build_slot", b.id, slot, "", 1, 0));
+    $("#p1", s).onclick = () => { if (!sel) return toast("Wybierz przedmiot z listy."); buildRes(call("rpg_build_slot", b.id, slot, sel, q, lvl)); };
   });
 }
 
@@ -540,9 +744,39 @@ const mSeg = t => `<div class="seg"><button data-mt="buy" class="${t === "buy" ?
 /* v3.0 Beta 1.7: stały szkielet Handlarza - przełączenie Kup / Sprzedaj, zakup i sprzedaż odświeżają tylko saldo i
    panel; lista sprzedaży wirtualizowana (porcje z Pythona - rpg_list("sell")). */
 const mTop = m => `<span class="coins">${ic("coin", 20)}<b>${m.coins}</b> ${monetW(m.coins)}</span><span class="muted small">nowe towary za ${esc(m.reset)}</span>`;
-const sellRow = (e, i, pos) => `<div class="item tap vrow${i % 2 ? " odd" : ""}" data-se="${esc(e.key)}" style="${pos}">${itemIcon(e.def_id, e.q, { n: e.n, lvl: e.lvl })}
-      <div class="nm"><b>${esc(e.name)}</b><span class="muted small">${esc(e.qname)}${e.n > 1 ? ` · ×${e.n}` : ""}${e.equipped ? " · założone" : ""}</span></div>
-      <b class="gold" style="flex:none">${e.value}${e.n > 1 ? "/szt." : ""}</b></div>`;
+/* v3.0 Beta 1.8 (rozdz. 8): filtry kategorii, sortowanie i ręczne zaznaczanie (jak przy usuwaniu zdjęć) - zaznaczenie
+   po kluczach przetrwa przewijanie, filtr i sortowanie; sprzedaż zaznaczonych jednym zdarzeniem (wszystko albo nic,
+   kwotę liczy rdzeń). Stos zaznacza się w całości. */
+const SELL_CATS = [["", "Wszystko"], ["equip", "Wyposażenie"], ["material", "Surowce"], ["treasure", "Skarby"], ["special", "Specjalne"]];
+const SELL_SORTS = [["value_desc", "Cena: od najwyższej"], ["value_asc", "Cena: od najniższej"], ["q", "Jakość: od najwyższej"], ["name", "Nazwa A-Z"], ["n", "Liczba w stosie"]];
+const SELL = { cat: "", sort: localStorage.getItem("fitrpg_v3beta_msort") || "value_desc", on: false, sel: new Map() };
+const sellRow = (e, i, pos) => { const on = SELL.sel.has(e.key); return `<div class="item tap vrow${i % 2 ? " odd" : ""}${on ? " sel" : ""}" data-se="${esc(e.key)}" style="${pos}">${SELL.on ? `<span class="selbox${on ? " on" : ""}">${on ? ic("check", 14) : ""}</span>` : ""}${itemIcon(e.def_id, e.q, { n: e.n, lvl: e.lvl })}
+      <div class="nm"><b>${e.lock ? ic("lock", 12) : ""}${e.fav ? ic("star", 12) : ""}${esc(e.name)}</b><span class="muted small">${esc(e.qname)}${e.n > 1 ? ` · ×${e.n}` : ""}${e.equipped ? " · założone" : ""}${e.lock ? " · zablokowany" : ""}</span></div>
+      <b class="gold" style="flex:none">${e.value}${e.n > 1 ? "/szt." : ""}</b></div>`; };
+function selBar() {
+  const bar = $("#selbar"); if (!bar) return;
+  let n = 0, sum = 0;
+  SELL.sel.forEach(x => { n += 1; sum += x.value * (x.n || 1); });
+  bar.hidden = !SELL.on;
+  bar.innerHTML = `<span class="grow">Zaznaczono <b>${n}</b> ${plW(n, "pozycję", "pozycje", "pozycji")} · <b class="gold">${monet(sum)}</b></span>
+    <button id="sb0">Anuluj</button><button class="primary" id="sb1" ${n ? "" : "disabled"}>Sprzedaj zaznaczone</button>`;
+}
+function sellReload(reset) {
+  if (RPG.sellL) RPG.sellL.set(RPG.sellSrc = vPy("sell", { cat: SELL.cat, sort: SELL.sort }), reset);
+}
+function sellSelected() {
+  const entries = [...SELL.sel.entries()].map(([key, x]) => ({ key, n: x.n || 1 }));
+  const p = call("rpg_sell_batch_plan", JSON.stringify(entries));
+  if (!p.ok) return toast(p.error, 4500);
+  const token = smithToken();
+  confirmSheet("Sprzedać zaznaczone?", `${p.n} ${plW(p.n, "pozycja", "pozycje", "pozycji")} za ${monet(p.total)}.\nSprzedaż blokuje cofnięcie wpisów, z których pochodzą te nagrody.`, "Sprzedaj", () => {
+    const r = call("rpg_sell_batch", JSON.stringify(entries), token);
+    if (!r.ok) return toast(r.error, 4500);
+    FX.play("coin"); FX.vibrate(20); toast(r.text, 3000);
+    SELL.sel.clear(); SELL.on = false;
+    merchantRefresh(false);
+  }, false);
+}
 function merchantPanel(m, keep) {
   const box = $("#mpanel");
   if (RPG.mtab === "buy") {
@@ -550,12 +784,19 @@ function merchantPanel(m, keep) {
       <span class="nm">${esc(o.name)}</span>${o.missing ? `<span class="eqm tgt">do celu</span>` : ""}<span class="price${o.can || o.bought ? "" : " neg"}">${o.bought ? "kupione" : `${ic("coin", 13)}${o.price}`}</span></button>`).join("")}</div>
     <div class="muted small" style="padding:6px">Towary zmieniają się codziennie o północy. Cena zakupu to ok. 2-3 razy wartość sprzedaży. „Do celu” - składnik, którego brakuje Twojemu celowi ulepszania.</div>`;
   } else if (keep && RPG.sellL && box.contains(RPG.sellL.box)) {
-    RPG.sellL.set(RPG.sellSrc = vPy("sell"), false);
+    sellReload(false);
+    selBar();
   } else {
-    box.innerHTML = `<div class="list vlist" id="msell"></div>
-    <div class="muted small" style="padding:6px">Sprzedaż przedmiotu albo surowca z nagrody blokuje cofnięcie wpisu, z którego pochodzi.</div>`;
-    RPG.sellL = vlist($("#msell"), { cols: 1, rowH: 64, cell: sellRow, icons: e => e.def_id, empty: `<div class="item muted">Nie masz nic do sprzedania.</div>` });
-    RPG.sellL.set(RPG.sellSrc = vPy("sell"), false);
+    box.innerHTML = `<div class="chips" id="msc">${SELL_CATS.map(([k, l]) => `<button class="chip ${SELL.cat === k ? "on" : ""}" data-mc="${k}">${l}</button>`).join("")}</div>
+    <div class="row msrow"><select id="msort" aria-label="Sortowanie">${SELL_SORTS.map(([k, l]) => `<option value="${k}" ${SELL.sort === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <button id="msel" class="${SELL.on ? "on" : ""}">${ic("check", 14)}${SELL.on ? "Zaznaczanie włączone" : "Zaznacz"}</button></div>
+    <div class="list vlist" id="msell"></div>
+    <div class="selbar" id="selbar" hidden></div>
+    <div class="muted small" style="padding:6px">Dotknij pozycji, żeby ją sprzedać, albo „Zaznacz”, żeby wybrać kilka i sprzedać je razem. Zablokowanych (kłódka) i założonych przedmiotów nie da się sprzedać. Sprzedaż przedmiotu albo surowca z nagrody blokuje cofnięcie wpisu, z którego pochodzi.</div>`;
+    RPG.sellL = vlist($("#msell"), { cols: 1, rowH: 64, cell: sellRow, icons: e => e.def_id, empty: `<div class="item muted">Nie masz nic do sprzedania w tej kategorii.</div>` });
+    sellReload(false);
+    selBar();
+    $("#msort").onchange = e => { SELL.sort = e.target.value; localStorage.setItem("fitrpg_v3beta_msort", SELL.sort); sellReload(true); };
   }
   animWatch(box);
 }
@@ -593,8 +834,23 @@ function renderMerchant() {
         FX.play("coin"); FX.vibrate(20); toast(r.text, 3000); merchantRefresh();
       }, false);
     }
+    const mc = e.target.closest("[data-mc]");
+    if (mc) { SELL.cat = mc.dataset.mc; $("#msc").querySelectorAll("[data-mc]").forEach(x => x.classList.toggle("on", x === mc)); return sellReload(true); }
+    if (e.target.closest("#msel")) { SELL.on = !SELL.on; if (!SELL.on) SELL.sel.clear(); const b = $("#msel"); b.classList.toggle("on", SELL.on); b.innerHTML = `${ic("check", 14)}${SELL.on ? "Zaznaczanie włączone" : "Zaznacz"}`; RPG.sellL.last = ""; RPG.sellL.gen++; RPG.sellL.draw(); return selBar(); }
+    if (e.target.closest("#sb0")) { SELL.sel.clear(); SELL.on = false; return merchantPanel(RPG.merch); }
+    if (e.target.closest("#sb1")) return sellSelected();
     const se = e.target.closest("[data-se]");
-    if (se && RPG.sellSrc) sellSheet(RPG.sellSrc.find(se.dataset.se));
+    if (se && RPG.sellSrc) {
+      const x = RPG.sellSrc.find(se.dataset.se);
+      if (!SELL.on) return sellSheet(x);
+      if (SELL.sel.has(x.key)) SELL.sel.delete(x.key);
+      else if (x.lock) return toast("Ten przedmiot jest zablokowany (kłódka) - nie można go sprzedać.", 3000);
+      else if (x.equipped) return toast("Przedmiot jest założony - najpierw go zdejmij.", 3000);
+      else SELL.sel.set(x.key, { n: x.n || 1, value: x.value });
+      FX.play("tap");
+      RPG.sellL.last = ""; RPG.sellL.gen++; RPG.sellL.draw();
+      return selBar();
+    }
   };
 }function sellSheet(e) {
   const special = e.cat === "special" || e.def_id === "mat_URANIT";
@@ -604,7 +860,8 @@ function renderMerchant() {
     <div class="card"><div class="row"><span class="grow">Otrzymasz</span><b class="gold" id="stot">${monet(e.value * max)}</b></div></div>
     ${special ? `<div class="small lockwhy">${ic("lock", 14)}Uwaga: sprzedajesz ${esc(e.name)} (${max > 1 ? "wybrana liczba sztuk" : "1 szt."}). ${e.def_id === "special_EGG" ? "Sprzedane jajko nie wykluje peta." : e.def_id === "mat_URANIT" ? "Uranit będzie potrzebny kowalowi do podnoszenia jakości." : "Esencje i zwoje będą potrzebne zaklinaczowi."}</div>` : ""}
     <div class="muted small">Sprzedaż blokuje cofnięcie wpisu, z którego pochodzi ta nagroda.</div>
-    <div class="btns"><button id="s0">Anuluj</button><button class="primary" id="s1">${e.equipped ? "Zdejmij i sprzedaj" : "Sprzedaj"}</button></div>`, s => {
+    ${e.lock ? `<div class="small lockwhy">${ic("lock", 14)}Przedmiot jest zablokowany - odblokuj go na karcie przedmiotu, jeśli naprawdę chcesz go sprzedać.</div>` : ""}
+    <div class="btns"><button id="s0">Anuluj</button><button class="primary" id="s1" ${e.lock ? "disabled" : ""}>${e.equipped ? "Zdejmij i sprzedaj" : "Sprzedaj"}</button></div>`, s => {
     const r = $("#snr", s);
     const n = () => (r ? +r.value : 1);
     if (r) r.oninput = () => { $("#sn", s).textContent = r.value; $("#stot", s).textContent = monet(e.value * n()); r.style.setProperty("--v", (100 * (n() - 1) / Math.max(1, max - 1)) + "%"); };
@@ -732,25 +989,78 @@ const smithToken = () => Date.now().toString(36) + Math.random().toString(36).sl
 const smithEqRow = (e, i, pos) => `<div class="item tap vrow${i % 2 ? " odd" : ""}" data-up="${esc(e.key)}" style="${pos}">${itemIcon(e.def_id, e.q, { lvl: e.lvl, ench: e.ench })}
       <div class="nm"><b>${esc(e.name)}</b><span class="muted small blk">${esc(e.qname)} · poziom ${e.lvl}${e.equipped ? " · założone" : ""}${e.target ? ` · <span class="gold">cel ulepszania</span>` : ""}${e.legacy ? " · archiwalny" : ""}</span>
       <span class="small blk ${e.max ? "muted" : e.can ? "pos" : "muted"}">${esc(e.action)}${e.max ? "" : e.can ? " · gotowe" : " · brakuje składników"}</span></div><span class="muted">›</span></div>`;
+/* v3.0 Beta 1.8 (rozdz. 7): wyszukiwarka nad każdą zakładką Kowala i proste filtry; Surowce - jeden wiersz na rodzaj
+   (ilości I-VI razem z archiwalnymi), jakość DOCELOWĄ wybiera się w karcie. Wyszukiwanie nie woła rpg_smith od nowa. */
+const SMITH_F = [["", "Wszystkie"], ["ready", "Gotowe"], ["eq", "Założone"], ["uneq", "Niezałożone"]];
+const QSYM = ["", "I", "II", "III", "IV", "V", "VI"];
+const matRow = e => `<div class="item tap" data-mq="${e.def_id}">${itemIcon(e.def_id, Math.max(1, e.best ? e.best - 1 : (e.counts.findIndex(n => n > 0) + 1) || 1), { nosym: true })}
+      <div class="nm"><b>${esc(e.name)}</b><span class="muted small blk mcount">${e.counts.map((n, i) => `<span class="${n ? "" : "z"}" style="--qc:${S.rq[i + 1]}">${QSYM[i + 1]}:${n}</span>`).join(" ")}${e.alias ? ` · w tym ${e.alias} archiwalnych` : ""}</span>
+      <span class="small blk ${e.best ? "pos" : "muted"}">${e.best ? `można wytworzyć jakość ${QSYM[e.best]}` : "brakuje surowca na przemianę"}</span></div><span class="muted">›</span></div>`;
 function smithPanel(k) {
-  const seg = RPG.stab || "eq", box = $("#spanel");
+  const seg = RPG.stab || "eq", box = $("#spanel"), f = RPG.sf = RPG.sf || { text: "", f: "", mtext: "" };
   if (seg === "eq") {
-    box.innerHTML = huntCard() + `<div class="list vlist" id="seq"></div>
+    box.innerHTML = huntCard() + `<input id="sq" type="search" placeholder="Szukaj: nazwa albo typ (miecz, hełm, pierścień…)" value="${esc(f.text)}">
+    <div class="chips" id="sfc">${SMITH_F.map(([v, l]) => `<button class="chip ${f.f === v ? "on" : ""}" data-sf="${v}">${l}</button>`).join("")}</div>
+    <div class="list vlist" id="seq"></div>
     <div class="muted small" style="padding:6px">Poziom 0-10: materiały z receptury w jakości przedmiotu + monety. Od poziomu 10: wyższa jakość za materiały następnej jakości, Uranit i monety (poziom wraca do 0, statystyki i tak rosną). Zaklęcia zostają. Archiwalne surowce zastępują swoje aktywne odpowiedniki.</div>`;
     bindHunt($("#hunt"));
-    vlist($("#seq"), { cols: 1, rowH: 74, cell: smithEqRow, icons: e => e.def_id,
-      empty: `<div class="item muted">Nie masz jeszcze wyposażenia. Zdobywaj je w dungeonach albo kup u handlarza.</div>` }).set(vPy("smith"), false);
+    const L = vlist($("#seq"), { cols: 1, rowH: 74, cell: smithEqRow, icons: e => e.def_id,
+      empty: `<div class="item muted">Brak wyposażenia dla tych filtrów. Wyposażenie zdobywasz w dungeonach albo kupisz u handlarza.</div>` });
+    const load = reset => L.set(vPy("smith", { text: f.text, f: f.f }), reset);
+    load(false);
+    let t = 0;
+    $("#sq").oninput = e => { f.text = e.target.value; clearTimeout(t); t = setTimeout(() => load(true), 120); };
+    $("#sfc").onclick = e => { const c = e.target.closest("[data-sf]"); if (!c) return; e.stopPropagation(); f.f = c.dataset.sf; $("#sfc").querySelectorAll("[data-sf]").forEach(x => x.classList.toggle("on", x === c)); load(true); };
   } else {
-    const mats = k.mats.map(e => `<div class="item tap" data-um="${esc(e.key)}">${itemIcon(e.def_id, e.q, { n: e.n })}
-      <div class="nm"><b>${esc(e.name)}</b><span class="muted small blk">${esc(e.qname)} → <b style="color:${e.to.qcolor};display:inline">${esc(e.to.qname)}</b> · masz ${e.n} z ${e.need} szt.${e.alias ? ` (w tym ${e.alias} archiwalnych)` : ""}</span>
-      <span class="small blk ${e.can ? "pos" : "muted"}">${e.can ? "gotowe" : "brakuje składników"} · ${monet(e.coins)}</span></div><span class="muted">›</span></div>`).join("")
-      || `<div class="item muted">Nie masz surowców do przemiany. Surowce zdobywasz w zadaniach, dungeonach i u handlarza.</div>`;
-    box.innerHTML = `<div class="list">${mats}</div>
-    <div class="muted small" style="padding:6px">Przemiana: 3 sztuki surowca jakości I (4 dla II, 5 dla III…) + 20 monet × jakość = 1 sztuka tego samego surowca o jakości wyżej - bez Uranitu. Archiwalne surowce liczą się do swojego aktywnego odpowiednika. Uranitu nie da się ulepszać.</div>`;
+    box.innerHTML = `<input id="smq" type="search" placeholder="Szukaj surowca (także dawne nazwy)…" value="${esc(f.mtext)}">
+    <div class="list" id="smats"></div>
+    <div class="muted small" style="padding:6px">Dotknij surowca i wybierz jakość, którą chcesz WYTWORZYĆ (II-VI) - kowal sam weźmie surowiec o jakość niżej: 3 sztuki jakości I (4 dla II, 5 dla III…) + 20 monet × jakość wejściowa = 1 sztuka - bez Uranitu. Archiwalne surowce liczą się do swojego aktywnego odpowiednika. Uranitu nie da się ulepszać.</div>`;
+    const fill = () => {
+      const ws = words(f.mtext);
+      $("#smats").innerHTML = k.mats.filter(e => ws.every(w => e.search.includes(w))).map(matRow).join("") || `<div class="item muted">Brak surowców dla tej frazy.</div>`;
+    };
+    fill();
+    $("#smq").oninput = e => { f.mtext = e.target.value; fill(); };
   }
   animWatch(box);
 }
-function renderSmith() {
+/* karta „Wytwórz jakość” (rozdz. 7.2): jakość docelowa II-VI; wejście i koszt liczy rdzeń (rpg_smith_material_target) */
+function matTargetSheet(def, tq, k = 1) {
+  RPG.mtq = RPG.mtq || {};
+  tq = tq || RPG.mtq[def] || 2;
+  RPG.mtq[def] = tq;                                   // ostatnio wybrana jakość docelowa (tylko w pamięci)
+  const x = call("rpg_smith_material_target", def, tq, k);
+  rpgIcons([x.def_id, "mat_URANIT"]);
+  const token = smithToken(), max = Math.max(1, x.kmax);
+  sheet(`<div class="ihead">${itemIcon(x.def_id, tq, { cls: "big" })}<div class="grow"><h2>${esc(x.name)}</h2>
+      <div class="small muted mcount">Masz: ${x.counts.map((n, i) => `<span class="${n ? "" : "z"}" style="--qc:${S.rq[i + 1]}">${QSYM[i + 1]}:${n}</span>`).join(" ")}</div></div></div>
+    <div class="small"><b>Wytwórz jakość</b></div>
+    <div class="chips" id="mtq">${[2, 3, 4, 5, 6].map(q => `<button class="chip ${q === tq ? "on" : ""}" data-tq="${q}" style="--qc:${S.rq[q]}"><i class="qdot" style="background:${S.rq[q]}"></i>${QSYM[q]}</button>`).join("")}</div>
+    <div class="small">${x.src.qsym} · ${esc(x.src.qname)} → <b style="color:${x.dst.qcolor}">${x.dst.qsym} · ${esc(x.dst.qname)}</b>${x.per ? ` · ${x.per.n} szt. jakości ${x.src.qsym} + ${monet(x.per.coins)} = 1 szt.` : ""}</div>
+    ${max > 1 ? `<div class="setrow"><div class="row"><span class="grow">Ile przemian</span><b id="mk">${x.k}</b></div><input type="range" id="mkr" min="1" max="${max}" value="${x.k}" style="--v:${100 * (x.k - 1) / Math.max(1, max - 1)}%"></div>` : ""}
+    ${x.per ? `<div class="card"><div class="small muted" style="margin-bottom:2px">Składniki (masz / potrzeba)</div>${smithLines(x.lines, x.coins, x.coins_have, x.coins_ok)}
+      <div class="row small" style="margin-top:6px"><span class="grow">Otrzymasz</span><b style="color:${x.dst.qcolor}">${x.k} × ${esc(x.name)} (${esc(x.dst.qname)})</b></div></div>` : ""}
+    ${!x.can ? `<div class="small neg" style="margin-top:6px">${esc(x.why || x.error || "")}</div>` : ""}
+    <div class="btns"><button id="m0">Zamknij</button><button class="primary" id="m1" ${x.can ? "" : "disabled"}>${ic("hammer", 15)}Przemień</button></div>`, s => {
+    $("#m0", s).onclick = closeSheet;
+    $("#mtq", s).onclick = e => { const c = e.target.closest("[data-tq]"); if (c) matTargetSheet(def, +c.dataset.tq, 1); };
+    const r = $("#mkr", s);
+    if (r) r.onchange = () => matTargetSheet(def, tq, +r.value);
+    if (r) r.oninput = () => { $("#mk", s).textContent = r.value; r.style.setProperty("--v", (100 * (r.value - 1) / Math.max(1, max - 1)) + "%"); };
+    $("#m1", s).onclick = () => {
+      if (!x.can) return;
+      confirmSheet("Przemienić?", `${x.lines.map(l => `• ${l.name} (${l.qname}) ×${l.need}`).join("\n")}\n• ${monet(x.coins)}\n\nOtrzymasz: ${x.k} × ${x.name} (${x.dst.qname})`, "Przemień", () =>
+        smithRun(() => call("rpg_smith_material_target_do", def, tq, x.k, token), res => {
+          sheet(`<h2>${ic("hammer", 22)}Gotowe!</h2><div class="ihead">${itemIcon(res.def_id, res.q, { n: res.n, cls: "big upq" })}<div class="grow"><b>${esc(res.name)}</b>
+            <div class="small"><b style="color:${res.qcolor}">${res.qsym} · ${esc(res.qname)}</b> · otrzymano ${res.n} szt.</div></div></div>
+            <div class="btns"><button id="g1">Dalej</button><button class="primary" id="g0">Zamknij</button></div>`, s2 => {
+            $("#g0", s2).onclick = () => { closeSheet(); render(); };
+            $("#g1", s2).onclick = () => { render(); matTargetSheet(def, tq, 1); };
+          });
+        }), false);
+    };
+  });
+}function renderSmith() {
   const k = RPG.smith = call("rpg_smith"), seg = RPG.stab || "eq";
   const conf = k.conflicts.map(c => `<div class="card small lockwhy">${ic("info", 14)}Po połączeniu danych z drugim telefonem: ${esc(c.text)}
       <div class="btns"><button data-ack="${esc(c.id)}">Rozumiem</button><button data-sk="eq">Pokaż kowala</button></div></div>`).join("");
@@ -774,6 +1084,8 @@ function renderSmith() {
     if (up) return smithSheet(up.dataset.up);
     const um = e.target.closest("[data-um]");
     if (um) return smithMatSheet(um.dataset.um, 1);
+    const mq = e.target.closest("[data-mq]");               // Beta 1.8: wybór jakości docelowej
+    if (mq) return matTargetSheet(mq.dataset.mq);
   };
 }function smithLines(lines, coins, coinsHave, coinsOk) {
   return lines.map(l => `<div class="row small sline ${l.ok ? "" : "miss"}">${itemIcon(l.def_id, l.q, { nosym: true, cls: "tiny" })}
@@ -890,31 +1202,47 @@ function enchCost(x) {
   return `<div class="row small sline ${x.ess_ok ? "" : "miss"}">${itemIcon("special_ESSENCE", 4, { nosym: true, cls: "tiny" })}<span class="grow">Magiczna Esencja</span><b>${x.ess_have} / ${x.k || 1}</b></div>
     <div class="row small sline ${x.coins_ok ? "" : "miss"}"><span class="tinyc">${ic("coin", 18)}</span><span class="grow">Monety</span><b>${x.coins_have} / ${x.coins}</b></div>`;
 }
-function renderEnch() {
-  const k = call("rpg_ench"), seg = RPG.etab || "eq";
-  rpgIcons([...k.items.map(e => e.def_id), "special_ESSENCE", "special_SCROLL"]);
-  const conf = k.conflicts.map(c => `<div class="card small lockwhy">${ic("info", 14)}Po połączeniu danych z drugim telefonem: ${esc(c.text)}
-      <div class="btns"><button data-eack="${esc(c.id)}">Rozumiem</button></div></div>`).join("");
-  const eq = k.items.map(e => `<div class="item tap" data-en="${esc(e.key)}">${itemIcon(e.def_id, e.q, { lvl: e.lvl, ench: e.ench })}
+/* v3.0 Beta 1.8: lista wyposażenia zaklinacza wirtualizowana (porcje z Pythona - rpg_list("ench")) - zaklęcia w jednym
+   wierszu pod nazwą; przełączenie Wyposażenie / Zwoje odświeża tylko panel. */
+const enchInline = rows => rows && rows.length ? rows.map(r => `<span class="${r.neg ? "neg" : "pos"}">${esc(r.text)}</span>`).join(" · ") : `<span class="muted">bez zaklęć</span>`;
+const enchEqRow = (e, i, pos) => `<div class="item tap vrow${i % 2 ? " odd" : ""}" data-en="${esc(e.key)}" style="${pos}">${itemIcon(e.def_id, e.q, { lvl: e.lvl, ench: e.ench })}
       <div class="nm"><b>${esc(e.name)}</b><span class="muted small blk">${esc(e.qname)} · poziom ${e.lvl}${e.equipped ? " · założone" : ""}${e.target ? ` · <span class="gold">cel ulepszania</span>` : ""}${e.legacy ? " · archiwalny" : ""}</span>
-      <div class="ench-list">${enchRows(e.rows, "bez zaklęć")}</div></div><span class="muted">›</span></div>`).join("")
-    || `<div class="item muted">Nie masz jeszcze wyposażenia. Zdobywaj je w dungeonach albo kup u handlarza.</div>`;
-  const sc = k.scrolls.map(e => `<div class="item tap" data-sc="${esc(e.key)}">${itemIcon(e.def_id, e.q)}
+      <span class="small blk">${enchInline(e.rows)}</span></div><span class="muted">›</span></div>`;
+function enchPanel(k) {
+  const seg = RPG.etab || "eq", box = $("#epanel");
+  if (seg === "eq") {
+    box.innerHTML = `<div class="list vlist" id="eeq"></div>
+    <div class="muted small" style="padding:6px">Przelosowanie: 1-5 Magicznych Esencji + 50 monet × jakość × liczba esencji. Nowe losowanie zastępuje wszystkie zaklęcia: 0 zaklęć (5%), 1 (70%), 2 (20%) albo 3 (5%), każde może być ujemne (25%). Więcej esencji = wyższe wartości zaklęć dodatnich. Wartości zależą od jakości przedmiotu, nie od poziomu. Esencje wypadają w dungeonach (od Bety 1.2 w każdym, częściej w trudniejszych).</div>`;
+    vlist($("#eeq"), { cols: 1, rowH: 74, cell: enchEqRow, icons: e => e.def_id,
+      empty: `<div class="item muted">Nie masz jeszcze wyposażenia. Zdobywaj je w dungeonach albo kup u handlarza.</div>` }).set(vPy("ench"), false);
+  } else {
+    const sc = k.scrolls.map(e => `<div class="item tap" data-sc="${esc(e.key)}">${itemIcon(e.def_id, e.q)}
       <div class="nm"><b class="${e.scroll.neg ? "neg" : "pos"}">${esc(e.scroll.text)}</b><span class="muted small blk">Magiczny Zwój · ${esc(e.qname)}</span>
       <span class="small blk ${e.targets ? "pos" : "muted"}">${e.targets ? `pasuje do ${e.targets} ${e.targets === 1 ? "przedmiotu" : "przedmiotów"}` : "nie pasuje do żadnego Twojego przedmiotu"}</span></div><span class="muted">›</span></div>`).join("")
-    || `<div class="item muted">Nie masz zwojów. Zwój powstaje, gdy wyciągniesz zaklęcie z przedmiotu (wyposażenie → przedmiot z zaklęciem → „Wyciągnij do zwoju”).</div>`;
+      || `<div class="item muted">Nie masz zwojów. Zwój powstaje, gdy wyciągniesz zaklęcie z przedmiotu (wyposażenie → przedmiot z zaklęciem → „Wyciągnij do zwoju”).</div>`;
+    box.innerHTML = `<div class="list">${sc}</div>
+    <div class="muted small" style="padding:6px">Nałożenie zwoju: 1 esencja + 100 monet × jakość przedmiotu. Zwój pasuje tylko do przedmiotów, które mogą mieć to zaklęcie, i o jakości nie wyższej niż jakość zwoju. Zaklęcie zachowuje dokładną wartość.</div>`;
+  }
+  animWatch(box);
+}
+function renderEnch() {
+  const k = RPG.ench = call("rpg_ench"), seg = RPG.etab || "eq";
+  const conf = k.conflicts.map(c => `<div class="card small lockwhy">${ic("info", 14)}Po połączeniu danych z drugim telefonem: ${esc(c.text)}
+      <div class="btns"><button data-eack="${esc(c.id)}">Rozumiem</button></div></div>`).join("");
   main().innerHTML = rpgNav() + `
   <div class="rtop"><span class="coins">${ic("coin", 20)}<b>${k.coins}</b> ${monetW(k.coins)}</span>
     <span class="coins">${itemIcon("special_ESSENCE", 4, { nosym: true, cls: "tiny" })}<b class="ess">${k.essences}</b> ${essW(k.essences)}</span></div>
   ${conf}
-  <div class="seg"><button data-es="eq" class="${seg === "eq" ? "on" : ""}">Wyposażenie</button><button data-es="sc" class="${seg === "sc" ? "on" : ""}">Zwoje${k.scrolls.length ? ` (${k.scrolls.length})` : ""}</button></div>
-  ${seg === "eq" ? `<div class="list">${eq}</div>
-    <div class="muted small" style="padding:6px">Przelosowanie: 1-5 Magicznych Esencji + 50 monet × jakość × liczba esencji. Nowe losowanie zastępuje wszystkie zaklęcia: 0 zaklęć (5%), 1 (70%), 2 (20%) albo 3 (5%), każde może być ujemne (25%). Więcej esencji = wyższe wartości zaklęć dodatnich. Wartości zależą od jakości przedmiotu, nie od poziomu. Esencje wypadają w dungeonach (od Bety 1.2 w każdym, częściej w trudniejszych).</div>`
-  : `<div class="list">${sc}</div>
-    <div class="muted small" style="padding:6px">Nałożenie zwoju: 1 esencja + 100 monet × jakość przedmiotu. Zwój pasuje tylko do przedmiotów, które mogą mieć to zaklęcie, i o jakości nie wyższej niż jakość zwoju. Zaklęcie zachowuje dokładną wartość.</div>`}`;
+  <div class="seg" id="eseg"><button data-es="eq" class="${seg === "eq" ? "on" : ""}">Wyposażenie</button><button data-es="sc" class="${seg === "sc" ? "on" : ""}">Zwoje${k.scrolls.length ? ` (${k.scrolls.length})` : ""}</button></div>
+  <div id="epanel"></div>`;
+  enchPanel(k);
   main().onclick = e => {
     const t = e.target.closest("[data-es]");
-    if (t) { RPG.etab = t.dataset.es; return renderEnch(); }
+    if (t) {
+      RPG.etab = t.dataset.es;
+      $("#eseg").querySelectorAll("[data-es]").forEach(b => b.classList.toggle("on", b.dataset.es === RPG.etab));
+      return enchPanel(RPG.ench);
+    }
     const a = e.target.closest("[data-eack]");
     if (a) { call("rpg_ench_ack", a.dataset.eack); return renderEnch(); }
     const en = e.target.closest("[data-en]");
@@ -922,8 +1250,7 @@ function renderEnch() {
     const s = e.target.closest("[data-sc]");
     if (s) return scrollSheet(s.dataset.sc);
   };
-}
-function enchSheet(iid, k) {
+}function enchSheet(iid, k) {
   const x = call("rpg_ench_item", iid, k);
   if (!x.ok) return toast(x.error, 4000);
   rpgIcons([x.def_id, "special_ESSENCE"]);

@@ -213,7 +213,7 @@ const FX = (() => {
     if (!el) return;
     if (!enabled() || to <= 0) { el.textContent = prefix + to + suffix; return; }
     const t0 = performance.now();
-    const tick = now => { const k = Math.min(1, (now - t0) / ms), v = Math.round(to * (1 - Math.pow(1 - k, 3))); el.textContent = prefix + v + suffix; if (k < 1) requestAnimationFrame(tick); };
+    const tick = now => { const k = Math.max(0, Math.min(1, (now - t0) / ms)),   // Beta 1.8: znacznik rAF bywa wcześniejszy niż t0 (bez ujemnych liczb) v = Math.round(to * (1 - Math.pow(1 - k, 3))); el.textContent = prefix + v + suffix; if (k < 1) requestAnimationFrame(tick); };
     requestAnimationFrame(tick);
   }
 

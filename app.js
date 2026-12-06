@@ -5,12 +5,12 @@
    (animowany kod QR - fitrpg_przekaz.py, odczyt aparatem: BarcodeDetector albo jsqr.js). Trwający dungeon jest
    zapamiętany osobno (można go dokończyć po zamknięciu aplikacji). */
 "use strict";
-const APP_VERSION = "3.0-beta-1.7-mobile-20261206-68fc8501";            // podmieniane przez zbuduj_mobile.py
+const APP_VERSION = "3.0-beta-1.8-mobile-20261206-6048d4eb";            // podmieniane przez zbuduj_mobile.py
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/";
 const PY_FILES = ["fitrpg_core.py", "fitrpg_sync.py", "fitrpg_qrkod.py", "fitrpg_przekaz.py", "fitrpg_rpg_balans.py",
                   "fitrpg_rpg_katalog.py", "fitrpg_rpg_items.py", "fitrpg_rpg_grafika.py", "fitrpg_rpg_storage.py",
                   "fitrpg_rpg_economy.py", "fitrpg_rpg_blacksmith.py", "fitrpg_rpg_enchanting.py", "fitrpg_rpg_chests.py",
-                  "fitrpg_rpg_dev.py", "fitrpg_rpg_pets.py", "fitrpg_rpg_skills.py", "fitrpg_rpg_duel.py", "fitrpg_web.py"];
+                  "fitrpg_rpg_dev.py", "fitrpg_rpg_pets.py", "fitrpg_rpg_skills.py", "fitrpg_rpg_duel.py", "fitrpg_rpg_builds.py", "fitrpg_web.py"];
 /* v3.0 Beta: OSOBNA PRZESTRZEŃ DANYCH. Beta działa pod tym samym adresem co stabilna 2.3.3 (paniera.github.io), a
    przeglądarka dzieli pamięć (IndexedDB, localStorage, Cache) w obrębie adresu - dlatego beta ma własną bazę, własny
    magazyn, prefiks wszystkich kluczy i własny kanał między kartami. Nigdy nie czyta ani nie zmienia danych 2.3.3. */
@@ -357,6 +357,20 @@ function render() {
     m.classList.remove("enter"); void m.offsetWidth; m.classList.add("enter");
     S.enterT = setTimeout(() => m.classList.remove("enter"), 450);
   }
+  dgWarm();
+}
+/* v3.0 Beta 1.8: szacunki XP dungeonów liczone zawczasu w wolnych chwilach (po jednym dungeonie, gdy przeglądarka
+   nic nie robi) - po zapisie treningu wejście w Dungeony nie liczy już 102 szacunków naraz. */
+function dgWarm() {
+  if (dgWarm.on || !window.W || !W.dungeons_warm) return;
+  dgWarm.on = true;
+  const idle = window.requestIdleCallback || (f => setTimeout(() => f({ timeRemaining: () => 8 }), 300));
+  const step = dl => {
+    let left = 1;
+    try { while (left && dl.timeRemaining() > 6) left = JSON.parse(W.dungeons_warm(1)).left; } catch (e) { left = 0; }
+    if (left) idle(step, { timeout: 4000 }); else dgWarm.on = false;
+  };
+  idle(step, { timeout: 4000 });
 }
 
 /* ---------------- TRENING: lista ---------------- */
@@ -536,16 +550,28 @@ function rewardKinds(lines) {
   });
   return r;
 }
-function reward({ xp, lines, up, head }) {
+function reward({ xp, lines, up, head, loot, sub, again }) {
   const k = rewardKinds(lines);
   const snd = k.tier >= 0 ? "badge" + k.tier : up ? "level" : k.rec ? "record" : k.quest ? "quest" : "save";
-  FX.play(snd);                                       // v2.3: dźwięk przed rysowaniem okna (bez opóźnienia)
-  FX.vibrate(k.tier >= 0 || up ? [60, 50, 140] : k.rec ? [40, 40, 90] : 30);
+  if (!again) {                                       // ponowne otwarcie (Beta 1.8) - bez dźwięków i wibracji
+    FX.play(snd);                                     // v2.3: dźwięk przed rysowaniem okna (bez opóźnienia)
+    FX.vibrate(k.tier >= 0 || up ? [60, 50, 140] : k.rec ? [40, 40, 90] : 30);
+  }
   sheet(`<div class="muted" style="text-align:center">${esc(head || "Ćwiczenie zapisane!")}</div>
+    ${sub ? `<div class="muted small" style="text-align:center">${esc(sub)}</div>` : ""}
     <div class="big" id="rxp">+${xp} XP</div>
     ${up ? `<div class="lvlup" style="color:${up.color}">▲ ${esc(up.text)}<div class="small">Ranga: ${esc(up.title)}</div></div>` : ""}
     ${lines.map(([t, c], i) => `<div class="xpline rline${k.tiers[i] >= 0 ? " bline " + pl(k.tiers[i]) : ""}" style="color:${c};--i:${Math.min(i, 12)}">${t.startsWith("✔ ") ? ic("check", 15) + " " + esc(t.slice(2)) : esc(t)}</div>`).join("")}
-    <div class="btns"><button class="primary" id="ok">Super!</button></div>`, s => ($("#ok", s).onclick = closeSheet));
+    ${loot && typeof lootHtml === "function" ? lootHtml(loot) : ""}
+    <div class="btns"><button class="primary" id="ok">Super!</button></div>`, s => {
+    $("#ok", s).onclick = closeSheet;
+    if (loot && typeof lootBind === "function") lootBind(s, loot);
+  });
+  if (again) return;
+  if (loot) {                                         // v3.0 Beta 1.8: jeden dźwięk monet i jeden łupu, bez serii
+    if (loot.coins) setTimeout(() => FX.play("coin"), 450);
+    if (loot.items.length || loot.eggs.length || loot.special.length) setTimeout(() => FX.play("loot"), 800);
+  }
   FX.countUp($("#rxp"), xp);
   if (up && snd !== "level") setTimeout(() => FX.play("level"), 1000);
   if (lines.some(([t]) => t.startsWith("RPG:"))) setTimeout(() => FX.play("coin"), 450);          // v3.0: monety
@@ -789,7 +815,13 @@ function finishRun(cleared) {
   setRun(null); S.dg = R.run.dg; refreshHeader();
   if (S.tab === "rpg") render();
   if (r.empty) infoSheet("Dungeon", "Brak ukończonych etapów - brak XP.");
-  else reward({ xp: r.xp, lines: r.lines, up: r.level_up, head: r.head });
+  else {
+    /* v3.0 Beta 1.8: ekran nagród z zapisanego już wyniku - zapamiętany w pamięci, żeby dało się go otworzyć ponownie
+       (Dungeony → „Ostatnie nagrody”) bez żadnego ponownego losowania i wypłaty */
+    const data = { xp: r.xp, lines: r.lines, up: r.level_up, head: r.head, loot: r.loot, sub: `${r.tname} · czas ${r.time}${r.bonus ? ` · premia za dungeon +${r.bonus} XP` : ""}` };
+    if (r.loot && typeof RPG !== "undefined") RPG.lastReward = data;
+    reward(data);
+  }
 }
 
 /* ---------------- WERSJA BETA: informacja przy nowych funkcjach (stała zasada od v2.2) ----------------

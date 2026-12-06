@@ -381,6 +381,18 @@ CHEST_NAMES = {1: "Skrzynia Pospolita", 2: "Skrzynia Niepospolita", 3: "Skrzynia
                5: "Skrzynia Legendarna", 6: "Skrzynia Elitarna"}
 
 # ------------------------------------------------------------------------------------------------
+#  v3.0 Beta 1.8 - REKOMENDATOR ZESTAWU I BUILDY (specyfikacja wybranych funkcji, rozdz. 3 i 6)
+#  Rekomendator: najpierw zawężenie kandydatów w każdym slocie (RECO_CANDIDATES najlepszych wg wkładu + obecny,
+#  ulubione i najlepsza część każdego zestawu, który da się złożyć z co najmniej 2 części), potem przeszukiwanie
+#  wiązką (RECO_BEAM stanów, różnorodność zestawów) - każdy stan oceniany prawdziwym RI.char_stats (z petem i drzewkiem).
+# ------------------------------------------------------------------------------------------------
+RECO_CANDIDATES = 8
+RECO_BEAM = 30
+RECO_SET_SPREAD = 3                 # maks. stanów wiązki z tym samym układem zestawów (różnorodność)
+BUILDS_MAX = 10                     # zapisanych + planowanych buildów na profil
+BUILD_NAME_MAX, BUILD_NOTE_MAX = 32, 120
+
+# ------------------------------------------------------------------------------------------------
 #  TRYB DEVELOPERSKI (Beta 1.3, prośba użytkownika 03.12.2026) - tylko do testów w becie
 # ------------------------------------------------------------------------------------------------
 DEV_MAX_COUNT = 9999                # sztuk jednego przedmiotu albo surowca na jedno dodanie

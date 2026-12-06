@@ -23,6 +23,7 @@ import fitrpg_przekaz as PX
 import fitrpg_qrkod as QK
 import fitrpg_rpg_balans as RB
 import fitrpg_rpg_blacksmith as RK
+import fitrpg_rpg_builds as RBD
 import fitrpg_rpg_chests as RC
 import fitrpg_rpg_dev as RD
 import fitrpg_rpg_duel as RV
@@ -157,12 +158,61 @@ def _progress():
     lines += [[t, c] for t, c in ql]
     r = RS.ensure(d)
     before = RP.levels_snapshot(RS.state(r))   # v3.0 Beta 1.4: poziomy petów przed nagrodami (awans w oknie nagrody)
+    disc0 = set(RS.state(r)["discovered"])     # v3.0 Beta 1.8: odkrycia przed nagrodą (ekran nagród: „nowe w Kolekcji”)
     new = RE.sync_rewards(d)      # v3.0: nagrody RPG za nowe wpisy (XP i dotychczasowe nagrody bez zmian)
-    lines += _rpg_lines(new)
+    rl = _rpg_lines(new)
+    lines += rl
     lines += RP.reward_lines(r, new, before)
+    _LAST.update(new=new, disc0=disc0, rl=rl)
     if lines or new:
         S["store"].save()
     return lines, qxp
+
+
+_LAST = {"new": [], "disc0": set(), "rl": []}            # Beta 1.8: nagrody ostatniej operacji (tylko w pamięci)
+
+
+def _loot_view(new, disc0):
+    """Beta 1.8 (rozdz. 9): łup z JUŻ ZAPISANYCH nagród - wyposażenie (z oznaczeniem nowości w Kolekcji, listy
+    poszukiwanych i planowanych buildów), surowce wg rodzaju i jakości (z najbliższą jakością do wytworzenia u kowala),
+    rzeczy specjalne, jajka z postępem. Nic nie losuje i nic nie wypłaca."""
+    r = _rpg()
+    st = RS.state(r)
+    slot_of = {iid: s for s, iid in st["equipment"].items()}
+    m = RE.merge_events(new)
+    disc_defs = {d for d, _ in disc0}
+    items, eggs = [], []
+    for x in m["items"]:
+        it = st["items"].get(x["iid"])
+        if not it:
+            continue
+        e = _inv_entry_item(it, slot_of)
+        if it.get("egg"):
+            eggs.append(e)
+            continue
+        e.update(new_def=it["def"] not in disc_defs, new_q=(it["def"], int(it["q"])) not in disc0, wish=bool(x.get("wish")),
+                 builds=RBD.plan_matches(r, it["def"]), rows=_ench_rows(it.get("ench")), can_equip=bool(RI.slots_for(RI.DEFS[it["def"]])))
+        items.append(e)
+    mats, special = [], []
+    for x in m["mats"]:
+        d = RI.DEFS[x["def"]]
+        row = dict(def_id=x["def"], name=d["name"], n=x["n"], gear=bool(x.get("gear")), new=(x["def"], int(x["q"])) not in disc0,
+                   **_qinfo(x["q"]))
+        if d["category"] == "material" and x["def"] != "mat_URANIT":
+            row["smith"] = RI.canon(x["def"])            # „Pokaż w Kowalu”: jakość docelowa o jeden wyżej
+            row["smith_q"] = int(x["q"]) + 1 if int(x["q"]) < max(RB.QUALITIES) else 0
+            mats.append(row)
+        else:
+            special.append(row)
+    mats.sort(key=lambda e: (not e["gear"], -e["q"], e["name"]))
+    hatch = []
+    for ev in new:
+        for h in ev.get("hatch") or []:
+            egg = st["items"].get(h["egg"])
+            if egg and egg.get("egg") and not egg.get("hatched"):
+                hatch.append(dict(name=RI.DEFS[egg["def"]]["name"], q=int(egg["q"]), n=h["n"], progress=round(egg.get("eggProgress", 0), 1),
+                                  target=egg["egg"]["target"], ready=RP.egg_ready(egg), key=egg["iid"]))
+    return dict(coins=m["coins"], crystals=m["crystals"], items=items, eggs=eggs, mats=mats, special=special, hatch=hatch)
 
 
 def _rpg_lines(new):
@@ -821,15 +871,31 @@ def ex_stats(ex_id):
 _DG = {"key": None, "est": {}}
 
 
-def _dg_est(dg):
-    """Szacowane XP etapów (pamięć podręczna do zmiany danych - jak na komputerze po odświeżeniu)."""
+def _dg_cache():
     d = _d()
     key = (len(d["history"]), round(d["total_xp"], 3), json.dumps(d["profile"], sort_keys=True))
     if key != _DG["key"]:
         _DG.update(key=key, est={})
-    if dg["id"] not in _DG["est"]:
-        _DG["est"][dg["id"]] = C.dg_max_base(d, _en(), dg)
-    return _DG["est"][dg["id"]]
+    return _DG["est"]
+
+
+def _dg_est(dg):
+    """Szacowane XP etapów (pamięć podręczna do zmiany danych - jak na komputerze po odświeżeniu)."""
+    est = _dg_cache()
+    if dg["id"] not in est:
+        est[dg["id"]] = C.dg_max_base(_d(), _en(), dg)
+    return est[dg["id"]]
+
+
+def dungeons_warm(n=1):
+    """v3.0 Beta 1.8: szacunki XP dungeonów liczone zawczasu, po kilka naraz, w wolnych chwilach (app.js: dgWarm) -
+    po zapisie treningu lista Dungeonów otwiera się od razu, bez liczenia 102 szacunków przy wejściu. Te same wartości
+    co dotąd (ten sam klucz pamięci), tylko wcześniej. Zwraca, ile zostało."""
+    est = _dg_cache()
+    todo = [dg for dg in C.DUNGEONS if dg["id"] not in est]
+    for dg in todo[:max(0, int(n))]:
+        _dg_est(dg)
+    return _j(dict(left=max(0, len(todo) - int(n))))
 
 
 def dungeons():
@@ -914,7 +980,12 @@ def dungeon_finish(run_json, cleared):
     dg = C.DUNGEON_BY_ID[run["dg"]]
     elapsed = time.time() - float(run["start"])
     lines, bonus = C.dungeon_finish(_en(), run, bool(cleared), elapsed)
+    _LAST.update(new=[], disc0=set(), rl=[])
     pl, pxp = _progress()
+    loot = _loot_view(_LAST["new"], _LAST["disc0"]) if _LAST["new"] else None   # Beta 1.8: rozbudowany ekran nagród
+    if loot:
+        rl = {id(x) for x in _LAST["rl"]}
+        pl = [x for x in pl if id(x) not in rl]           # łup RPG pokazuje ekran nagród (bez zdublowanych linii)
     lines += pl
     S["store"].save()
     lvl1 = C.level_info(d["total_xp"])[0]
@@ -923,7 +994,9 @@ def dungeon_finish(run_json, cleared):
         title, color = C.title_for(lvl1)
         up = dict(text=f"AWANS NA POZIOM {lvl1}!", title=title, color=color)
     return _j(dict(ok=True, empty=run["done"] == 0, xp=round(run["total"] + bonus + pxp), lines=lines, level_up=up,
-                   head=("Dungeon ukończony!" if cleared else "Dungeon przerwany") + f" · {dg['name']}"))
+                   head=("Dungeon ukończony!" if cleared else "Dungeon przerwany") + f" · {dg['name']}",
+                   tier=dg["tier"], tname=C.TIER_NAMES[dg["tier"]], time=C.fmt_time(elapsed), bonus=round(bonus),
+                   loot=loot))
 
 
 # --------------------------------------------------------------------------------------
@@ -1296,8 +1369,15 @@ def _inv_entry_item(it, slot_of):
         e["dev"] = True
     if d.get("legacy"):                                  # v3.0 Beta 1.6: archiwalne wyposażenie (nie wypada już z łupu)
         e["legacy"] = True
-    if it["iid"] == ((_d().get("rpg") or {}).get("target") or {}).get("iid"):
+    r = _d().get("rpg") or {}
+    if it["iid"] == (r.get("target") or {}).get("iid"):
         e["target"] = True                               # v3.0 Beta 1.6: cel ulepszania
+    m = (r.get("itemMeta") or {}).get(it["iid"])         # v3.0 Beta 1.8: ulubiony / zablokowany
+    if m:
+        if m.get("f"):
+            e["fav"] = True
+        if m.get("l"):
+            e["lock"] = True
     return e
 
 
@@ -1339,29 +1419,105 @@ def _list_all(kind):
 
     def build():
         st = RS.state(r)
-        rows = _smith_items(r, st) if kind == "smith" else _inventory(st)
+        if kind == "ench":                               # Beta 1.8: zaklinacz - wyposażenie z zaklęciami
+            slot_of = {iid: s for s, iid in st["equipment"].items()}
+            rows = [_ench_entry(it, slot_of) for it in RS.owned_items(st).values()
+                    if not it.get("scroll") and RI.enchantable(RI.DEFS[it["def"]])]
+            rows.sort(key=lambda e: (not e["equipped"], -e["q"], -e["ench"], e["name"]))
+        else:
+            rows = _smith_items(r, st) if kind == "smith" else _inventory(st)
         if kind == "sell":
             rows = [e for e in rows if not e.get("nosell")]
-        for e in rows:
-            e["_s"] = _norm(e["name"])
+        for e in rows:                                   # Beta 1.8: szukanie po nazwie i typie (miecz, hełm, pierścień…)
+            e["_s"] = _norm(e["name"] + " " + _def_head(RI.DEFS[e["def_id"]]))
         return rows
     return _memo(("list", kind, RS.version(r)), build)
 
 
+_EQUIP_CATS = ("weapon", "armor", "offhand", "jewelry")
+_SORTS = {                                               # Beta 1.8: sortowanie list (Handlarz i inne)
+    "name": lambda e: (e["_s"], -e["q"]), "q": lambda e: (-e["q"], e["_s"]),
+    "value_desc": lambda e: (-e.get("value", 0), e["_s"]), "value_asc": lambda e: (e.get("value", 0), e["_s"]),
+    "n": lambda e: (-(e.get("n") or 1), e["_s"]),
+}
+
+
+def _keep(e, cat, slot, flt):
+    if slot:
+        if slot not in (e.get("fits") or []):
+            return False
+    elif cat == "fav":                                   # Beta 1.8: ulubione
+        if not e.get("fav"):
+            return False
+    elif cat == "equip":                                 # Beta 1.8: całe wyposażenie (filtr Handlarza)
+        if e["cat"] not in _EQUIP_CATS:
+            return False
+    elif cat and e["cat"] != cat:
+        return False
+    if flt == "ready":                                   # Beta 1.8: filtry Kowala
+        return bool(e.get("can"))
+    if flt == "eq":
+        return bool(e.get("equipped"))
+    if flt == "uneq":
+        return not e.get("equipped")
+    return True
+
+
 def rpg_list(kind, query_json="", offset=0, limit=60):
-    """Beta 1.7: lista porcjami (wirtualizacja w rpg.js) - filtr {cat, slot, text}, wynik {total, offset, rows}.
-    Filtrowanie i wyszukiwanie po stronie Pythona na zapamiętanej liście; do JavaScriptu trafia tylko widoczny fragment."""
+    """Beta 1.7: lista porcjami (wirtualizacja w rpg.js) - filtr {cat, slot, text, f, sort}, wynik {total, offset,
+    rows}. Filtrowanie, wyszukiwanie i sortowanie po stronie Pythona na zapamiętanej liście; do JavaScriptu trafia
+    tylko widoczny fragment. Beta 1.8: cat "fav" (ulubione) i "equip" (wyposażenie), f = ready / eq / uneq (Kowal),
+    sort = name / q / value_desc / value_asc / n; filtr "keys" - tylko te klucze (podsumowanie zaznaczenia)."""
     q = json.loads(query_json or "{}")
     r = _rpg()
     rows = _list_all(kind)
     cat, slot, ws = q.get("cat") or "", q.get("slot") or "", tuple(_norm(q.get("text")).split())
-    if cat or slot or ws:
+    flt, sort = q.get("f") or "", q.get("sort") or ""
+    if cat or slot or ws or flt or sort in _SORTS:
         base = rows
-        rows = _memo(("flt", kind, RS.version(r), cat, slot, ws), lambda: [
-            e for e in base if (slot in (e.get("fits") or []) if slot else (not cat or e["cat"] == cat))
-            and all(w in e["_s"] for w in ws)])
+
+        def build():
+            out = [e for e in base if _keep(e, cat, slot, flt) and all(w in e["_s"] for w in ws)]
+            if sort in _SORTS:
+                out.sort(key=_SORTS[sort])
+            return out
+        rows = _memo(("flt", kind, RS.version(r), cat, slot, ws, flt, sort), build)
     o, n = max(0, int(offset or 0)), max(1, min(500, int(limit or 60)))
     return _j(dict(total=len(rows), offset=o, rows=[{k: v for k, v in e.items() if k != "_s"} for e in rows[o:o + n]]))
+
+
+# --------------------------------------------------------------------------------------
+#  v3.0 Beta 1.8 - ULUBIONE / BLOKADA, SPRZEDAŻ ZBIORCZA (specyfikacja wybranych funkcji, rozdz. 4 i 8)
+# --------------------------------------------------------------------------------------
+def rpg_meta_set(iid, field, value):
+    """Gwiazdka (fav) albo kłódka (lock) egzemplarza - bez zdarzenia w dzienniku (mała mapa itemMeta)."""
+    r = _rpg()
+    ok, why = RS.set_meta(r, str(iid), str(field), bool(value))
+    if ok:
+        S["store"].save()
+    return _j(dict(ok=ok, error=why, **RS.meta(r, str(iid))))
+
+
+def rpg_sell_batch_plan(entries_json):
+    """Podsumowanie zaznaczenia (kwota liczy Python) - bez sprzedaży."""
+    ok, res, total = RE.sell_batch_plan(_rpg(), json.loads(entries_json or "[]"))
+    return _j(dict(ok=ok, error=None if ok else res, total=total, n=len(res) if ok else 0))
+
+
+def rpg_sell_batch(entries_json, token):
+    """Sprzedaż zaznaczonych pozycji jednym zdarzeniem - wszystko albo nic (token = podwójne dotknięcie nic nie zmienia)."""
+    r = _rpg()
+    ok, res = RE.sell_batch(r, json.loads(entries_json or "[]"), token)
+    if not ok:
+        return _j(dict(ok=False, error=res))
+    try:
+        S["store"].save()
+    except Exception as e:                              # zapis nieudany - sprzedaż wycofana
+        RK.rollback(r, res["id"])
+        return _j(dict(ok=False, error=f"Nie udało się zapisać danych - sprzedaż anulowana ({e})."))
+    n = len(res["batch"])
+    return _j(dict(ok=True, coins=res["coins"], n=n,
+                   text=f"Sprzedano {n} {RE.plural(n, 'pozycję', 'pozycje', 'pozycji')} za {RE.monet(res['coins'])}."))
 
 
 def rpg_meta():
@@ -1465,6 +1621,11 @@ def _compare(r, iid, slot):
         new.pop("offHand", None)
     cs, tree = _char(r)                                  # Beta 1.7: obecne statystyki z pamięci podręcznej
     a, b = cs["final"], RI.char_stats(new, RP.stat_pet(st), tree)["final"]     # z petem i drzewkiem po obu stronach
+    return _delta_rows(a, b)
+
+
+def _delta_rows(a, b):
+    """Różnice statystyk końcowych a -> b (porównanie przy zakładaniu, rekomendator, buildy)."""
     rows = []
     for k, lab, kind in (("dps", "DPS", "n"), ("hp", "Punkty życia", "n"), ("armor", "Pancerz", "n"), ("aps", "Szybkość ataku", "a"),
                          ("crit", "Szansa krytyczna", "p"), ("critDmg", "Obrażenia krytyczne", "p"), ("dodge", "Unik", "p"),
@@ -1525,7 +1686,8 @@ def rpg_item(key):
                    egg=_inv_entry_item(it, slot_of).get("egg"), equipable=bool(allowed),
                    enchantable=RI.enchantable(d), scroll=_scroll_info(it), legacy=bool(d.get("legacy")),
                    is_target=key == (r.get("target") or {}).get("iid"), wish=d["id"] in RE.wish_ids(r),
-                   can_wish=RI.is_equipment(d) and bool(d.get("active")), **_qinfo(it["q"])))
+                   can_wish=RI.is_equipment(d) and bool(d.get("active")), meta=RS.meta(r, key),       # Beta 1.8
+                   builds=RBD.plan_matches(r, d["id"]), **_qinfo(it["q"])))
 
 
 # --------------------------------------------------------------------------------------
@@ -1566,6 +1728,165 @@ def rpg_hunt():
                       missing=[f"{RI.DEFS[x['def_id']]['name']} ×{x['need'] - x['have']} ({RB.QUALITY_NAMES[x['q']]})"
                                for x in plan.get("lines", []) if not x["ok"]], **_qinfo(it["q"]))
     return _j(dict(wish=wish, max=ws["max"], hint=ws["hint"], target=target))
+
+
+# --------------------------------------------------------------------------------------
+#  v3.0 Beta 1.8 - REKOMENDATOR ZESTAWU I BUILDY (specyfikacja wybranych funkcji, rozdz. 3 i 6). Logika: fitrpg_rpg_builds
+# --------------------------------------------------------------------------------------
+def _pet_tree(r):
+    return RP.stat_pet(RS.state(r)), _char(r)[1]
+
+
+def _slot_item(st, iid, slot_of):
+    it = st["items"].get(iid) if iid else None
+    return _inv_entry_item(it, slot_of) if it else None
+
+
+def _set_counts(st, slots):
+    c = {}
+    for s in RB.ARMOR_SLOTS:
+        it = st["items"].get(slots.get(s)) if slots.get(s) else None
+        sid = RI.DEFS[it["def"]].get("set") if it else None
+        if sid:
+            c[sid] = c.get(sid, 0) + 1
+    return c
+
+
+def rpg_reco(mode="cp"):
+    """„Znajdź najlepszy zestaw” - tylko po kliknięciu; wynik zapamiętany do zmiany danych (wersja stanu, historia
+    - drzewko, tryb). Zwraca obecną i rekomendowaną Moc bojową, zmienione sloty, różnice statystyk i krótkie powody.
+    Nic nie zakłada."""
+    r = _rpg()
+    mode = mode if mode in RBD.MODES else "cp"
+
+    def build():
+        pet, tree = _pet_tree(r)
+        return RBD.recommend(r, mode, pet, tree)
+    res = _memo(("reco", RS.version(r), _hist_ver(), mode), build)
+    st = RS.state(r)
+    slot_of = {iid: s for s, iid in st["equipment"].items()}
+    a, b = res["cur"]["cs"]["final"], res["best"]["cs"]["final"]
+    changes = []
+    for s, old, new in res["changes"]:
+        changes.append(dict(slot=s, slot_name=RB.SLOT_NAMES[s], old=_slot_item(st, old, slot_of),
+                            new=_slot_item(st, new, slot_of), locked=bool(new and RS.is_locked(r, new))))
+    why = []
+    ca, cb = _set_counts(st, dict(st["equipment"])), _set_counts(st, res["best"]["slots"])
+    for sid, n in cb.items():
+        for k in (5, 4, 2):
+            if n >= k > ca.get(sid, 0):
+                why.append(f"{RI.SETS[sid]['name']}: aktywuje premię {k}/5")
+                break
+    for row in _delta_rows(a, b)[:4]:
+        if row["label"] != "Moc bojowa":
+            why.append(f"{row['label']} {row['text']}")
+    return _j(dict(mode=mode, modes=RBD.MODES, cur_cp=int(round(a["cp"])), best_cp=int(round(b["cp"])),
+                   better=res["best"]["score"] > res["cur"]["score"] + 1e-9, changes=changes, rows=_delta_rows(a, b),
+                   why=why, slots=res["best"]["slots"],
+                   note="Tryb Obrażenia i Przeżywalność porównuje zestawy wewnętrzną oceną (DPS z krytykami / "
+                        "efektywne HP) - to nie są statystyki postaci." if mode != "cp" else ""))
+
+
+def rpg_reco_apply(slots_json):
+    """Założenie zestawu z rekomendacji albo buildu - po potwierdzeniu; egzemplarze sprawdzane jeszcze raz."""
+    r = _rpg()
+    ok, why = RBD.apply_set(r, json.loads(slots_json or "{}"))
+    if ok:
+        S["store"].save()
+    return _j(dict(ok=ok, error=why))
+
+
+def _plan_slot_view(p):
+    if not p:
+        return None
+    d = RI.DEFS[p["def_id"]]
+    path = p.get("path")
+    cost = None
+    if path:
+        cost = dict(mats=[f"{RI.DEFS['mat_' + m]['name']} ×{n} ({RB.QUALITY_NAMES[q]})" for (m, q), n in sorted(path["mats"].items())],
+                    uranit=path["uranit"], coins=path["coins"])
+    return dict(p, name=d["name"], path=None, cost=cost, tq=_qinfo(p["q"]), set=d.get("set"))
+
+
+def rpg_builds():
+    """Ekran Buildy: zapisane (egzemplarze) i planowane (definicje z docelową jakością i poziomem)."""
+    r = _rpg()
+    st = RS.state(r)
+    pet, tree = _pet_tree(r)
+    slot_of = {iid: s for s, iid in st["equipment"].items()}
+    out = []
+    for bid, b in RBD.builds(r):
+        x = dict(id=bid, kind=b.get("kind"), name=b.get("name", ""), note=b.get("note", ""), fav=bool(b.get("fav")))
+        if b.get("kind") == "saved":
+            v = RBD.saved_view(r, b, pet, tree)
+            x.update(cp=int(round(v["cp"])), worn=v["worn"], missing=[RB.SLOT_NAMES[s] for s in v["missing"]],
+                     slots={s: (_slot_item(st, i["iid"], slot_of) if i["ok"] else (dict(missing=True) if i["iid"] else None))
+                            for s, i in v["slots"].items()},
+                     pet=RP.INFO[st["pets"][b["pet"]]["species"]]["name"] if b.get("pet") in st["pets"] else None)
+        else:
+            v = RBD.plan_view(r, b, pet, tree)
+            x.update(cp_est=int(round(v["cp_est"])), slots={s: _plan_slot_view(p) for s, p in v["slots"].items()},
+                     done=sum(1 for p in v["slots"].values() if p and p["done"]),
+                     total=sum(1 for p in v["slots"].values() if p))
+        out.append(x)
+    return _j(dict(builds=out, max=RB.BUILDS_MAX, cur_cp=int(round(_char(r)[0]["final"]["cp"])), slot_names=RB.SLOT_NAMES,
+                   name_max=RB.BUILD_NAME_MAX, note_max=RB.BUILD_NOTE_MAX))
+
+
+def _build_result(ok, res):
+    if ok:
+        S["store"].save()
+    return _j(dict(ok=ok, error=None if ok else res, id=res if ok and isinstance(res, str) else None))
+
+
+def rpg_build_save(name, note="", bid=""):
+    return _build_result(*RBD.save_current(_rpg(), name, note, bid or None))
+
+
+def rpg_build_plan_new(name, note=""):
+    return _build_result(*RBD.new_plan(_rpg(), name, note))
+
+
+def rpg_build_edit(bid, name=None, note=None, fav=None):
+    return _build_result(*RBD.edit(_rpg(), bid, name, note, None if fav is None else bool(fav)))
+
+
+def rpg_build_delete(bid):
+    return _build_result(*RBD.delete(_rpg(), bid))
+
+
+def rpg_build_slot(bid, slot, def_id="", q=1, lvl=0):
+    return _build_result(*RBD.plan_slot(_rpg(), bid, slot, def_id or None, int(q), int(lvl)))
+
+
+def rpg_build_equip(bid, partial=False):
+    """Załóż zapisany build - brak egzemplarza: {ok: False, missing: [...]} (interfejs pyta o założenie dostępnych)."""
+    r = _rpg()
+    ok, res = RBD.equip_saved(r, bid, bool(partial))
+    if not ok and res == "missing":
+        b = (r.get("builds") or {}).get(bid) or {}
+        v = RBD.saved_view(r, b)
+        return _j(dict(ok=False, missing=[RB.SLOT_NAMES[s] for s in v["missing"]]))
+    if ok:
+        S["store"].save()
+    return _j(dict(ok=ok, error=None if ok else res))
+
+
+def rpg_build_defs(slot, text=""):
+    """Wybór definicji do slotu planowanego buildu: aktywne i odkryte archiwalne, wyszukiwanie po nazwie."""
+    r = _rpg()
+    disc = RS.state(r)["discovered"]
+    ws = _norm(text).split()
+    out = []
+    for d in RI.DEFS.values():
+        if not RI.is_equipment(d) or slot not in RI.slots_for(d) or not RS.in_collection(d, disc):
+            continue
+        if ws and not all(w in _norm(d["name"]) for w in ws):
+            continue
+        out.append(dict(def_id=d["id"], name=d["name"], head=_def_head(d), found=any((d["id"], q) in disc for q in d["qualities"]),
+                        legacy=bool(d.get("legacy"))))
+    out.sort(key=lambda x: (not x["found"], x["legacy"], x["name"]))
+    return _j(dict(slot=slot, slot_name=RB.SLOT_NAMES.get(slot, slot), items=out[:200], total=len(out)))
 
 
 def _scroll_info(it):
@@ -1756,6 +2077,8 @@ def rpg_sell(key, n=1, unequip=False):
         ok, res = RE.sell_stack(r, did, int(q), int(n))
     else:
         st = RS.state(r)
+        if RS.is_locked(r, key):                         # Beta 1.8: kłódka - nie zdejmujemy i nie sprzedajemy
+            return _j(dict(ok=False, error=RE.LOCKED))
         if unequip:
             for slot, iid in st["equipment"].items():
                 if iid == key:
@@ -1805,18 +2128,48 @@ def rpg_smith():
     st = RS.state(r)
     items = _list_all("smith")                           # Beta 1.7: lista porcjami (rpg_list("smith")), tu tylko liczba
     stacks, raw = RS.stacks(st, canon=True), RS.stacks(st)   # Beta 1.6: archiwalne liczą się do aktywnego odpowiednika
+    # Beta 1.8 (rozdz. 7): jeden wiersz na rodzaj surowca (32 aktywne - także te, których teraz nie masz), ilości I-VI
+    # razem z archiwalnymi odpowiednikami; jakość docelową wybiera się w karcie (rpg_smith_material_target).
     mats = []
-    for (did, q), n in stacks.items():
-        cost = RI.material_upgrade_cost(did, q)
-        if not cost:
-            continue
+    for did in RI.ACTIVE_MATS:
         d = RI.DEFS[did]
-        can = n >= cost["n"] and stacks.get(RK.URANIT, 0) >= cost["uranit"] and st["coins"] >= cost["coins"]
-        mats.append(dict(key=f"{did}|{q}", def_id=did, name=d["name"], n=n, need=cost["n"], coins=cost["coins"], can=can,
-                         alias=n - raw.get((did, q), 0), to=_qinfo(q + 1), **_qinfo(q)))
-    mats.sort(key=lambda e: (not e["can"], -min(1.0, e["n"] / e["need"]), e["name"], e["q"]))
+        counts = [stacks.get((did, q), 0) for q in RB.QUALITIES]
+        best = max((q + 1 for q in RB.QUALITIES[:-1] if (c := RI.material_upgrade_cost(did, q)) and
+                    stacks.get((did, q), 0) >= c["n"] and st["coins"] >= c["coins"]), default=0)
+        aliases = [RI.DEFS[a]["name"] for a in RI.MAT_ALIASES_OF.get(did, []) if a != did]
+        mats.append(dict(def_id=did, name=d["name"], counts=counts, best=best, total=sum(counts),
+                         alias=sum(stacks.get((did, q), 0) - raw.get((did, q), 0) for q in RB.QUALITIES),
+                         search=_norm(" ".join([d["name"]] + aliases))))
+    mats.sort(key=lambda e: _norm(e["name"]))
     return _j(dict(coins=st["coins"], uranit=stacks.get(RK.URANIT, 0), items_total=len(items), mats=mats,
                    conflicts=_smith_conflicts(r)))
+
+
+def rpg_smith_material_target(def_id, target_q, k=1):
+    """Beta 1.8 (rozdz. 7.3): przemiana surowca wg jakości DOCELOWEJ (II-VI). Wejście = jakość docelowa - 1; koszt i
+    sprawdzenie robi dotychczasowe RK.material_plan (bez zmiany wzorów). Odpowiedź jawnie podaje source_q i target_q."""
+    tq = int(target_q)
+    if tq not in RB.QUALITIES or tq < 2:
+        return _j(dict(ok=False, error="Wybierz jakość docelową od II do VI (jakości I nie da się wytworzyć z niższej)."))
+    sq = tq - 1
+    r = _rpg()
+    p = RK.material_plan(r, str(def_id), sq, int(k))
+    did = p.get("def_id") or str(def_id)
+    d = RI.DEFS.get(did, {})
+    stacks = RS.stacks(RS.state(r), canon=True)
+    return _j(dict(ok="per" in p, error=None if "per" in p else p.get("why"), def_id=did, name=d.get("name", ""),
+                   source_q=sq, target_q=tq, k=p.get("k", 1), kmax=p.get("kmax", 0), per=p.get("per"), can=p["ok"],
+                   why=p.get("why"), lines=_smith_lines(p), coins=p.get("coins", 0), coins_have=RS.state(r)["coins"],
+                   coins_ok=p.get("coins_ok", False), uranit=p.get("uranit", 0),
+                   counts=[stacks.get((did, q), 0) for q in RB.QUALITIES], src=_qinfo(sq), dst=_qinfo(tq)))
+
+
+def rpg_smith_material_target_do(def_id, target_q, k, token):
+    """Wykonanie przemiany wg jakości docelowej - jedno miejsce mapowania target_q -> source_q."""
+    tq = int(target_q)
+    if tq not in RB.QUALITIES or tq < 2:
+        return _j(dict(ok=False, error="Nieprawidłowa jakość docelowa."))
+    return rpg_smith_mat_do(f"{def_id}|{tq - 1}", int(k), token)
 
 
 def rpg_smith_item(iid):
@@ -1924,20 +2277,21 @@ def rpg_ench():
     """Ekran zaklinacza: esencje, monety, wyposażenie (najpierw założone) z zaklęciami, zwoje."""
     r = _rpg()
     st = RS.state(r)
-    slot_of = {iid: s for s, iid in st["equipment"].items()}
-    items, scrolls = [], []
-    for it in RS.owned_items(st).values():
-        d = RI.DEFS[it["def"]]
-        if it.get("scroll"):
-            sc = _inv_entry_item(it, slot_of)
-            _, targets = RN.scroll_targets(r, it["iid"])
-            sc["targets"] = sum(1 for _, why in targets if why is None)
-            scrolls.append(sc)
-        elif RI.enchantable(d):
-            items.append(_ench_entry(it, slot_of))
-    items.sort(key=lambda e: (not e["equipped"], -e["q"], -e["ench"], e["name"]))
-    scrolls.sort(key=lambda e: (-e["q"], e["name"]))
-    return _j(dict(coins=st["coins"], essences=RN.essences(st), items=items, scrolls=scrolls,
+
+    def build_scrolls():                             # Beta 1.8: raz na wersję stanu (zwój sprawdza wszystkie przedmioty)
+        slot_of = {iid: s for s, iid in st["equipment"].items()}
+        out = []
+        for it in RS.owned_items(st).values():
+            if it.get("scroll"):
+                sc = _inv_entry_item(it, slot_of)
+                _, targets = RN.scroll_targets(r, it["iid"])
+                sc["targets"] = sum(1 for _, why in targets if why is None)
+                out.append(sc)
+        out.sort(key=lambda e: (-e["q"], e["name"]))
+        return out
+    scrolls = _memo(("scrolls", RS.version(r)), build_scrolls)
+    # Beta 1.8: wyposażenie porcjami (rpg_list("ench")) - tu tylko liczba
+    return _j(dict(coins=st["coins"], essences=RN.essences(st), items_total=len(_list_all("ench")), scrolls=scrolls,
                    conflicts=_ench_conflicts(r)))
 
 

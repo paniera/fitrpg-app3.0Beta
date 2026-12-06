@@ -616,3 +616,30 @@ button[disabled] { opacity: .45; cursor: not-allowed; }
 html.apause *, html.apause *::before, html.apause *::after { animation-play-state: paused !important; }
 /* tryb „Ograniczone”: bez ciągłych poświat przedmiotów i ruchu petów; animacje zdarzeń (kuźnia, skrzynia) zostają */
 .rpglim .qi, .rpglim .qi::before, .rpglim .qi::after, .rpglim .pet .pg { animation: none !important; }
+/* v3.0 Beta 1.8 - ulubione / kłódka, rekomendator, buildy, kowal, handlarz, ekran nagród */
+.rcell .cfav, .rcell .clock { position: absolute; top: 3px; line-height: 0; z-index: 1; }
+.rcell .cfav { right: 4px; } .rcell .clock { left: 4px; }
+.btns.metab button.on { border-color: var(--gold); color: var(--gold); }
+.rchg { gap: 6px; align-items: center; padding: 3px 0; }
+.rchg .rsl, .bslot .rsl { flex: none; width: 74px; color: var(--muted); font-size: 11px; }
+.qi.tiny { width: 30px; height: 30px; }
+.buildc .bicons { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
+.bmiss { width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; border: 1px dashed var(--red); border-radius: 8px; }
+.bplan .bslot { gap: 6px; align-items: center; padding: 4px 0; border-bottom: 1px solid #20242f; }
+.mcount span { margin-right: 4px; color: var(--qc); } .mcount span.z { color: var(--muted); opacity: .55; }
+.msrow { gap: 8px; margin: 6px 0; } .msrow select { flex: 1; } .msrow button { flex: none; } .msrow button.on { border-color: var(--cyan); color: var(--cyan); }
+.item.vrow.sel { background: #17302a; }
+.selbox { flex: none; width: 22px; height: 22px; border: 2px solid var(--muted); border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; }
+.selbox.on { border-color: #4fd88a; background: #4fd88a; color: #10121a; }
+.selbar { position: sticky; bottom: 70px; z-index: 5; display: flex; gap: 8px; align-items: center; padding: 10px 12px; margin-top: 8px;
+  background: var(--panel); border: 1px solid #4fd88a; border-radius: 14px; box-shadow: 0 6px 18px rgba(0, 0, 0, .45); }
+.selbar[hidden] { display: none; }
+.loot { margin-top: 10px; display: grid; gap: 8px; text-align: left; }
+.loot .lsec { background: #151923; border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; }
+.loot .lcur { gap: 14px; justify-content: center; }
+.loot .lcard { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid #20242f; }
+.loot .lcard:last-child { border-bottom: 0; }
+.loot .ltag { display: inline-block; font-size: 10px; padding: 1px 6px; border-radius: 8px; border: 1px solid currentColor; margin: 2px 4px 0 0; }
+.loot .lbtns { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.loot .lbtns button { padding: 5px 9px; font-size: 12px; } .loot .lbtns button.on { border-color: var(--gold); color: var(--gold); }
+.loot .lmat { gap: 6px; align-items: center; padding: 3px 0; }

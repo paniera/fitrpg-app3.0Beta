@@ -128,6 +128,9 @@ def extract_plan(rpg, iid, idx=0):
     cur = list(it.get("ench") or [])
     if not cur:
         return dict(ok=False, why="Ten przedmiot nie ma zaklęć - nie ma czego wyciągnąć do zwoju.")
+    if R.is_locked(rpg, iid):                            # Beta 1.8: wyciągnięcie niszczy przedmiot - kłódka chroni
+        return dict(ok=False, why="Ten przedmiot jest zablokowany (kłódka) - wyciągnięcie zaklęcia zniszczyłoby go. "
+                                  "Odblokuj go na karcie przedmiotu, jeśli naprawdę tego chcesz.")
     idx = int(idx)
     if not 0 <= idx < len(cur):
         return dict(ok=False, why="Wybierz zaklęcie do wyciągnięcia.")

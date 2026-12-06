@@ -77,9 +77,51 @@ def ensure(data, now=None):
         data["rpg"] = r = new_rpg(now)
     for k, v in (("events", []), ("equipment", {}), ("cosmetics", dict(B.COSMETIC_DEFAULT, at="")), ("flags", {}),
                  ("merchant", {"lastDate": ""}), ("conflicts", []), ("pet", {"id": None, "at": ""}),
-                 ("wish", {"ids": [], "at": ""}), ("target", {"iid": None, "at": ""})):
+                 ("wish", {"ids": [], "at": ""}), ("target", {"iid": None, "at": ""}),
+                 ("itemMeta", {}), ("builds", {})):           # Beta 1.8: ulubione / blokady, buildy
         r.setdefault(k, copy.deepcopy(v))
     return r
+
+
+# ------------------------------------------------------------------------------------------------
+#  v3.0 Beta 1.8: ULUBIONE I BLOKADA PRZEDMIOTÓW (specyfikacja wybranych funkcji, rozdz. 4)
+#  Mała mapa poza dziennikiem (bez zdarzenia za każde kliknięcie): rpg["itemMeta"][iid] = {"f": 0/1, "fa": czas,
+#  "l": 0/1, "la": czas}. Łączenie danych: osobno każde pole - nowsza zmiana wygrywa (gwiazdka z telefonu nie kasuje
+#  kłódki z drugiego). Ulubiony nic nie blokuje; zablokowanego nie da się sprzedać ani zniszczyć (wyciągnięcie
+#  zaklęcia), ale można go zakładać, ulepszać i zaklinać. Sprawdza to zawsze rdzeń, nie interfejs.
+# ------------------------------------------------------------------------------------------------
+def meta(rpg, iid):
+    m = (rpg.get("itemMeta") or {}).get(iid) or {}
+    return dict(fav=bool(m.get("f")), lock=bool(m.get("l")))
+
+
+def is_locked(rpg, iid):
+    return meta(rpg, iid)["lock"]
+
+
+def set_meta(rpg, iid, field, value, now=None):
+    """field: "fav" albo "lock". Tylko istniejące egzemplarze (bez stosów surowców)."""
+    if field not in ("fav", "lock"):
+        return False, "Nieznana flaga."
+    it = state(rpg)["items"].get(iid)
+    if not it or it["state"] not in ("inventory", "equipped"):
+        return False, "Nie masz tego przedmiotu."
+    k = "f" if field == "fav" else "l"
+    m = rpg.setdefault("itemMeta", {}).setdefault(iid, {})
+    m[k], m[k + "a"] = 1 if value else 0, now or now_iso()
+    touch(rpg)
+    return True, None
+
+
+def _merge_meta(lm, rm):
+    """Łączenie itemMeta: per egzemplarz i per pole, nowszy czas wygrywa."""
+    out = copy.deepcopy(rm or {})
+    for iid, m in (lm or {}).items():
+        o = out.setdefault(iid, {})
+        for k in ("f", "l"):
+            if k in m and m.get(k + "a", "") > o.get(k + "a", ""):
+                o[k], o[k + "a"] = m[k], m[k + "a"]
+    return out
 
 
 # ------------------------------------------------------------------------------------------------
@@ -156,6 +198,7 @@ def _rebuild(rpg):
     events = sorted(rpg.get("events", []), key=_ev_key)
     used_iids = {x for e in events if e.get("t") in ("sale", "upgrade", "enchant", "chest", "pet")
                  for x in (e.get("iid"), e.get("scroll"), e.get("egg")) if isinstance(x, str) and x}
+    used_iids |= {x.get("iid") for e in events if e.get("t") == "sale" for x in e.get("batch") or [] if x.get("iid")}
     hatch_need = {}                                      # jajko -> wpisy, które telefon wyklucia uznał za potrzebne
     for e in events:
         if e.get("t") == "pet" and e.get("kind") == "hatch":
@@ -220,6 +263,8 @@ def _rebuild(rpg):
                     ok = True
             elif e.get("stack"):
                 ok = _consume(lots, "stack", e["stack"]["n"], e["id"], def_=e["stack"]["def"], q=int(e["stack"]["q"])) == 0
+            elif e.get("batch"):                         # Beta 1.8: sprzedaż zbiorcza - wszystko albo nic
+                ok = _apply_batch(e, items, lots)
             if ok and e.get("coins"):
                 lots["cn-" + e["id"]] = dict(id="cn-" + e["id"], kind="coin", amt=int(e["coins"]), rem=int(e["coins"]),
                                              src=e["id"], at=e["at"], ord=o, used=[])
@@ -294,6 +339,31 @@ def luck_step(luck, e):
     if int(e.get("tier", 0) or 0) in B.QPITY_TIERS and eq:
         luck["q"] = 0 if any(int(it.get("q", 1)) >= 5 for it in eq) else luck["q"] + 1
     return luck
+
+
+def _apply_batch(e, items, lots):
+    """Sprzedaż zbiorcza (Beta 1.8, rozdz. 8.5): lista egzemplarzy {"iid"} i stosów {"def", "q", "n"} w jednym
+    zdarzeniu. Najpierw sprawdzenie WSZYSTKICH pozycji (egzemplarz w ekwipunku, dość sztuk w stosie, bez powtórzeń),
+    dopiero potem sprzedaż - inaczej nic się nie zmienia (np. coś sprzedano wcześniej na drugim telefonie)."""
+    seen, need = set(), {}
+    for x in e.get("batch") or []:
+        if x.get("iid"):
+            it = items.get(x["iid"])
+            if x["iid"] in seen or not it or it["state"] not in ("inventory", "equipped"):
+                return False
+            seen.add(x["iid"])
+        else:
+            k = (x.get("def"), int(x.get("q", 0) or 0))
+            if k in need or int(x.get("n", 0) or 0) <= 0:
+                return False
+            need[k] = int(x["n"])
+    if any(_avail(lots, "stack", d, q) < n for (d, q), n in need.items()):
+        return False
+    for iid in seen:
+        items[iid]["state"], items[iid]["soldAt"] = "sold", e.get("at", "")
+    for (d, q), n in need.items():
+        _consume(lots, "stack", n, e["id"], def_=d, q=q)
+    return True
 
 
 def _apply_tree(e, lots, debt, tree):
@@ -911,6 +981,18 @@ def reverse_missing(rpg, history_eids, now=None):
 # ------------------------------------------------------------------------------------------------
 #  ŁĄCZENIE DANYCH Z DRUGIEGO URZĄDZENIA (rozdz. 16.9, 22.10)
 # ------------------------------------------------------------------------------------------------
+def _merge_builds(lb, rb):
+    """Łączenie buildów (Beta 1.8): per id buildu, nowszy czas zmiany wygrywa; usunięty build to wpis z "del" (tombstone),
+    więc usunięcie na jednym telefonie nie wraca z drugiego."""
+    out = copy.deepcopy(rb or {})
+    for bid, b in (lb or {}).items():
+        if not isinstance(b, dict):
+            continue
+        if bid not in out or b.get("at", "") > (out[bid] or {}).get("at", ""):
+            out[bid] = copy.deepcopy(b)
+    return out
+
+
 def _ev_pref(e):
     """Kolejność wyboru, gdy oba telefony mają zdarzenie o tym samym id i różnej treści: wcześniejsze, potem treść
     (bez numeru kolejnego - ten jest inny na każdym urządzeniu). Ten sam wynik na obu telefonach."""
@@ -950,6 +1032,8 @@ def merge(local, remote):
         lp, rp = local.get(key) or {}, out.get(key) or {}      # nowsza zmiana wygrywa
         if lp.get("at", "") > rp.get("at", ""):
             out[key] = copy.deepcopy(lp)
+    out["itemMeta"] = _merge_meta(local.get("itemMeta"), out.get("itemMeta"))     # Beta 1.8: per pole
+    out["builds"] = _merge_builds(local.get("builds"), out.get("builds"))          # Beta 1.8: per build (z usunięciami)
     out["flags"] = {**(local.get("flags") or {}), **{k: v for k, v in (out.get("flags") or {}).items() if v}}
     lm, rm = local.get("merchant") or {}, out["merchant"]
     if lm.get("day", "") > rm.get("day", ""):           # Beta 1.6: zapamiętane oferty dnia - nowszy dzień wygrywa
