@@ -5,7 +5,7 @@
    (animowany kod QR - fitrpg_przekaz.py, odczyt aparatem: BarcodeDetector albo jsqr.js). Trwający dungeon jest
    zapamiętany osobno (można go dokończyć po zamknięciu aplikacji). */
 "use strict";
-const APP_VERSION = "3.0-beta-1.6-mobile-20261206-6d51b50b";            // podmieniane przez zbuduj_mobile.py
+const APP_VERSION = "3.0-beta-1.7-mobile-20261206-68fc8501";            // podmieniane przez zbuduj_mobile.py
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/";
 const PY_FILES = ["fitrpg_core.py", "fitrpg_sync.py", "fitrpg_qrkod.py", "fitrpg_przekaz.py", "fitrpg_rpg_balans.py",
                   "fitrpg_rpg_katalog.py", "fitrpg_rpg_items.py", "fitrpg_rpg_grafika.py", "fitrpg_rpg_storage.py",
@@ -347,7 +347,16 @@ function render() {
   document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === S.tab));
   ({ train: renderTrain, quests: renderQuests, rpg: renderRPG, history: renderHistory, more: renderMore })[S.tab]();
   const view = [S.tab, S.sub, S.ex, S.dg, S.tab === "history" ? S.hview : "", S.tab === "rpg" ? S.rsub : ""].join("/");   // v2.3: łagodne wejście nowego ekranu
-  if (view !== S.view) { S.view = view; const m = main(); m.classList.remove("enter"); void m.offsetWidth; m.classList.add("enter"); }
+  /* v3.0 Beta 1.7: klasa animacji wejścia jest JEDNORAZOWA - zdejmowana po zakończeniu animacji (najpóźniej po 450 ms).
+     Wcześniej zostawała na <main> na stałe, więc każde przerysowanie tej samej strony (filtr, założenie przedmiotu,
+     zakup) odtwarzało animację wejścia - ekran „przeładowywał się”. */
+  if (view !== S.view) {
+    S.view = view;
+    const m = main();
+    clearTimeout(S.enterT);
+    m.classList.remove("enter"); void m.offsetWidth; m.classList.add("enter");
+    S.enterT = setTimeout(() => m.classList.remove("enter"), 450);
+  }
 }
 
 /* ---------------- TRENING: lista ---------------- */
@@ -993,7 +1002,8 @@ function renderSound() {
     <div class="btns"><button id="tsw">Próbka odliczania</button></div></div>
   <div class="card"><h3>${ic("sparkle", 18)}EFEKTY</h3>
     ${toggle("anim", "Animacje i efekty", "cząsteczki przy nowych odznakach, rekordach i awansie, połysk medali, płynne przejścia", c.anim)}
-    ${toggle("rpgAnim", "Animacje RPG", "blask przedmiotów legendarnych i elitarnych, połysk zaklętych przedmiotów (postać jest zawsze nieruchoma)", c.rpgAnim)}</div>
+    <div class="setrow"><div class="row"><span class="grow"><b>Animacje RPG</b><span class="muted small">Pełne - wszystkie efekty; Ograniczone - bez ciągłego blasku przedmiotów i ruchu petów; Wydajność - bez animacji ciągłych, kuźnia i skrzynie od razu z wynikiem (postać jest zawsze nieruchoma)</span></span></div>
+      <div class="seg" id="rpgmode">${[["full", "Pełne"], ["limited", "Ograniczone"], ["perf", "Wydajność"]].map(([k, l]) => `<button data-rm="${k}" class="${FX.rpgMode() === k ? "on" : ""}">${l}</button>`).join("")}</div></div></div>
   <div class="muted small" style="padding:4px 6px">${IS_IOS ? "iPhone: przełącznik wyciszenia z boku telefonu wycisza dźwięki aplikacji. Safari nie obsługuje wibracji." : "Ustawienia dotyczą tego telefonu i wszystkich profili."}</div>`;
   bindBack();
   main().querySelectorAll("input[type=range]").forEach(r => {
@@ -1004,6 +1014,11 @@ function renderSound() {
     FX.set(b.dataset.k, b.checked);
     if (b.checked && b.dataset.k !== "anim") FX.vibrate(60, b.dataset.k === "swVib");
   }));
+  $("#rpgmode").onclick = e => {                      // v3.0 Beta 1.7: tryb animacji RPG
+    const b = e.target.closest("[data-rm]"); if (!b) return;
+    FX.set("rpgMode", b.dataset.rm);
+    $("#rpgmode").querySelectorAll("[data-rm]").forEach(x => x.classList.toggle("on", x === b));
+  };
   $("#tvol").onclick = () => { FX.play("record"); FX.vibrate([40, 40, 90]); FX.burst("record", { y: innerHeight * .3 }); };
   $("#tsw").onclick = () => { [0, 1, 2].forEach(i => setTimeout(() => { FX.play("swCount"); FX.vibrate(40, true); }, i * 1000)); setTimeout(() => { FX.play("swGo"); FX.vibrate(200, true); }, 3000); };
 }

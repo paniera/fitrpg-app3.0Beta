@@ -601,3 +601,18 @@ button[disabled] { opacity: .45; cursor: not-allowed; }
 .hwish .rcell .nm { font-size: 11px; }
 .ccell .cwish { position: absolute; top: 4px; right: 8px; line-height: 0; }
 .eqm.tgt { background: #5a4a12; color: #ffd056; }.eqm.arch { color: var(--muted); }
+
+/* v3.0 Beta 1.7 - wydajność: wiersze i kafelki list wirtualizowanych (stała wysokość, pozycja absolutna) */
+.vc { position: absolute; padding: 4px; box-sizing: border-box; }
+.vc > .rcell { width: 100%; height: 100%; overflow: hidden; justify-content: flex-start; box-sizing: border-box; }
+.vc > .rcell .nm { max-height: 4.6em; overflow: hidden; }                /* do 4 linii nazwy (jak w Kolekcji) */
+.list.vlist { position: relative; }
+.list.vlist .vin { position: relative; }
+.item.vrow { position: absolute; left: 0; box-sizing: border-box; overflow: hidden; border-bottom: 1px solid #20242f; background: transparent; }
+.item.vrow.odd { background: #1a1d27; }
+.item.vrow .nm b, .item.vrow .nm .blk { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* animacje cykliczne wstrzymane poza ekranem (IntersectionObserver) i gdy aplikacja jest w tle */
+.offs, .offs::before, .offs::after, .offs * { animation-play-state: paused !important; }
+html.apause *, html.apause *::before, html.apause *::after { animation-play-state: paused !important; }
+/* tryb „Ograniczone”: bez ciągłych poświat przedmiotów i ruchu petów; animacje zdarzeń (kuźnia, skrzynia) zostają */
+.rpglim .qi, .rpglim .qi::before, .rpglim .qi::after, .rpglim .pet .pg { animation: none !important; }

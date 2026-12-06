@@ -94,16 +94,30 @@ def _ev_key(e):
     return (e.get("at", ""), int(e.get("n", 0) or 0))
 
 
-def state(rpg):
-    """Stan z dziennika: egzemplarze, partie, saldo, odkrycia, blokady. Wynik zapamiętany do kolejnej zmiany."""
+CACHE_PROFILES = 3          # v3.0 Beta 1.7: stan zapamiętany dla maks. 3 profili (LRU, tylko w pamięci RAM)
+
+
+def version(rpg):
+    """Wersja stanu RPG (Beta 1.7): zmienia się przy każdym nowym zdarzeniu i każdej zmianie poza dziennikiem
+    (touch: wyposażenie, cel, lista poszukiwanych, pet, handlarz, łączenie danych). Klucz pamięci podręcznych - ulotny,
+    nie trafia do zapisu."""
     ev = rpg.get("events", [])
-    key = (id(rpg), len(ev), ev[-1]["id"] if ev else "", _REV.get(id(rpg), 0))
+    return (id(rpg), rpg.get("uid", ""), len(ev), ev[-1]["id"] if ev else "", _REV.get(id(rpg), 0))
+
+
+def state(rpg):
+    """Stan z dziennika: egzemplarze, partie, saldo, odkrycia, blokady. Wynik zapamiętany do kolejnej zmiany
+    (Beta 1.7: dla kilku profili naraz; wpis trzyma obiekt profilu, więc jego id nie może zostać użyte ponownie)."""
+    key = version(rpg)
     c = _CACHE.get(id(rpg))
     if c and c[0] == key:
+        _CACHE[id(rpg)] = _CACHE.pop(id(rpg))            # ostatnio używany na koniec (LRU)
         return c[1]
     st = _rebuild(rpg)
-    _CACHE.clear()
-    _CACHE[id(rpg)] = (key, st)
+    _CACHE.pop(id(rpg), None)
+    while len(_CACHE) >= CACHE_PROFILES:
+        _CACHE.pop(next(iter(_CACHE)))
+    _CACHE[id(rpg)] = (key, st, rpg)
     return st
 
 

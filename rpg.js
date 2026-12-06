@@ -17,19 +17,125 @@ const monetW = n => plW(n, "moneta", "monety", "monet");
 const monet = n => `${n} ${monetW(n)}`;
 
 /* ---------------- ikony przedmiotów (low-poly, ramka jakości) ---------------- */
+/* v3.0 Beta 1.7: ikony ładowane leniwie - bez generowania całego katalogu przy wejściu do RPG. rpgIcons(ids) pobiera
+   brakujące ikony jednym wywołaniem (bez powtórzeń); ikona, której nie ma jeszcze w pamięci, rysuje się pusta z
+   data-icd i jest dociągana zbiorczo zaraz po wstawieniu kodu strony (mikrozadanie + następna klatka) - odświeżany
+   jest wtedy tylko jej własny rysunek. Geometria jest tylko w pamięci JavaScriptu (RPG.icons), nie w danych profilu. */
 function rpgIcons(ids) {
   const miss = [...new Set(ids)].filter(i => i && !RPG.icons[i]);
-  if (miss.length) Object.assign(RPG.icons, call("rpg_icons", JSON.stringify(miss)));
+  if (!miss.length) return;
+  let got = {};
+  try { got = call("rpg_icons", JSON.stringify(miss)); } catch (e) { /* błąd - ikony zostaną puste */ }
+  miss.forEach(i => { RPG.icons[i] = got[i] || []; });  // nieznana / błędna ikona: pusta, bez ponawiania
+}
+const ICQ = { ids: new Set(), on: false };
+function icFlush() {
+  ICQ.on = false;
+  const els = document.querySelectorAll("svg[data-icd]");
+  rpgIcons([...ICQ.ids, ...[...els].map(s => s.dataset.icd)]);
+  ICQ.ids.clear();
+  els.forEach(s => { const g = RPG.icons[s.dataset.icd]; if (g) { s.innerHTML = lowPoly(g); s.removeAttribute("data-icd"); } });
+}
+function icQueue(def) {
+  ICQ.ids.add(def);
+  if (ICQ.on) return;
+  ICQ.on = true;
+  queueMicrotask(icFlush);
+  requestAnimationFrame(() => { if (document.querySelector("svg[data-icd]")) icFlush(); });
 }
 function itemIcon(def, q, o = {}) {
   const qc = (S.rq || {})[q] || "#9aa1ad";
   /* v3.0 Beta 1.3: zaklęte przedmioty świecą mocniej - tym silniej, im więcej zaklęć (e1-e3) */
   const en = o.ench === true ? 1 : Math.min(3, o.ench | 0);
+  const g = RPG.icons[def];
+  if (!g && def) icQueue(def);
   return `<span class="qi q${q}${o.gray ? " gray" : ""}${en && !o.gray ? ` ench e${en}` : ""}${o.cls ? " " + o.cls : ""}" style="--qc:${qc}">
-    <svg viewBox="0 0 64 64" aria-hidden="true">${lowPoly(RPG.icons[def] || [])}</svg>
+    <svg viewBox="0 0 64 64" aria-hidden="true"${g ? "" : ` data-icd="${esc(def)}"`}>${g ? lowPoly(g) : ""}</svg>
     ${o.nosym ? "" : `<b class="qs">${["", "I", "II", "III", "IV", "V", "VI"][q] || ""}</b>`}
     ${o.lvl ? `<i class="ql">+${o.lvl}</i>` : ""}${o.n > 1 ? `<i class="qn">×${o.n}</i>` : ""}${o.lock ? `<i class="qlock">${ic("lock", 13)}</i>` : ""}</span>`;
 }
+/* ---------------- v3.0 Beta 1.7: WSPÓLNA WIRTUALIZACJA LIST (wzorzec z Kolekcji) ----------------
+   W DOM są tylko wiersze widoczne na ekranie + 2 wiersze zapasu, rysowanie najwyżej raz na klatkę. Jeden odbiornik
+   przewijania i zmiany rozmiaru dla wszystkich list (lista znika z rejestru, gdy jej pojemnik zniknie z dokumentu).
+   Źródło danych: vArr(tablica) albo vPy(rodzaj, filtr) - porcje po 120 pozycji z Pythona (rpg_list), więc przy 3000
+   przedmiotów do JavaScriptu trafia tylko widoczny fragment, a filtr i wyszukiwanie liczy Python. */
+const VL = { lists: new Set(), raf: 0 };
+function vlTick() {
+  VL.raf = 0;
+  for (const l of [...VL.lists]) { if (!document.body.contains(l.box)) VL.lists.delete(l); else l.draw(); }
+}
+function vlSchedule() {                                 // najwyżej raz na klatkę; zapasowo po 120 ms (gdy klatki stoją)
+  if (VL.raf) return;
+  VL.raf = 1;
+  const go = () => { if (VL.raf) vlTick(); };
+  requestAnimationFrame(go); setTimeout(go, 120);
+}
+window.addEventListener("scroll", vlSchedule, { passive: true });
+window.addEventListener("resize", () => { VL.lists.forEach(l => (l.last = "")); vlSchedule(); }, { passive: true });
+function vArr(arr) {
+  return { total: arr.length, get: (a, b) => arr.slice(a, b), find: k => arr.find(x => (x.key || x.id) === k) };
+}
+function vPy(kind, q) {
+  const qs = JSON.stringify(q || {}), PAGE = 120, pages = {}, byKey = new Map();
+  const load = p => pages[p] || (pages[p] = call("rpg_list", kind, qs, p * PAGE, PAGE), pages[p].rows.forEach(r => byKey.set(r.key, r)), pages[p]);
+  const total = load(0).total;
+  return {
+    total,
+    get(a, b) {
+      const p0 = Math.floor(a / PAGE), out = [];
+      for (let p = p0; p * PAGE < b; p++) out.push(...load(p).rows);
+      return out.slice(a - p0 * PAGE, b - p0 * PAGE);
+    },
+    find: k => byKey.get(k),
+  };
+}
+/* o: rowH (wysokość wiersza), cols (stała liczba kolumn) albo colW (min. szerokość kolumny), cell(x, i, styl),
+   icons(x) -> id ikony (ładowane razem dla widocznego fragmentu), empty (HTML pustej listy) */
+function vlist(box, o) {
+  box.innerHTML = `<div class="vin"></div>`;
+  const L = { box, inner: box.firstChild, last: "", gen: 0, src: vArr([]) };
+  L.draw = () => {
+    const n = L.src.total, cols = o.cols || Math.max(o.minCols || 3, Math.floor(box.clientWidth / o.colW)), rows = Math.ceil(n / cols);
+    L.inner.style.height = (n ? rows * o.rowH : 0) + "px";
+    const top = -box.getBoundingClientRect().top;
+    const r0 = Math.max(0, Math.floor(top / o.rowH) - 2), r1 = Math.min(rows, Math.ceil((top + innerHeight) / o.rowH) + 2);
+    const key = [cols, r0, r1, n, L.gen].join("/");
+    if (key === L.last) return;
+    L.last = key;
+    if (!n) { L.inner.innerHTML = o.empty || ""; return; }
+    const i0 = r0 * cols, vis = L.src.get(i0, Math.min(n, r1 * cols));
+    if (o.icons) rpgIcons(vis.map(o.icons));
+    L.inner.innerHTML = vis.map((x, k) => {
+      const i = i0 + k;
+      return o.cell(x, i, `top:${Math.floor(i / cols) * o.rowH}px;left:${(i % cols) * (100 / cols)}%;width:${100 / cols}%;height:${o.rowH}px`);
+    }).join("");
+    animWatch(L.inner);
+  };
+  /* nowe dane: reset=true (filtr, wyszukiwanie, sortowanie) - widok wraca na początek listy; false - zostaje (np. po
+     założeniu przedmiotu albo sprzedaży) */
+  L.set = (src, reset) => {
+    L.src = src; L.gen++; L.last = "";
+    const t = box.getBoundingClientRect().top;
+    if (reset && t < 0) window.scrollTo(0, window.scrollY + t - 70);
+    L.draw();
+  };
+  VL.lists.add(L);
+  return L;
+}
+
+/* ---------------- v3.0 Beta 1.7: TRYBY ANIMACJI I PAUZA POZA EKRANEM ----------------
+   Animacje cykliczne (poświata przedmiotów Q5/Q6 i zaklętych, pety) są wstrzymywane, gdy element jest poza ekranem
+   (IntersectionObserver - obserwowane są tylko elementy bieżącej strony) albo aplikacja jest w tle. */
+const AIO = "IntersectionObserver" in window ? new IntersectionObserver(es => es.forEach(e => e.target.classList.toggle("offs", !e.isIntersecting))) : null;
+const AW = new Set();                                   // obserwowane elementy (usuniętych z DOM przestajemy obserwować)
+function animWatch(root) {
+  if (!AIO || document.documentElement.classList.contains("norpganim")) return;
+  AW.forEach(el => { if (!el.isConnected) { AIO.unobserve(el); AW.delete(el); } });
+  (root || main()).querySelectorAll(".qi.q5:not(.gray), .qi.q6:not(.gray), .qi.ench, svg.pet").forEach(el => {
+    if (!AW.has(el)) { AIO.observe(el); AW.add(el); }
+  });
+}
+document.addEventListener("visibilitychange", () => document.documentElement.classList.toggle("apause", document.hidden));
 /* v3.0 Beta 1.0.1: postać i założone wyposażenie bez animacji (statyczny rysunek) */
 function charSvg(layers) {
   return `<svg class="char" viewBox="0 0 160 220" aria-label="Postać">${lowPoly(layers.map(l => [l.p, l.c]))}</svg>`;
@@ -85,7 +191,7 @@ function bindRpgNav() { /* zgodność: obsługa jest stała (rpgNavGo) */ }
 function renderRPG() {
   try {
     if (!S.rq) S.rq = Object.fromEntries(call("rpg_meta").qualities.map(x => [x.q, x.qcolor]));
-    if (!RPG.allIcons) { Object.assign(RPG.icons, call("rpg_icons_all")); RPG.allIcons = true; }   // raz: wszystkie ikony
+    // v3.0 Beta 1.7: bez generowania wszystkich ikon katalogu na wejściu (ok. 0,4 MB) - ikony dociągane leniwie
     const sub = getRun() ? "dungeons" : (S.rsub || "char");
     S.rsub = sub;
     if (sub === "dungeons") {
@@ -98,6 +204,7 @@ function renderRPG() {
     }
     ({ char: renderRpgChar, smith: renderSmith, ench: renderEnch, merchant: renderMerchant, pets: renderPets, tree: renderTree,
        duel: renderDuel, collection: renderCollection })[sub]();
+    animWatch(main());
     rpgFirstEntry(sub);
   } catch (e) {                                       // podstrona się nie narysowała - zakładki nadal działają
     console.error("RPG", e);
@@ -155,60 +262,82 @@ function slotBtn(st, s) {
   if (it) return `<button class="rslot" data-slot="${s}">${itemIcon(it.def_id, it.q, { lvl: it.lvl, ench: it.ench })}<span>${esc(st.slot_names[s])}</span></button>`;
   return `<button class="rslot empty" data-slot="${s}">${itemIcon(SLOT_PH[s], 1, { gray: true, nosym: true, cls: "ph" })}<span>${esc(st.slot_names[s])}</span></button>`;
 }
-function renderRpgChar() {
-  const st = RPG.st = call("rpg_state");
-  rpgIcons([...Object.values(SLOT_PH), ...st.inventory.map(e => e.def_id)]);
-  const f = RPG.inv;
-  main().innerHTML = rpgNav() + `
-  <div class="rtop"><span class="coins">${ic("coin", 20)}<b>${st.coins}</b> ${monetW(st.coins)}</span><button class="ghost crys" id="rcrys" title="Kryształy - skrzynie u handlarza">${ic("crystal", 18)}<b>${st.crystals}</b></button><span class="cp">Moc bojowa <b>${st.cp}</b></span>${devOn() ? `<button class="ghost devbtn" id="rdev" aria-label="Tryb developerski">${ic("dev", 20)}</button>` : ""}</div>
-  ${st.conflicts && st.conflicts.length ? `<div class="card small lockwhy">${ic("lock", 14)}Po połączeniu danych z drugim telefonem: ${esc(st.conflicts.map(c => c.text || ("nagroda wpisu nie mogła zostać cofnięta - " + c.why)).join("; "))}.</div>` : ""}
-  <div class="rchar">
-    <div class="rslots">${RSLOTS_L.map(s => slotBtn(st, s)).join("")}</div>
+/* v3.0 Beta 1.7: ekran Postaci ma stały szkielet - założenie / zdjęcie przedmiotu odświeża tylko górny pasek, sloty,
+   postać i statystyki (charRefresh), filtr i wyszukiwanie - tylko listę ekwipunku (wirtualizowaną, porcjami z
+   Pythona). Nawigacja, wyszukiwarka i filtry nie są tworzone od nowa. Kliknięcia - jeden odbiornik na całym ekranie. */
+const charTop = st => `<span class="coins">${ic("coin", 20)}<b>${st.coins}</b> ${monetW(st.coins)}</span><button class="ghost crys" id="rcrys" title="Kryształy - skrzynie u handlarza">${ic("crystal", 18)}<b>${st.crystals}</b></button><span class="cp">Moc bojowa <b>${st.cp}</b></span>${devOn() ? `<button class="ghost devbtn" id="rdev" aria-label="Tryb developerski">${ic("dev", 20)}</button>` : ""}`;
+const charConf = st => st.conflicts && st.conflicts.length ? `<div class="card small lockwhy">${ic("lock", 14)}Po połączeniu danych z drugim telefonem: ${esc(st.conflicts.map(c => c.text || ("nagroda wpisu nie mogła zostać cofnięta - " + c.why)).join("; "))}.</div>` : "";
+const charFig = st => `<div class="rslots">${RSLOTS_L.map(s => slotBtn(st, s)).join("")}</div>
     <div class="rprev"><button class="rcust" id="rcust" aria-label="Wygląd postaci" title="Wygląd postaci">${ic("brush", 20)}</button>${charSvg(st.character)}
       ${st.pet ? `<button class="rpetfig" id="rpet" style="--qc:${st.pet.qcolor}" aria-label="Pet: ${esc(st.pet.name)}">${petSvg(st.pet.art, "", st.pet.name)}<span class="pnm">${esc(st.pet.name)} · ${st.pet.lvl}</span></button>`
         : `<button class="rpetslot" id="rpet" aria-label="Miejsce na peta">${ic("paw", 20)}${st.eggs_ready ? `<i class="dot"></i>` : ""}</button>`}</div>
-    <div class="rslots">${RSLOTS_R.map(s => slotBtn(st, s)).join("")}</div>
-  </div>
-  <div class="card"><h3>STATYSTYKI BOJOWE</h3>
+    <div class="rslots">${RSLOTS_R.map(s => slotBtn(st, s)).join("")}</div>`;
+const charStats = st => `<h3>STATYSTYKI BOJOWE</h3>
     <div class="muted small">Tylko do walki w RPG - nie wpływają na XP ani na trening.</div>
     <div class="rstats">${st.stats.map(r => `<div class="row small"><span class="grow">${esc(r.label)}</span><b>${esc(r.value)}</b><button class="ghost icbtn rinfo" data-k="${r.key}" data-l="${esc(r.label)}" aria-label="Jak to liczone?">${ic("info", 15)}</button></div>`).join("")}</div>
     ${st.effects.length ? `<div class="small gold" style="margin-top:6px">${st.effects.map(x => `${esc(x.name)} (${esc(x.set)}): ${esc(x.text)}`).join("<br>")}</div>` : ""}
-    <div class="btns"><button id="rsrc">Skąd pochodzą statystyki?</button></div></div>
+    <div class="btns"><button id="rsrc">Skąd pochodzą statystyki?</button></div>`;
+const charChips = st => { const f = RPG.inv; return INV_CATS.map(([k, l]) => `<button class="chip ${f.cat === k && !f.slot ? "on" : ""}" data-ic2="${k}">${l}</button>`).join("") +
+  (f.slot ? `<button class="chip on" id="rislot">${ic("close", 12)}${esc(st.slot_names[f.slot])}</button>` : ""); };
+const invCell = (e, i, pos) => `<div class="vc" style="${pos}"><button class="rcell${e.equipped ? " eq" : ""}" data-key="${esc(e.key)}">${itemIcon(e.def_id, e.q, { lvl: e.lvl, ench: e.ench, n: e.n })}
+      <span class="nm">${esc(e.name)}</span>${e.egg ? (e.egg.ready ? `<span class="eqm ready">gotowe!</span>` : `<span class="pbar thin"><i style="width:${Math.min(100, 100 * e.egg.progress / e.egg.target)}%"></i></span>`) : ""}${e.target ? `<span class="eqm tgt">cel ulepszania</span>` : e.equipped ? `<span class="eqm">założone</span>` : ""}${e.legacy ? `<span class="eqm arch">archiwalny</span>` : ""}</button></div>`;
+function invReload(reset) {
+  const f = RPG.inv;
+  if (RPG.invL) RPG.invL.set(vPy("inv", { cat: f.cat, slot: f.slot, text: f.text }), reset);
+}
+function renderRpgChar() {
+  const st = RPG.st = call("rpg_state"), f = RPG.inv;
+  main().innerHTML = rpgNav() + `
+  <div class="rtop" id="rtop">${charTop(st)}</div><div id="rconf">${charConf(st)}</div>
+  <div class="rchar" id="rfig">${charFig(st)}</div>
+  <div class="card" id="rstatc">${charStats(st)}</div>
   <div class="card" id="rinv"><h3>EKWIPUNEK</h3>
     <input id="riq" type="search" placeholder="Szukaj w ekwipunku…" value="${esc(f.text)}">
-    <div class="chips">${INV_CATS.map(([k, l]) => `<button class="chip ${f.cat === k && !f.slot ? "on" : ""}" data-ic2="${k}">${l}</button>`).join("")}
-      ${f.slot ? `<button class="chip on" id="rislot">${ic("close", 12)}${esc(st.slot_names[f.slot])}</button>` : ""}</div>
-    <div class="rgrid" id="rig"></div></div>`;
-  const fill = () => {
-    const ws = words(f.text);
-    const items = st.inventory.filter(e => (!f.slot ? (!f.cat || e.cat === f.cat) : (e.fits || []).includes(f.slot)) && ws.every(w => norm(e.name).includes(w)));
-    $("#rig").innerHTML = items.map(e => `<button class="rcell${e.equipped ? " eq" : ""}" data-key="${esc(e.key)}">${itemIcon(e.def_id, e.q, { lvl: e.lvl, ench: e.ench, n: e.n })}
-      <span class="nm">${esc(e.name)}</span>${e.egg ? (e.egg.ready ? `<span class="eqm ready">gotowe!</span>` : `<span class="pbar thin"><i style="width:${Math.min(100, 100 * e.egg.progress / e.egg.target)}%"></i></span>`) : ""}${e.target ? `<span class="eqm tgt">cel ulepszania</span>` : e.equipped ? `<span class="eqm">założone</span>` : ""}${e.legacy ? `<span class="eqm arch">archiwalny</span>` : ""}</button>`).join("")
-      || `<div class="muted small" style="padding:8px">${f.slot ? "Nie masz jeszcze przedmiotu do tego miejsca. Zdobywaj łup w dungeonach albo kup go u handlarza." : "Brak przedmiotów. Monety dostajesz za każdy trening, a przedmioty i surowce - za zadania i dungeony."}</div>`;
-  };
-  fill();
-  $("#riq").oninput = e => { f.text = e.target.value; fill(); };
+    <div class="chips" id="richips">${charChips(st)}</div>
+    <div class="vgrid" id="rig"></div></div>`;
+  RPG.invL = vlist($("#rig"), { colW: 88, rowH: 150, cell: invCell, icons: e => e.def_id,
+    empty: `<div class="muted small" style="padding:8px">Brak przedmiotów dla tych filtrów. Monety dostajesz za każdy trening, a przedmioty i surowce - za treningi, zadania i dungeony. Wyposażenie kupisz też u handlarza.</div>` });
+  invReload(false);
+  let t = 0;
+  $("#riq").oninput = e => { f.text = e.target.value; clearTimeout(t); t = setTimeout(() => invReload(true), 120); };
   main().onclick = e => {
+    const st = RPG.st;
     const c = e.target.closest("[data-ic2]");
-    if (c) { f.cat = c.dataset.ic2; f.slot = ""; return renderRpgChar(); }
-    if (e.target.closest("#rislot")) { f.slot = ""; return renderRpgChar(); }
+    if (c) { f.cat = c.dataset.ic2; f.slot = ""; $("#richips").innerHTML = charChips(st); return invReload(true); }
+    if (e.target.closest("#rislot")) { f.slot = ""; $("#richips").innerHTML = charChips(st); return invReload(true); }
     const sl = e.target.closest("[data-slot]");
     if (sl) {
       const s = sl.dataset.slot, it = st.slots[s];
       if (s === "offHand" && st.lock2h) return infoSheet("Lewa ręka", "Zajęte przez broń dwuręczną. Zdejmij broń dwuręczną z prawej ręki, aby założyć tarczę, katalizator albo drugą broń jednoręczną.");
       if (it) return itemSheet(it.key);
-      f.slot = s; f.cat = ""; renderRpgChar(); $("#rinv").scrollIntoView({ behavior: "smooth", block: "start" }); return;
+      f.slot = s; f.cat = ""; $("#richips").innerHTML = charChips(st); invReload(false);
+      $("#rinv").scrollIntoView({ behavior: "smooth", block: "start" }); return;
     }
     const k = e.target.closest("[data-key]");
     if (k) return itemSheet(k.dataset.key, f.slot);
     const inf = e.target.closest(".rinfo");
     if (inf) return infoSheet(inf.dataset.l, call("rpg_stat_info", inf.dataset.k).text);
+    if (e.target.closest("#rsrc")) return sourcesSheet();
+    if (e.target.closest("#rcust")) return customSheet();
+    if (e.target.closest("#rpet")) return st.pet ? petSheet(st.pet.id) : (S.rsub = "pets", render(), window.scrollTo(0, 0));
+    if (e.target.closest("#rcrys")) { S.rsub = "merchant"; RPG.mtab = "chest"; render(); return window.scrollTo(0, 0); }
+    if (e.target.closest("#rdev")) return devMenu();
   };
-  $("#rsrc").onclick = sourcesSheet;
-  $("#rcust").onclick = customSheet;
-  $("#rpet").onclick = () => (st.pet ? petSheet(st.pet.id) : (S.rsub = "pets", render(), window.scrollTo(0, 0)));
-  $("#rcrys").onclick = () => { S.rsub = "merchant"; RPG.mtab = "chest"; render(); window.scrollTo(0, 0); };
-  if ($("#rdev")) $("#rdev").onclick = devMenu;
+}
+/* częściowe odświeżenie Postaci (po założeniu / zdjęciu / zmianie danych) - bez nawigacji, wyszukiwarki i filtrów */
+function charRefresh() {
+  const st = RPG.st = call("rpg_state");
+  $("#rtop").innerHTML = charTop(st);
+  $("#rconf").innerHTML = charConf(st);
+  $("#rfig").innerHTML = charFig(st);
+  $("#rstatc").innerHTML = charStats(st);
+  $("#richips").innerHTML = charChips(st);
+  invReload(false);
+  animWatch($("#rfig"));
+}
+/* po zmianie danych z karty przedmiotu: na Postaci tylko potrzebne sekcje, gdzie indziej - zwykłe przerysowanie */
+function rpgAfter() {
+  if (S.tab === "rpg" && S.rsub === "char" && $("#rig")) charRefresh(); else render();
 }
 function itemSheet(key, wantSlot = "") {
   const x = call("rpg_item", key);
@@ -256,9 +385,9 @@ function itemSheet(key, wantSlot = "") {
     s.querySelectorAll("[data-eq]").forEach(b => (b.onclick = () => {
       const r = call("rpg_equip", key, b.dataset.eq);
       if (!r.ok) return toast(r.error, 4000);
-      FX.play("equip"); FX.vibrate(20); closeSheet(); RPG.inv.slot = ""; render();
+      FX.play("equip"); FX.vibrate(20); closeSheet(); RPG.inv.slot = ""; rpgAfter();   // Beta 1.7: tylko potrzebne sekcje
     }));
-    if ($("#iun", s)) $("#iun", s).onclick = () => { call("rpg_unequip", x.equipped); FX.play("equip"); closeSheet(); render(); };
+    if ($("#iun", s)) $("#iun", s).onclick = () => { call("rpg_unequip", x.equipped); FX.play("equip"); closeSheet(); rpgAfter(); };
     $("#icol", s).onclick = () => { closeSheet(); S.rsub = "collection"; render(); defSheet(x.def_id, x.q, x.lvl || 0); };
     if ($("#iup", s)) $("#iup", s).onclick = () => smithSheet(key);
     if ($("#ien", s)) $("#ien", s).onclick = () => enchSheet(key, 1);
@@ -309,6 +438,7 @@ function huntTarget(iid, after) {
     if (!r.ok) return toast(r.error, 3500);
     FX.play("tap");
     toast(iid ? "Cel ulepszania ustawiony - łup częściej uzupełni jego braki." : "Cel ulepszania usunięty.", 3500);
+    if (S.tab === "rpg" && S.rsub === "char" && $("#rig")) charRefresh();   // znacznik „cel ulepszania” na liście
     if (after) after();
   });
 }
@@ -348,56 +478,33 @@ function renderCollection() {
     <div class="muted small">Jakości: ${sm.q_found} z ${sm.q} · przedmiot w kolorze = zdobyty w danej jakości, w szarości - jeszcze nie</div>
     ${sm.cats.map(x => `<div class="row small" style="margin-top:4px"><span class="grow">${esc(x.name)}</span><span class="muted">${x.q_found}/${x.q}</span></div><div class="pbar thin"><i style="width:${x.q ? 100 * x.q_found / x.q : 0}%"></i></div>`).join("")}
     <input id="cq" type="search" placeholder="Szukaj w kolekcji…" value="${esc(f.text)}" style="margin-top:8px">
-    <div class="chips">${[...INV_CATS, ["pet", "Pety"]].map(([k, l]) => `<button class="chip ${f.cat === k ? "on" : ""}" data-cc="${k}">${l}</button>`).join("")}
-      <button class="chip ${f.only ? "on" : ""}" id="conly">Tylko odkryte</button></div></div>
-    <div class="vgrid" id="cgrid"><div class="vin" id="cin"></div></div>`;
-  let items = [], last = "", raf = 0;
-  /* v3.0 Beta 1.0.1: wirtualizacja względem przewijania całej strony (bez osobnego pola przewijania) - w DOM są tylko
-     wiersze widoczne na ekranie (+ zapas), rysowanie najwyżej raz na klatkę */
-  const COLW = 96, ROWH = 136, box = $("#cgrid"), inner = $("#cin");
-  const filt = () => {
-    const ws = words(f.text);
-    items = c.items.filter(x => (!f.cat || x.cat === f.cat) && (!f.only || x.found.length) && ws.every(w => norm(x.name).includes(w)));
-    last = ""; draw();
-  };
-  const draw = () => {
-    raf = 0;
-    if (!document.body.contains(box)) { window.removeEventListener("scroll", onScroll); window.removeEventListener("resize", onScroll); return; }
-    const cols = Math.max(3, Math.floor(box.clientWidth / COLW)), rows = Math.ceil(items.length / cols);
-    inner.style.height = Math.max(rows * ROWH, 60) + "px";
-    const top = -box.getBoundingClientRect().top;
-    const r0 = Math.max(0, Math.floor(top / ROWH) - 2), r1 = Math.min(rows, Math.ceil((top + window.innerHeight) / ROWH) + 2);
-    const key = [cols, r0, r1, items.length].join("/");
-    if (key === last) return;
-    last = key;
-    const vis = items.slice(r0 * cols, r1 * cols);
-    rpgIcons(vis.map(x => x.id));
-    if (!items.length) { inner.innerHTML = `<div class="muted small" style="padding:14px">Brak przedmiotów dla tych filtrów.</div>`; return; }
-    inner.innerHTML = vis.map((x, k) => {
-      const i = r0 * cols + k, top = Math.floor(i / cols) * ROWH, left = (i % cols) * (100 / cols);
-      const best = x.found.length ? Math.max(...x.found) : x.qs[0];
-      return `<button class="ccell" data-def="${x.id}" style="top:${top}px;left:${left}%;width:${100 / cols}%">${itemIcon(x.id, best, { gray: !x.found.length, nosym: true })}
+    <div class="chips" id="cchips">${colChips()}</div></div>
+    <div class="vgrid" id="cgrid"></div>`;
+  /* v3.0 Beta 1.7: wspólna wirtualizacja (vlist) - wcześniej własne odbiorniki przewijania tej strony */
+  const cell = (x, i, pos) => {
+    const best = x.found.length ? Math.max(...x.found) : x.qs[0];
+    return `<button class="ccell" data-def="${x.id}" style="${pos}">${itemIcon(x.id, best, { gray: !x.found.length, nosym: true })}
         ${x.wish ? `<i class="cwish">${ic("star", 14)}</i>` : ""}<span class="nm">${esc(x.name)}${x.legacy ? ` <span class="muted">(arch.)</span>` : ""}</span><span class="qdots">${x.qs.map(q => `<i class="${x.found.includes(q) ? "on" : ""}" style="--qc:${S.rq[q]}"></i>`).join("")}</span></button>`;
-    }).join("");
   };
-  function onScroll() {                               // najwyżej raz na klatkę; zapasowo po 120 ms (gdy klatki stoją)
-    if (raf) return;
-    raf = 1;
-    const go = () => { if (raf) draw(); };
-    requestAnimationFrame(go); setTimeout(go, 120);
-  }
-  window.addEventListener("scroll", onScroll, { passive: true });
-  window.addEventListener("resize", onScroll, { passive: true });
-  $("#cq").oninput = e => { f.text = e.target.value; filt(); };
+  const L = vlist($("#cgrid"), { colW: 96, rowH: 136, cell, icons: x => x.id,
+    empty: `<div class="muted small" style="padding:14px">Brak przedmiotów dla tych filtrów.</div>` });
+  const filt = reset => {
+    const ws = words(f.text);
+    L.set(vArr(c.items.filter(x => (!f.cat || x.cat === f.cat) && (!f.only || x.found.length) && ws.every(w => norm(x.name).includes(w)))), reset);
+  };
+  const chips = () => { $("#cchips").innerHTML = colChips(); };
+  $("#cq").oninput = e => { f.text = e.target.value; filt(true); };
   main().onclick = e => {
     const cc = e.target.closest("[data-cc]");
-    if (cc) { f.cat = cc.dataset.cc; return renderCollection(); }
-    if (e.target.closest("#conly")) { f.only = !f.only; return renderCollection(); }
+    if (cc) { f.cat = cc.dataset.cc; chips(); return filt(true); }
+    if (e.target.closest("#conly")) { f.only = !f.only; chips(); return filt(true); }
     const d = e.target.closest("[data-def]");
     if (d) return d.dataset.def.startsWith("pet_") ? petDefSheet(d.dataset.def.slice(4), null, 0) : defSheet(d.dataset.def, null, 0);
   };
-  filt();
+  filt(false);
 }
+const colChips = () => { const f = RPG.col; return [...INV_CATS, ["pet", "Pety"]].map(([k, l]) => `<button class="chip ${f.cat === k ? "on" : ""}" data-cc="${k}">${l}</button>`).join("") +
+  `<button class="chip ${f.only ? "on" : ""}" id="conly">Tylko odkryte</button>`; };
 /* Karta w kolekcji: dowolny z 66 stanów (jakość x poziom) bez posiadania przedmiotu - wartości liczy rdzeń. */
 function defSheet(id, q, lvl) {
   const x = call("rpg_def", id, q || 0, lvl || 0);
@@ -430,24 +537,51 @@ function defSheet(id, q, lvl) {
 
 /* ---------------- HANDLARZ (rozdz. 10.6-10.7) ---------------- */
 const mSeg = t => `<div class="seg"><button data-mt="buy" class="${t === "buy" ? "on" : ""}">Kup</button><button data-mt="sell" class="${t === "sell" ? "on" : ""}">Sprzedaj</button><button data-mt="chest" class="${t === "chest" ? "on" : ""}">${ic("chest", 15)}Skrzynie</button></div>`;
+/* v3.0 Beta 1.7: stały szkielet Handlarza - przełączenie Kup / Sprzedaj, zakup i sprzedaż odświeżają tylko saldo i
+   panel; lista sprzedaży wirtualizowana (porcje z Pythona - rpg_list("sell")). */
+const mTop = m => `<span class="coins">${ic("coin", 20)}<b>${m.coins}</b> ${monetW(m.coins)}</span><span class="muted small">nowe towary za ${esc(m.reset)}</span>`;
+const sellRow = (e, i, pos) => `<div class="item tap vrow${i % 2 ? " odd" : ""}" data-se="${esc(e.key)}" style="${pos}">${itemIcon(e.def_id, e.q, { n: e.n, lvl: e.lvl })}
+      <div class="nm"><b>${esc(e.name)}</b><span class="muted small">${esc(e.qname)}${e.n > 1 ? ` · ×${e.n}` : ""}${e.equipped ? " · założone" : ""}</span></div>
+      <b class="gold" style="flex:none">${e.value}${e.n > 1 ? "/szt." : ""}</b></div>`;
+function merchantPanel(m, keep) {
+  const box = $("#mpanel");
+  if (RPG.mtab === "buy") {
+    box.innerHTML = `<div class="rgrid offers">${m.offers.map(o => `<button class="rcell offer${o.bought ? " sold" : ""}" data-of="${o.id}">${itemIcon(o.def_id, o.q, { n: o.n })}
+      <span class="nm">${esc(o.name)}</span>${o.missing ? `<span class="eqm tgt">do celu</span>` : ""}<span class="price${o.can || o.bought ? "" : " neg"}">${o.bought ? "kupione" : `${ic("coin", 13)}${o.price}`}</span></button>`).join("")}</div>
+    <div class="muted small" style="padding:6px">Towary zmieniają się codziennie o północy. Cena zakupu to ok. 2-3 razy wartość sprzedaży. „Do celu” - składnik, którego brakuje Twojemu celowi ulepszania.</div>`;
+  } else if (keep && RPG.sellL && box.contains(RPG.sellL.box)) {
+    RPG.sellL.set(RPG.sellSrc = vPy("sell"), false);
+  } else {
+    box.innerHTML = `<div class="list vlist" id="msell"></div>
+    <div class="muted small" style="padding:6px">Sprzedaż przedmiotu albo surowca z nagrody blokuje cofnięcie wpisu, z którego pochodzi.</div>`;
+    RPG.sellL = vlist($("#msell"), { cols: 1, rowH: 64, cell: sellRow, icons: e => e.def_id, empty: `<div class="item muted">Nie masz nic do sprzedania.</div>` });
+    RPG.sellL.set(RPG.sellSrc = vPy("sell"), false);
+  }
+  animWatch(box);
+}
+function merchantRefresh(keep) {
+  if (!$("#mpanel")) return render();
+  const m = RPG.merch = call("rpg_merchant");
+  $("#mtop").innerHTML = mTop(m);
+  merchantPanel(m, keep);
+}
 function renderMerchant() {
   if (RPG.mtab === "chest") return renderChests();
-  const m = call("rpg_merchant");
-  rpgIcons([...m.offers.map(o => o.def_id), ...m.inventory.map(e => e.def_id)]);
-  const buy = RPG.mtab === "buy";
+  const m = RPG.merch = call("rpg_merchant");
   main().innerHTML = rpgNav() + `
-  <div class="rtop"><span class="coins">${ic("coin", 20)}<b>${m.coins}</b> ${monetW(m.coins)}</span><span class="muted small">nowe towary za ${esc(m.reset)}</span></div>
-  ${mSeg(RPG.mtab)}
-  ${buy ? `<div class="rgrid offers">${m.offers.map(o => `<button class="rcell offer${o.bought ? " sold" : ""}" data-of="${o.id}">${itemIcon(o.def_id, o.q, { n: o.n })}
-      <span class="nm">${esc(o.name)}</span>${o.missing ? `<span class="eqm tgt">do celu</span>` : ""}<span class="price${o.can || o.bought ? "" : " neg"}">${o.bought ? "kupione" : `${ic("coin", 13)}${o.price}`}</span></button>`).join("")}</div>
-    <div class="muted small" style="padding:6px">Towary zmieniają się codziennie o północy. Cena zakupu to ok. 2-3 razy wartość sprzedaży. „Do celu” - składnik, którego brakuje Twojemu celowi ulepszania.</div>`
-  : `<div class="list">${m.inventory.map(e => `<div class="item tap" data-se="${esc(e.key)}">${itemIcon(e.def_id, e.q, { n: e.n, lvl: e.lvl })}
-      <div class="nm"><b>${esc(e.name)}</b><span class="muted small">${esc(e.qname)}${e.n > 1 ? ` · ×${e.n}` : ""}${e.equipped ? " · założone" : ""}</span></div>
-      <b class="gold" style="flex:none">${e.value}${e.n > 1 ? "/szt." : ""}</b></div>`).join("") || `<div class="item muted">Nie masz nic do sprzedania.</div>`}</div>
-    <div class="muted small" style="padding:6px">Sprzedaż przedmiotu albo surowca z nagrody blokuje cofnięcie wpisu, z którego pochodzi.</div>`}`;
+  <div class="rtop" id="mtop">${mTop(m)}</div>
+  <div id="mseg">${mSeg(RPG.mtab)}</div>
+  <div id="mpanel"></div>`;
+  merchantPanel(m);
   main().onclick = e => {
+    const m = RPG.merch;
     const t = e.target.closest("[data-mt]");
-    if (t) { RPG.mtab = t.dataset.mt; return renderMerchant(); }
+    if (t) {
+      RPG.mtab = t.dataset.mt;
+      if (RPG.mtab === "chest") return renderMerchant();
+      $("#mseg").innerHTML = mSeg(RPG.mtab);
+      return merchantPanel(m);
+    }
     const of = e.target.closest("[data-of]");
     if (of) {
       const o = m.offers.find(x => x.id === of.dataset.of);
@@ -456,14 +590,13 @@ function renderMerchant() {
       return confirmSheet("Kupić?", `${o.name}${o.n > 1 ? " ×" + o.n : ""} (${o.qname})\nCena: ${monet(o.price)}\nPo zakupie zostanie: ${monet(m.coins - o.price)}`, "Kup", () => {
         const r = call("rpg_buy", o.id);
         if (!r.ok) return toast(r.error, 4000);
-        FX.play("coin"); FX.vibrate(20); toast(r.text, 3000); renderMerchant();
+        FX.play("coin"); FX.vibrate(20); toast(r.text, 3000); merchantRefresh();
       }, false);
     }
     const se = e.target.closest("[data-se]");
-    if (se) sellSheet(m.inventory.find(x => x.key === se.dataset.se));
+    if (se && RPG.sellSrc) sellSheet(RPG.sellSrc.find(se.dataset.se));
   };
-}
-function sellSheet(e) {
+}function sellSheet(e) {
   const special = e.cat === "special" || e.def_id === "mat_URANIT";
   const max = e.n || 1;
   sheet(`<div class="ihead">${itemIcon(e.def_id, e.q, { n: e.n, lvl: e.lvl, cls: "big" })}<div class="grow"><h2 style="color:${e.qcolor}">${esc(e.name)}</h2><div class="small">${esc(e.qname)}${max > 1 ? ` · masz ${max} szt.` : ""}</div></div></div>
@@ -479,7 +612,7 @@ function sellSheet(e) {
     $("#s1", s).onclick = () => {
       const res = call("rpg_sell", e.key, n(), !!e.equipped);
       if (!res.ok) return toast(res.error, 4000);
-      FX.play("coin"); FX.vibrate(20); closeSheet(); toast(res.text); renderMerchant();
+      FX.play("coin"); FX.vibrate(20); closeSheet(); toast(res.text); merchantRefresh(true);   // Beta 1.7: saldo i lista
     };
   });
 }
@@ -592,35 +725,49 @@ function chestDone(r) {
    Wzory i koszty liczy rdzeń (fitrpg_rpg_blacksmith.py) - tu tylko wyświetlanie, potwierdzenie i animacja.
    Każda czynność: podgląd (składniki masz / potrzeba, „przed / po”) → potwierdzenie → zapis → dopiero po
    potwierdzonym zapisie animacja kuźni i wynik (rozdz. 22.8). Nieudany zapis wycofuje ulepszenie. */
-const smithAnimOK = () => FX.enabled() && FX.cfg().rpgAnim;
+const smithAnimOK = () => FX.enabled() && FX.rpgMode() !== "perf";   // Beta 1.7: tryb „Wydajność” = wynik od razu
 const smithToken = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
-function renderSmith() {
-  const k = call("rpg_smith"), seg = RPG.stab || "eq";
-  rpgIcons([...k.items.map(e => e.def_id), ...k.mats.map(e => e.def_id), "mat_URANIT"]);
-  const conf = k.conflicts.map(c => `<div class="card small lockwhy">${ic("info", 14)}Po połączeniu danych z drugim telefonem: ${esc(c.text)}
-      <div class="btns"><button data-ack="${esc(c.id)}">Rozumiem</button><button data-sk="eq">Pokaż kowala</button></div></div>`).join("");
-  const eq = k.items.map(e => `<div class="item tap" data-up="${esc(e.key)}">${itemIcon(e.def_id, e.q, { lvl: e.lvl, ench: e.ench })}
+/* v3.0 Beta 1.7: lista wyposażenia wirtualizowana (porcje z Pythona - rpg_list("smith")), przełączenie
+   Wyposażenie / Surowce odświeża tylko panel pod przełącznikiem. */
+const smithEqRow = (e, i, pos) => `<div class="item tap vrow${i % 2 ? " odd" : ""}" data-up="${esc(e.key)}" style="${pos}">${itemIcon(e.def_id, e.q, { lvl: e.lvl, ench: e.ench })}
       <div class="nm"><b>${esc(e.name)}</b><span class="muted small blk">${esc(e.qname)} · poziom ${e.lvl}${e.equipped ? " · założone" : ""}${e.target ? ` · <span class="gold">cel ulepszania</span>` : ""}${e.legacy ? " · archiwalny" : ""}</span>
-      <span class="small blk ${e.max ? "muted" : e.can ? "pos" : "muted"}">${esc(e.action)}${e.max ? "" : e.can ? " · gotowe" : " · brakuje składników"}</span></div><span class="muted">›</span></div>`).join("")
-    || `<div class="item muted">Nie masz jeszcze wyposażenia. Zdobywaj je w dungeonach albo kup u handlarza.</div>`;
-  const mats = k.mats.map(e => `<div class="item tap" data-um="${esc(e.key)}">${itemIcon(e.def_id, e.q, { n: e.n })}
+      <span class="small blk ${e.max ? "muted" : e.can ? "pos" : "muted"}">${esc(e.action)}${e.max ? "" : e.can ? " · gotowe" : " · brakuje składników"}</span></div><span class="muted">›</span></div>`;
+function smithPanel(k) {
+  const seg = RPG.stab || "eq", box = $("#spanel");
+  if (seg === "eq") {
+    box.innerHTML = huntCard() + `<div class="list vlist" id="seq"></div>
+    <div class="muted small" style="padding:6px">Poziom 0-10: materiały z receptury w jakości przedmiotu + monety. Od poziomu 10: wyższa jakość za materiały następnej jakości, Uranit i monety (poziom wraca do 0, statystyki i tak rosną). Zaklęcia zostają. Archiwalne surowce zastępują swoje aktywne odpowiedniki.</div>`;
+    bindHunt($("#hunt"));
+    vlist($("#seq"), { cols: 1, rowH: 74, cell: smithEqRow, icons: e => e.def_id,
+      empty: `<div class="item muted">Nie masz jeszcze wyposażenia. Zdobywaj je w dungeonach albo kup u handlarza.</div>` }).set(vPy("smith"), false);
+  } else {
+    const mats = k.mats.map(e => `<div class="item tap" data-um="${esc(e.key)}">${itemIcon(e.def_id, e.q, { n: e.n })}
       <div class="nm"><b>${esc(e.name)}</b><span class="muted small blk">${esc(e.qname)} → <b style="color:${e.to.qcolor};display:inline">${esc(e.to.qname)}</b> · masz ${e.n} z ${e.need} szt.${e.alias ? ` (w tym ${e.alias} archiwalnych)` : ""}</span>
       <span class="small blk ${e.can ? "pos" : "muted"}">${e.can ? "gotowe" : "brakuje składników"} · ${monet(e.coins)}</span></div><span class="muted">›</span></div>`).join("")
-    || `<div class="item muted">Nie masz surowców do przemiany. Surowce zdobywasz w zadaniach, dungeonach i u handlarza.</div>`;
+      || `<div class="item muted">Nie masz surowców do przemiany. Surowce zdobywasz w zadaniach, dungeonach i u handlarza.</div>`;
+    box.innerHTML = `<div class="list">${mats}</div>
+    <div class="muted small" style="padding:6px">Przemiana: 3 sztuki surowca jakości I (4 dla II, 5 dla III…) + 20 monet × jakość = 1 sztuka tego samego surowca o jakości wyżej - bez Uranitu. Archiwalne surowce liczą się do swojego aktywnego odpowiednika. Uranitu nie da się ulepszać.</div>`;
+  }
+  animWatch(box);
+}
+function renderSmith() {
+  const k = RPG.smith = call("rpg_smith"), seg = RPG.stab || "eq";
+  const conf = k.conflicts.map(c => `<div class="card small lockwhy">${ic("info", 14)}Po połączeniu danych z drugim telefonem: ${esc(c.text)}
+      <div class="btns"><button data-ack="${esc(c.id)}">Rozumiem</button><button data-sk="eq">Pokaż kowala</button></div></div>`).join("");
   main().innerHTML = rpgNav() + `
   <div class="rtop"><span class="coins">${ic("coin", 20)}<b>${k.coins}</b> ${monetW(k.coins)}</span>
     <span class="coins">${itemIcon("mat_URANIT", 3, { nosym: true, cls: "tiny" })}<b class="uran">${k.uranit}</b> Uranit</span></div>
   ${conf}
-  <div class="seg"><button data-sk="eq" class="${seg === "eq" ? "on" : ""}">Wyposażenie</button><button data-sk="mat" class="${seg === "mat" ? "on" : ""}">Surowce</button></div>
-  ${seg === "eq" ? huntCard() : ""}
-  ${seg === "eq" ? `<div class="list">${eq}</div>
-    <div class="muted small" style="padding:6px">Poziom 0-10: materiały z receptury w jakości przedmiotu + monety. Od poziomu 10: wyższa jakość za materiały następnej jakości, Uranit i monety (poziom wraca do 0, statystyki i tak rosną). Zaklęcia zostają. Archiwalne surowce zastępują swoje aktywne odpowiedniki.</div>`
-  : `<div class="list">${mats}</div>
-    <div class="muted small" style="padding:6px">Przemiana: 3 sztuki surowca jakości I (4 dla II, 5 dla III…) + 20 monet × jakość = 1 sztuka tego samego surowca o jakości wyżej - bez Uranitu. Archiwalne surowce liczą się do swojego aktywnego odpowiednika. Uranitu nie da się ulepszać.</div>`}`;
-  if ($("#hunt")) bindHunt($("#hunt"));
+  <div class="seg" id="sseg"><button data-sk="eq" class="${seg === "eq" ? "on" : ""}">Wyposażenie</button><button data-sk="mat" class="${seg === "mat" ? "on" : ""}">Surowce</button></div>
+  <div id="spanel"></div>`;
+  smithPanel(k);
   main().onclick = e => {
     const sk = e.target.closest("[data-sk]");
-    if (sk) { RPG.stab = sk.dataset.sk; return renderSmith(); }
+    if (sk) {
+      RPG.stab = sk.dataset.sk;
+      $("#sseg").querySelectorAll("[data-sk]").forEach(b => b.classList.toggle("on", b.dataset.sk === RPG.stab));
+      return smithPanel(RPG.smith);
+    }
     const ack = e.target.closest("[data-ack]");
     if (ack) { call("rpg_smith_ack", ack.dataset.ack); return renderSmith(); }
     const up = e.target.closest("[data-up]");
@@ -628,8 +775,7 @@ function renderSmith() {
     const um = e.target.closest("[data-um]");
     if (um) return smithMatSheet(um.dataset.um, 1);
   };
-}
-function smithLines(lines, coins, coinsHave, coinsOk) {
+}function smithLines(lines, coins, coinsHave, coinsOk) {
   return lines.map(l => `<div class="row small sline ${l.ok ? "" : "miss"}">${itemIcon(l.def_id, l.q, { nosym: true, cls: "tiny" })}
       <span class="grow">${esc(l.name)} <span style="color:${l.qcolor}">${l.qsym}</span>${l.alias ? ` <span class="muted">(w tym ${l.alias} archiwalnych)</span>` : ""}</span><b>${l.have} / ${l.need}</b></div>`).join("") +
     `<div class="row small sline ${coinsOk ? "" : "miss"}"><span class="tinyc">${ic("coin", 18)}</span><span class="grow">Monety</span><b>${coinsHave} / ${coins}</b></div>`;

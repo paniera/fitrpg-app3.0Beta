@@ -12,9 +12,15 @@ const FX = (() => {
   const set = (k, v) => { const c = cfg(); c[k] = v; localStorage.setItem(KEY, JSON.stringify(c)); applyAnim(); };
   const reduced = () => window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const enabled = () => cfg().anim && !reduced();
+  /* v3.0 Beta 1.7: tryb animacji RPG - "full" (pełne), "limited" (bez ciągłych poświat i ruchu petów), "perf"
+     (wydajność: bez animacji ciągłych, zamiast długich animacji od razu wynik). Dawny przełącznik rpgAnim = false
+     odpowiada trybowi „Wydajność”. */
+  const rpgMode = () => { const c = cfg(); return ["full", "limited", "perf"].includes(c.rpgMode) ? c.rpgMode : (c.rpgAnim === false ? "perf" : "full"); };
   const applyAnim = () => {
+    const m = rpgMode();
     document.documentElement.classList.toggle("noanim", !cfg().anim);
-    document.documentElement.classList.toggle("norpganim", !cfg().rpgAnim);   // v3.0: osobny przełącznik animacji RPG
+    document.documentElement.classList.toggle("norpganim", m === "perf");   // v3.0: osobne ustawienie animacji RPG
+    document.documentElement.classList.toggle("rpglim", m === "limited");
   };
 
   /* ---------------- dźwięk ----------------
@@ -214,5 +220,5 @@ const FX = (() => {
   applyAnim();
   /* diagnostyka (konsola): stan silnika dźwięku i jego opóźnienie w milisekundach */
   const info = () => ctx ? { state: ctx.state, base_ms: Math.round((ctx.baseLatency || 0) * 1000), out_ms: Math.round((ctx.outputLatency || 0) * 1000) } : { state: "brak" };
-  return { cfg, set, play, unlock, vibrate, burst, countUp, enabled, info };
+  return { cfg, set, play, unlock, vibrate, burst, countUp, enabled, info, rpgMode };
 })();

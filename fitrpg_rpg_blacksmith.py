@@ -37,16 +37,22 @@ def _needs(mats, uranit):
     return need
 
 
-def _lines(st, need):
-    """Składniki z tym, ile ich masz. Beta 1.6: „masz” liczy też archiwalne odpowiedniki surowca (alias - ile z nich)."""
-    have, raw = R.stacks(st, canon=True), R.stacks(st)
+def _lines(st, need, stk=None):
+    """Składniki z tym, ile ich masz. Beta 1.6: „masz” liczy też archiwalne odpowiedniki surowca (alias - ile z nich).
+    stk = (stosy kanoniczne, stosy surowe) policzone raz dla wielu przedmiotów (lista u kowala, Beta 1.7)."""
+    have, raw = stk or (R.stacks(st, canon=True), R.stacks(st))
     return [dict(def_id=k[0], q=k[1], need=n, have=have.get(k, 0), ok=have.get(k, 0) >= n,
                  alias=have.get(k, 0) - raw.get(k, 0)) for k, n in need.items() if n > 0]
 
 
-def item_plan(rpg, iid):
+def stocks(st):
+    """Stosy (kanoniczne, surowe) - raz na stan, do planów wielu przedmiotów naraz."""
+    return R.stacks(st, canon=True), R.stacks(st)
+
+
+def item_plan(rpg, iid, stk=None):
     """Co kowal może zrobić z egzemplarzem: rodzaj (level / quality / max), stan przed i po, składniki z tym,
-    ile ich masz, monety, ok (czy wszystko jest)."""
+    ile ich masz, monety, ok (czy wszystko jest). stk - stosy policzone raz (stocks), gdy planów jest wiele."""
     st = R.state(rpg)
     it = st["items"].get(iid)
     if not it or it["state"] not in ("inventory", "equipped"):
@@ -59,7 +65,7 @@ def item_plan(rpg, iid):
     if cost["kind"] == "max":
         return dict(ok=False, kind="max", iid=iid, frm=[q, lvl], to=[q, lvl],
                     why="Przedmiot ma już najwyższą jakość (VI) i poziom 10 - nie da się go bardziej ulepszyć.")
-    lines = _lines(st, _needs(cost["mats"], cost["uranit"]))
+    lines = _lines(st, _needs(cost["mats"], cost["uranit"]), stk)
     coins_ok = st["coins"] >= cost["coins"]
     ok = coins_ok and all(x["ok"] for x in lines)
     return dict(ok=ok, kind=cost["kind"], iid=iid, frm=[q, lvl], to=list(cost["to"]), lines=lines, coins=cost["coins"],

@@ -14,6 +14,7 @@ fitrpg_qrkod.py. Dane (także znane stany profilu) przechodzą do JavaScriptu ty
 import copy
 import json
 import time
+import unicodedata
 from collections import Counter
 from datetime import date, datetime, timedelta
 
@@ -1224,6 +1225,51 @@ def _rpg():
     return RS.ensure(_d())
 
 
+# --------------------------------------------------------------------------------------
+#  v3.0 Beta 1.7 - WYDAJNOŚĆ (specyfikacja wybranych funkcji, rozdz. 2.4-2.5)
+#  Pamięć podręczna tylko w RAM (nie trafia do danych profilu). Klucz = wersja stanu RPG (RS.version: id i uid profilu,
+#  liczba i ostatnie zdarzenie, licznik zmian touch) + - gdzie trzeba - wersja historii treningów (drzewko). Każda
+#  mutacja (zdarzenie, wyposażenie, cel, pet, łączenie, cofnięcie) zmienia wersję, więc stare wyniki nie są używane.
+#  Zmiana filtra, wyszukiwania, przewijanie i otwarcie karty niczego nie unieważniają.
+# --------------------------------------------------------------------------------------
+_MEMO = {}
+_MEMO_MAX = 24                                           # LRU: kilka list i statystyk, także dla 2-3 profili
+
+
+def _memo(key, fn):
+    if key in _MEMO:
+        v = _MEMO.pop(key)
+        _MEMO[key] = v
+        return v
+    v = fn()
+    while len(_MEMO) >= _MEMO_MAX:
+        _MEMO.pop(next(iter(_MEMO)))
+    _MEMO[key] = v
+    return v
+
+
+def _hist_ver():
+    """Wersja historii treningów (drzewko liczy premie z historii) - bez przeglądania całej historii."""
+    d = _d()
+    h = d.get("history") or []
+    return (len(h), h[-1].get("eid") if h else "", round(float(d.get("total_xp", 0) or 0), 3))
+
+
+def _char(r):
+    """Statystyki postaci (RI.char_stats z petem i drzewkiem) - liczone raz na wersję stanu i historii."""
+    def build():
+        st = RS.state(r)
+        tree = RT.state(_d(), r)["bonus"]
+        return RI.char_stats(RS.equipped_map(r), RP.stat_pet(st), tree), tree
+    return _memo(("char", RS.version(r), _hist_ver()), build)
+
+
+def _norm(s):
+    """Jak norm() w app.js: małe litery, ł -> l, bez znaków diakrytycznych (wyszukiwanie po polsku bez ogonków)."""
+    s = str(s or "").lower().replace("ł", "l")
+    return "".join(c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn")
+
+
 def _qinfo(q):
     q = int(q)
     return dict(q=q, qname=RB.QUALITY_NAMES[q], qcolor=RB.QUALITY_COLOR[q], qsym=RB.QUALITY_SYMBOL[q])
@@ -1271,6 +1317,53 @@ def _equipped_defs(st):
     return {slot: RI.DEFS[st["items"][iid]["def"]] for slot, iid in st["equipment"].items() if iid in st["items"]}
 
 
+def _smith_items(r, st):
+    """Lista kowala: wyposażenie z następnym krokiem. Beta 1.7: stosy surowców liczone raz dla całej listy (wcześniej
+    dwa razy na każdy przedmiot - przy 3000 przedmiotach ok. 0,3 s w CPythonie)."""
+    stk = RK.stocks(st)
+    slot_of = {iid: s for s, iid in st["equipment"].items()}
+    items = []
+    for it in RS.owned_items(st).values():
+        if not RI.is_equipment(RI.DEFS[it["def"]]):
+            continue
+        p = RK.item_plan(r, it["iid"], stk)
+        items.append(dict(_inv_entry_item(it, slot_of), action=_smith_label(p), can=p["ok"], max=p.get("kind") == "max"))
+    items.sort(key=lambda e: (not e.get("target"), not e["equipped"], not e["can"], e["max"], -e["q"], -e["lvl"], e["name"]))
+    return items
+
+
+def _list_all(kind):
+    """Pełna, posortowana lista danego rodzaju - raz na wersję stanu: "inv" (ekwipunek), "sell" (do sprzedaży u
+    handlarza: bez skrzyń), "smith" (wyposażenie u kowala)."""
+    r = _rpg()
+
+    def build():
+        st = RS.state(r)
+        rows = _smith_items(r, st) if kind == "smith" else _inventory(st)
+        if kind == "sell":
+            rows = [e for e in rows if not e.get("nosell")]
+        for e in rows:
+            e["_s"] = _norm(e["name"])
+        return rows
+    return _memo(("list", kind, RS.version(r)), build)
+
+
+def rpg_list(kind, query_json="", offset=0, limit=60):
+    """Beta 1.7: lista porcjami (wirtualizacja w rpg.js) - filtr {cat, slot, text}, wynik {total, offset, rows}.
+    Filtrowanie i wyszukiwanie po stronie Pythona na zapamiętanej liście; do JavaScriptu trafia tylko widoczny fragment."""
+    q = json.loads(query_json or "{}")
+    r = _rpg()
+    rows = _list_all(kind)
+    cat, slot, ws = q.get("cat") or "", q.get("slot") or "", tuple(_norm(q.get("text")).split())
+    if cat or slot or ws:
+        base = rows
+        rows = _memo(("flt", kind, RS.version(r), cat, slot, ws), lambda: [
+            e for e in base if (slot in (e.get("fits") or []) if slot else (not cat or e["cat"] == cat))
+            and all(w in e["_s"] for w in ws)])
+    o, n = max(0, int(offset or 0)), max(1, min(500, int(limit or 60)))
+    return _j(dict(total=len(rows), offset=o, rows=[{k: v for k, v in e.items() if k != "_s"} for e in rows[o:o + n]]))
+
+
 def rpg_meta():
     """Stałe do wyświetlania (kolory i symbole jakości) - z balansu, nie z interfejsu."""
     return _j(dict(qualities=[_qinfo(q) for q in RB.QUALITIES]))
@@ -1281,7 +1374,7 @@ def rpg_state():
     r = _rpg()
     st = RS.state(r)
     eq = RS.equipped_map(r)
-    cs = RI.char_stats(eq, RP.stat_pet(st), RT.state(_d(), r)["bonus"])
+    cs = _char(r)[0]                                     # Beta 1.7: z pamięci podręcznej
     slot_of = {iid: s for s, iid in st["equipment"].items()}
     slots = {}
     for s in RB.SLOTS:
@@ -1297,7 +1390,8 @@ def rpg_state():
                    slots=slots, slot_names=RB.SLOT_NAMES, lock2h=lock,
                    stats=RI.panel_rows(cs["final"]), cp=int(round(cs["final"]["cp"])), effects=cs["effects"],
                    character=RG.character(r["cosmetics"], _equipped_defs(st)),
-                   inventory=_inventory(st), conflicts=r.get("conflicts", []) + [
+                   inv_total=len(_list_all("inv")),     # Beta 1.7: sam ekwipunek porcjami - rpg_list("inv", …)
+                   conflicts=r.get("conflicts", []) + [
                        dict(src=c["src"], why=c["why"], text="cofnięcie nagrody z drugiego telefonu nie zostało wykonane, "
                                                              "bo " + c["why"]) for c in st.get("reverse_conflicts", [])],
                    cats=[[k, v] for k, v in RI.CATEGORY_NAMES.items()]))
@@ -1311,11 +1405,14 @@ def _pet_icon(def_id):
 def rpg_icons(ids_json):
     """Geometria ikon low-poly (pole 64 x 64) dla listy definicji - JavaScript buduje z niej SVG i zapamiętuje."""
     out = {}
-    for i in json.loads(ids_json or "[]"):
-        if i in RI.DEFS:
-            out[i] = RG.icon(i)
-        elif str(i).startswith("pet_") and i[4:] in RB.PET_BONUS:
-            out[i] = _pet_icon(i)
+    for i in dict.fromkeys(json.loads(ids_json or "[]")):          # Beta 1.7: bez powtórzeń; błąd jednej ikony
+        try:                                                       # nie blokuje pozostałych (pusta ikona)
+            if i in RI.DEFS:
+                out[i] = RG.icon(i)
+            elif str(i).startswith("pet_") and i[4:] in RB.PET_BONUS:
+                out[i] = _pet_icon(i)
+        except Exception:
+            out[i] = []
     return _j(out)
 
 
@@ -1366,8 +1463,8 @@ def _compare(r, iid, slot):
     d = RI.DEFS[it["def"]]
     if slot == "mainHand" and d.get("hands") == 2:
         new.pop("offHand", None)
-    pet, tree = RP.stat_pet(st), RT.state(_d(), r)["bonus"]     # z aktywnym petem i drzewkiem po obu stronach
-    a, b = RI.char_stats(cur, pet, tree)["final"], RI.char_stats(new, pet, tree)["final"]
+    cs, tree = _char(r)                                  # Beta 1.7: obecne statystyki z pamięci podręcznej
+    a, b = cs["final"], RI.char_stats(new, RP.stat_pet(st), tree)["final"]     # z petem i drzewkiem po obu stronach
     rows = []
     for k, lab, kind in (("dps", "DPS", "n"), ("hp", "Punkty życia", "n"), ("armor", "Pancerz", "n"), ("aps", "Szybkość ataku", "a"),
                          ("crit", "Szansa krytyczna", "p"), ("critDmg", "Obrażenia krytyczne", "p"), ("dodge", "Unik", "p"),
@@ -1499,7 +1596,7 @@ def rpg_unequip(slot):
 def rpg_sources():
     """„Skąd pochodzą statystyki?” - wkład każdego źródła (przedmioty, profil zbroi, zestawy, aktywny pet) i capy."""
     r = _rpg()
-    cs = RI.char_stats(RS.equipped_map(r), RP.stat_pet(RS.state(r)), RT.state(_d(), r)["bonus"])
+    cs = _char(r)[0]
     src = []
     for s in cs["sources"]:
         stats = []
@@ -1638,7 +1735,7 @@ def rpg_merchant():
     S["store"].save()
     return _j(dict(day=day, coins=st["coins"], crystals=st["crystals"], offers=out,
                    reset=f"{mins // 60} h {mins % 60:02d} min",
-                   inventory=[e for e in _inventory(st) if not e.get("nosell")]))      # skrzyń się nie sprzedaje
+                   sell_total=len(_list_all("sell"))))   # Beta 1.7: lista sprzedaży porcjami - rpg_list("sell", …)
 
 
 def rpg_buy(offer_id):
@@ -1706,15 +1803,7 @@ def rpg_smith():
     """Ekran kowala: wyposażenie (najpierw założone) z następnym krokiem ulepszenia, surowce do przemiany jakości."""
     r = _rpg()
     st = RS.state(r)
-    slot_of = {iid: s for s, iid in st["equipment"].items()}
-    items = []
-    for it in RS.owned_items(st).values():
-        d = RI.DEFS[it["def"]]
-        if not RI.is_equipment(d):
-            continue
-        p = RK.item_plan(r, it["iid"])
-        items.append(dict(_inv_entry_item(it, slot_of), action=_smith_label(p), can=p["ok"], max=p.get("kind") == "max"))
-    items.sort(key=lambda e: (not e.get("target"), not e["equipped"], not e["can"], e["max"], -e["q"], -e["lvl"], e["name"]))
+    items = _list_all("smith")                           # Beta 1.7: lista porcjami (rpg_list("smith")), tu tylko liczba
     stacks, raw = RS.stacks(st, canon=True), RS.stacks(st)   # Beta 1.6: archiwalne liczą się do aktywnego odpowiednika
     mats = []
     for (did, q), n in stacks.items():
@@ -1726,7 +1815,7 @@ def rpg_smith():
         mats.append(dict(key=f"{did}|{q}", def_id=did, name=d["name"], n=n, need=cost["n"], coins=cost["coins"], can=can,
                          alias=n - raw.get((did, q), 0), to=_qinfo(q + 1), **_qinfo(q)))
     mats.sort(key=lambda e: (not e["can"], -min(1.0, e["n"] / e["need"]), e["name"], e["q"]))
-    return _j(dict(coins=st["coins"], uranit=stacks.get(RK.URANIT, 0), items=items, mats=mats,
+    return _j(dict(coins=st["coins"], uranit=stacks.get(RK.URANIT, 0), items_total=len(items), mats=mats,
                    conflicts=_smith_conflicts(r)))
 
 
