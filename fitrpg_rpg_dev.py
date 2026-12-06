@@ -104,39 +104,56 @@ def _tier_dungeon(tier):
     return next(d for d in C.DUNGEONS if d["tier"] == tier)
 
 
+def sim_state(st):
+    """Stan symulacji (Beta 1.6): cały ekwipunek (cel ulepszania może być niezałożony), wyposażenie, zapas według
+    aktywnych odpowiedników i liczniki ochrony przed pechem - aktualizowane po każdym symulowanym dungeonie."""
+    import copy
+    return dict(items={k: dict(v) for k, v in st["items"].items()}, equipment=dict(st["equipment"]),
+                rewards={"_": {"firstEgg": True}}, have=dict(R.stacks(st, canon=True)),
+                luck=copy.deepcopy(st.get("luck") or R.new_luck()))
+
+
+def sim_dungeon(data, rpg, sim, dg, eid, at):
+    """Jeden symulowany dungeon: ten sam generator co prawdziwy (make_reward), potem łup dopisany do stanu symulacji
+    (zapas, nowe egzemplarze, liczniki listy poszukiwanych i jakości). Nic nie trafia do dziennika."""
+    h = dict(eid=eid, date=at[:10], ts=at, dungeon=dg["id"])
+    ev = E.make_reward(data, rpg, h, "dungeon", sim)
+    for m in ev["mats"]:
+        key = (I.canon(m["def"]), int(m["q"]))
+        sim["have"][key] = sim["have"].get(key, 0) + int(m["n"])
+    for it in ev["items"]:
+        sim["items"][it["iid"]] = dict(it, state="inventory")
+    R.luck_step(sim["luck"], ev)
+    return ev
+
+
 def simulate(data, rpg, tier, n, token=None, now=None):
     """Symulacja n ukończonych dungeonów poziomu tier (0 Brąz ... 5 Elita): łup każdego dungeonu z make_reward (ziarno
     z identyfikatora symulacji), surowce zsumowane w partie, wyposażenie i jajka jako osobne egzemplarze. Surowiec
-    „dla Twojego wyposażenia” uwzględnia łup poprzednich dungeonów tej samej symulacji. Gwarantowane pierwsze jajko
-    i postęp wyklucia jajek nie są symulowane. Zwraca (True, zdarzenie) albo (False, powód)."""
+    „dla celu / wyposażenia”, lista poszukiwanych i ochrona przed pechem uwzględniają łup poprzednich dungeonów tej samej
+    symulacji (Beta 1.6). Gwarantowane pierwsze jajko i postęp wyklucia jajek nie są symulowane.
+    Zwraca (True, zdarzenie) albo (False, powód)."""
     tier = _clamp(tier, 0, len(C.TIER_NAMES) - 1)
     n = _clamp(n, 1, B.DEV_MAX_DUNGEONS)
     tok = str(token or secrets.token_hex(8))
     at = now or R.now_iso()
-    st = R.state(rpg)
-    eq_items = {iid: st["items"][iid] for iid in st["equipment"].values() if iid in st["items"]}
-    sim = dict(items=eq_items, equipment=st["equipment"], rewards={"_": {"firstEgg": True}}, have=dict(R.stacks(st)))
+    sim = sim_state(R.state(rpg))
     dg = _tier_dungeon(tier)
-    coins, agg, items, gear_n, counts = 0, {}, [], 0, {}
-    day = date.today().isoformat()
+    coins, agg, items, gear_n, wish_n = 0, {}, [], 0, 0
     for k in range(n):
-        h = dict(eid=f"dev:{tok}:{k}", date=day, ts=at, dungeon=dg["id"])
-        ev = E.make_reward(data, rpg, h, "dungeon", sim)
+        ev = sim_dungeon(data, rpg, sim, dg, f"dev:{tok}:{k}", at)
         coins += int(ev["coins"])
         for m in ev["mats"]:
             key = (m["def"], int(m["q"]))
             agg[key] = agg.get(key, 0) + int(m["n"])
-            sim["have"][key] = sim["have"].get(key, 0) + int(m["n"])
             if m.get("gear"):
                 gear_n += int(m["n"])
-        for it in ev["items"]:
-            items.append(it)
-            ck = "egg" if it.get("egg") else "eq"
-            counts[ck] = counts.get(ck, 0) + 1
+        items += ev["items"]
+        wish_n += sum(1 for it in ev["items"] if it.get("wish"))
     mats = [{"lot": "lt-" + R.h12("dev", rpg.get("uid", ""), tok, k), "def": d_, "q": q, "n": c}
             for k, ((d_, q), c) in enumerate(sorted(agg.items()))]
     ev = dict(t="dev", kind="sim", id="dv:" + tok, at=at, tier=tier, count=n, dungeon=dg["id"], coins=coins, crystals=0,
-              mats=mats, items=items, gear=gear_n)
+              mats=mats, items=items, gear=gear_n, wish=wish_n)
     if not R.add_event(rpg, ev):
         return False, "Ta symulacja została już wykonana."
     return True, ev
@@ -163,7 +180,53 @@ def summary(ev):
         elif I.is_equipment(I.DEFS[it["def"]]):
             by_q_eq[int(it["q"])] = by_q_eq.get(int(it["q"]), 0) + 1
             ench += 1 if it.get("ench") else 0
+    legacy = sum(int(m["n"]) for m in ev.get("mats", []) if I.DEFS[m["def"]].get("legacy")) + \
+        sum(1 for it in ev.get("items", []) if I.DEFS[it["def"]].get("legacy"))
     return dict(coins=int(ev.get("coins", 0)), crystals=int(ev.get("crystals", 0)), essences=ess, uranit=ur,
                 treasures=tre, mats=sum(by_q_mat.values()), mats_q=by_q_mat, equip=sum(by_q_eq.values()),
                 equip_q=by_q_eq, enchanted=ench, eggs=eggs, gear=int(ev.get("gear", 0)),
-                items=len(ev.get("items", [])))
+                items=len(ev.get("items", [])), wish=int(ev.get("wish", 0)), legacy=legacy)
+
+
+# ------------------------------------------------------------------------------------------------
+#  v3.0 Beta 1.6 - RAPORT SYMULACJI (rebalans, rozdz. 9): scenariusze profili, wiele ziaren, p10 / mediana / p90
+# ------------------------------------------------------------------------------------------------
+def pct(values, p):
+    """Percentyl p (0-100) z listy (interpolacja liniowa)."""
+    v = sorted(values)
+    if not v:
+        return 0.0
+    x = (len(v) - 1) * p / 100.0
+    lo = int(x)
+    hi = min(lo + 1, len(v) - 1)
+    return v[lo] + (v[hi] - v[lo]) * (x - lo)
+
+
+def upgrades_possible(items, have, coins):
+    """Ile kolejnych ulepszeń poziomu / jakości dałoby się wykonać z zapasu (kolejno: najtańsze najpierw, zapas i
+    monety maleją) - miara „ile z łupu da się zrobić”. Zwraca (liczba ulepszeń, braki do następnego {(surowiec, q): n})."""
+    have, coins, its = dict(have), int(coins), [dict(it) for it in items]
+    done = 0
+    while True:
+        best = None
+        for it in its:
+            c = I.upgrade_cost(it["def"], it["q"], it.get("lvl", 0))
+            if not c or c["kind"] == "max":
+                continue
+            need = {}
+            for m, q, n in c["mats"]:
+                need[("mat_" + m, int(q))] = need.get(("mat_" + m, int(q)), 0) + int(n)
+            if c["uranit"]:
+                need[("mat_URANIT", B.URANIT_QUALITY)] = c["uranit"]
+            miss = {k: n - have.get(k, 0) for k, n in need.items() if have.get(k, 0) < n}
+            cost = sum(need.values())
+            if best is None or (not miss, -cost) > (not best[2], -best[3]):
+                best = (it, c, miss, cost, need)
+        if best is None or best[2] or coins < best[1]["coins"]:
+            return done, (best[2] if best else {})
+        it, c, _, _, need = best
+        for k, n in need.items():
+            have[k] -= n
+        coins -= c["coins"]
+        it["q"], it["lvl"] = c["to"]
+        done += 1

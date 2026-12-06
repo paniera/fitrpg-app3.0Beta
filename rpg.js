@@ -88,7 +88,14 @@ function renderRPG() {
     if (!RPG.allIcons) { Object.assign(RPG.icons, call("rpg_icons_all")); RPG.allIcons = true; }   // raz: wszystkie ikony
     const sub = getRun() ? "dungeons" : (S.rsub || "char");
     S.rsub = sub;
-    if (sub === "dungeons") { renderDungeons(); main().insertAdjacentHTML("afterbegin", rpgNav()); return; }
+    if (sub === "dungeons") {
+      renderDungeons(); main().insertAdjacentHTML("afterbegin", rpgNav());
+      if (!getRun() && !S.dg) {                         // v3.0 Beta 1.6: poszukiwane i cel ulepszania nad listą dungeonów
+        $("#rnav").insertAdjacentHTML("afterend", huntCard());
+        bindHunt($("#hunt"));
+      }
+      return;
+    }
     ({ char: renderRpgChar, smith: renderSmith, ench: renderEnch, merchant: renderMerchant, pets: renderPets, tree: renderTree,
        duel: renderDuel, collection: renderCollection })[sub]();
     rpgFirstEntry(sub);
@@ -123,7 +130,7 @@ function rpgFirstEntry(sub) {
 }
 function rpgTutorial() {
   const steps = [["rpg", "Postać i ekwipunek", "Postać ma 10 miejsc na wyposażenie: zbroję (5 części), broń w prawej i lewej ręce, naszyjnik i dwa pierścienie. Dotknij pustego miejsca, żeby zobaczyć pasujące przedmioty, albo przedmiotu - żeby go założyć, zdjąć lub porównać."],
-                 ["coin", "Monety i łup", "Każdy trening daje monety (1 za ok. 12 XP z serii). Zadania dają monety i surowce, a ukończony dungeon - monety, surowce i szansę na wyposażenie, skarb, Uranit, Magiczną Esencję lub jajko. Pierwszy dungeon od teraz daje jajko na pewno. Regularny trening (premia ×1.20) daje też 5 kryształów dziennie - na skrzynie."],
+                 ["coin", "Monety i łup", "Każdy trening daje monety (1 za ok. 12 XP z serii) i surowce (średnio 1 za 250 XP, maks. 3 z jednego wpisu). Zadania dają monety i surowce, a ukończony dungeon - monety, surowce i szansę na wyposażenie, skarb, Uranit, Magiczną Esencję lub jajko. Pierwszy dungeon od teraz daje jajko na pewno. Regularny trening (premia ×1.20) daje też 5 kryształów dziennie - na skrzynie."],
                  ["paw", "Pety", "Jajko wykluwa się, gdy wykonasz zapisany na nim cel (powtórzenia, minuty cardio, treningi albo dungeony) - liczą się treningi po zdobyciu jajka. Aktywny pet daje premie bojowe i rośnie razem z Twoimi treningami (maks. 50 XP peta dziennie, poziom do 30)."],
                  ["shop", "Handlarz i kolekcja", "Handlarz codziennie o północy ma 8 nowych towarów i skupuje wszystko z ekwipunku, a w zakładce Skrzynie sprzedaje skrzynie za kryształy. Kolekcja pokazuje każdy przedmiot gry w 6 jakościach i 11 poziomach - zdobyte w kolorze, pozostałe w szarości."]];
   let k = 0;
@@ -176,7 +183,7 @@ function renderRpgChar() {
     const ws = words(f.text);
     const items = st.inventory.filter(e => (!f.slot ? (!f.cat || e.cat === f.cat) : (e.fits || []).includes(f.slot)) && ws.every(w => norm(e.name).includes(w)));
     $("#rig").innerHTML = items.map(e => `<button class="rcell${e.equipped ? " eq" : ""}" data-key="${esc(e.key)}">${itemIcon(e.def_id, e.q, { lvl: e.lvl, ench: e.ench, n: e.n })}
-      <span class="nm">${esc(e.name)}</span>${e.egg ? (e.egg.ready ? `<span class="eqm ready">gotowe!</span>` : `<span class="pbar thin"><i style="width:${Math.min(100, 100 * e.egg.progress / e.egg.target)}%"></i></span>`) : ""}${e.equipped ? `<span class="eqm">założone</span>` : ""}</button>`).join("")
+      <span class="nm">${esc(e.name)}</span>${e.egg ? (e.egg.ready ? `<span class="eqm ready">gotowe!</span>` : `<span class="pbar thin"><i style="width:${Math.min(100, 100 * e.egg.progress / e.egg.target)}%"></i></span>`) : ""}${e.target ? `<span class="eqm tgt">cel ulepszania</span>` : e.equipped ? `<span class="eqm">założone</span>` : ""}${e.legacy ? `<span class="eqm arch">archiwalny</span>` : ""}</button>`).join("")
       || `<div class="muted small" style="padding:8px">${f.slot ? "Nie masz jeszcze przedmiotu do tego miejsca. Zdobywaj łup w dungeonach albo kup go u handlarza." : "Brak przedmiotów. Monety dostajesz za każdy trening, a przedmioty i surowce - za zadania i dungeony."}</div>`;
   };
   fill();
@@ -229,18 +236,23 @@ function itemSheet(key, wantSlot = "") {
   const nEnch = (x.lines || []).filter(l => l.t === "enchant").length;
   const chest = x.chest ? `<div class="card small">${ic("chest", 16)}<b>Zawartość:</b> ${esc(x.chest_info.mats)} szt. surowców jakości ${x.qsym} (${esc(x.qname)}) na pewno, ${x.chest_info.equip}% szans na jeden przedmiot wyposażenia tej jakości (poziom 0, ${x.chest_info.ench}% na zaklęcie).
       <div class="muted">Skrzynia nie zawiera esencji, jajek ani petów. Nie można jej sprzedać.</div></div>` : "";
+  /* v3.0 Beta 1.6: archiwum, cel ulepszania, lista poszukiwanych */
+  const arch = x.legacy ? `<div class="card small archive">${ic("lock", 13)}${x.alias ? esc(x.alias) : "Archiwalny przedmiot - nie wypada już z łupu, skrzyń ani u handlarza, ale możesz go nosić, ulepszać, zaklinać i sprzedać."}${x.alias ? `<div class="muted">Sprzedaż - po własnej wartości. Nic nie zamienia się samo.</div>` : ""}</div>` : "";
   sheet(`<div class="ihead">${itemIcon(x.def_id, x.q, { lvl: x.lvl, ench: nEnch, cls: "big" })}<div class="grow">
       <h2 style="color:${x.qcolor}">${esc(x.name)}${x.kind === "stack" && x.n > 1 ? ` <span class="muted">×${x.n}</span>` : ""}</h2>
-      <div class="small"><b style="color:${x.qcolor}">${x.qsym} · ${esc(x.qname)}</b>${x.kind === "item" && x.equipable ? ` · poziom ${x.lvl}/10` : ""}${x.equipped ? ` · <span class="pos">założone</span>` : ""}</div>
+      <div class="small"><b style="color:${x.qcolor}">${x.qsym} · ${esc(x.qname)}</b>${x.kind === "item" && x.equipable ? ` · poziom ${x.lvl}/10` : ""}${x.equipped ? ` · <span class="pos">założone</span>` : ""}${x.is_target ? ` · <span class="gold">cel ulepszania</span>` : ""}${x.legacy ? ` · <span class="muted">archiwalny</span>` : ""}</div>
       <div class="muted small">${esc(x.head)}</div></div></div>
-    ${lines ? `<div class="card">${lines}</div>` : ""}${set}${cmp}${egg}${scr}${chest}
+    ${arch}${lines ? `<div class="card">${lines}</div>` : ""}${set}${cmp}${egg}${scr}${chest}
     <div class="lore small">${esc(x.desc)}</div>
     <div class="muted small">${x.nosell ? "Nie do sprzedania" : `Wartość u handlarza: ${monet(x.value)}${x.kind === "stack" ? " za sztukę" : ""}`}${x.origin ? ` · pochodzenie: ${esc(x.origin)}` : ""}</div>
     ${acts ? `<div class="btns">${acts}</div>` : ""}
     ${x.chest ? `<div class="btns"><button class="primary" id="iopen">${ic("chest", 16)}Otwórz skrzynię</button></div>` : ""}
     <div class="btns">${x.equipable ? `<button id="iup">${ic("hammer", 15)}Ulepsz</button>` : ""}${x.enchantable ? `<button id="ien">${ic("enchant", 15)}Zaklnij</button>` : ""}${x.scroll ? `<button id="isc">${ic("enchant", 15)}Nałóż u zaklinacza</button>` : ""}<button id="icol">${ic("book", 15)}Pokaż w kolekcji</button></div>
+    ${x.equipable || x.can_wish ? `<div class="btns">${x.equipable ? `<button id="itg">${ic("hammer", 15)}${x.is_target ? "Usuń cel ulepszania" : "Cel ulepszania"}</button>` : ""}${x.can_wish ? `<button id="iws">${ic(x.wish ? "star" : "star0", 15)}${x.wish ? "Już nie szukam" : "Szukam takiego"}</button>` : ""}</div>` : ""}
     <div class="btns"><button id="ix">Zamknij</button></div>`, s => {
     $("#ix", s).onclick = closeSheet;
+    if ($("#itg", s)) $("#itg", s).onclick = () => huntTarget(x.is_target ? "" : key, () => itemSheet(key, wantSlot));
+    if ($("#iws", s)) $("#iws", s).onclick = () => huntWish(x.def_id, () => itemSheet(key, wantSlot));
     s.querySelectorAll("[data-eq]").forEach(b => (b.onclick = () => {
       const r = call("rpg_equip", key, b.dataset.eq);
       if (!r.ok) return toast(r.error, 4000);
@@ -287,6 +299,47 @@ function customSheet() {
   });
 }
 
+/* ---------------- v3.0 Beta 1.6: CEL ULEPSZANIA I LISTA POSZUKIWANYCH (rebalans) ----------------
+   Cel ulepszania: surowce z łupu częściej uzupełniają jego braki, dungeon daje porcje dokładnie potrzebnego surowca,
+   a handlarz czasem ma brakujący składnik. Lista poszukiwanych (maks. 3): wyraźnie większa szansa na te przedmioty
+   w dungeonach - bez gwarancji i bez pokazywania procentów (ukryta ochrona przed pechem liczy rdzeń). */
+function huntTarget(iid, after) {
+  betaInfo("rpg_hunt", "Cel ulepszania i lista poszukiwanych", () => {
+    const r = call("rpg_target", iid);
+    if (!r.ok) return toast(r.error, 3500);
+    FX.play("tap");
+    toast(iid ? "Cel ulepszania ustawiony - łup częściej uzupełni jego braki." : "Cel ulepszania usunięty.", 3500);
+    if (after) after();
+  });
+}
+function huntWish(def, after) {
+  betaInfo("rpg_hunt", "Cel ulepszania i lista poszukiwanych", () => {
+    const r = call("rpg_wish", def);
+    if (!r.ok) return toast(r.error, 4000);
+    FX.play("tap");
+    toast(r.on ? `Dodano do poszukiwanych (${r.n}/${r.max}) - częściej trafi się w dungeonach.` : `Usunięto z poszukiwanych (${r.n}/${r.max}).`, 3500);
+    if (after) after();
+  });
+}
+function huntCard(opts = {}) {
+  const h = call("rpg_hunt");
+  rpgIcons([...h.wish.map(w => w.def_id), ...(h.target ? [h.target.def_id] : [])]);
+  const t = h.target;
+  return `<div class="card hunt" id="hunt"><h3>${ic("star", 15)}POSZUKIWANE I CEL ULEPSZANIA</h3>
+    ${h.wish.length ? `<div class="hwish">${h.wish.map(w => `<button class="rcell" data-hw="${w.def_id}">${itemIcon(w.def_id, 1, { nosym: true, gray: !w.owned })}<span class="nm">${esc(w.name)}</span></button>`).join("")}</div>`
+      : `<div class="muted small">Nic nie szukasz. W Kolekcji albo na karcie przedmiotu dotknij „Szukam takiego” (maks. ${h.max}).</div>`}
+    ${h.hint ? `<div class="small gold" style="margin-top:4px">${ic("sparkle", 12)}${esc(h.hint)}</div>` : ""}
+    ${t ? `<div class="item tap" data-ht="${esc(t.key)}" style="margin-top:6px">${itemIcon(t.def_id, t.q, { lvl: t.lvl, ench: t.ench })}<div class="nm"><b>${esc(t.name)}</b><span class="muted small">cel ulepszania · ${t.ok ? `<span class="pos">gotowe do ulepszenia u kowala</span>` : t.missing.length ? "brakuje: " + esc(t.missing.slice(0, 3).join(", ")) + (t.missing.length > 3 ? "…" : "") : esc(t.kind === "max" ? "najwyższy poziom i jakość" : "brakuje monet")}</span></div></div>`
+      : `<div class="muted small" style="margin-top:6px">Brak celu ulepszania - łup uzupełnia braki założonego wyposażenia. Cel ustawisz na karcie przedmiotu (także niezałożonego).</div>`}
+    ${opts.note ? `<div class="muted small" style="margin-top:4px">${opts.note}</div>` : ""}</div>`;
+}
+function bindHunt(root) {
+  root.addEventListener("click", e => {
+    const w = e.target.closest("[data-hw]"); if (w) { e.stopPropagation(); return defSheet(w.dataset.hw, null, 0); }
+    const t = e.target.closest("[data-ht]"); if (t) { e.stopPropagation(); return itemSheet(t.dataset.ht); }
+  });
+}
+
 /* ---------------- KOLEKCJA (rozdz. 17) - siatka z wirtualizacją: w DOM tylko widoczne wiersze ---------------- */
 function renderCollection() {
   const c = call("rpg_collection"), f = RPG.col, sm = c.summary;
@@ -324,7 +377,7 @@ function renderCollection() {
       const i = r0 * cols + k, top = Math.floor(i / cols) * ROWH, left = (i % cols) * (100 / cols);
       const best = x.found.length ? Math.max(...x.found) : x.qs[0];
       return `<button class="ccell" data-def="${x.id}" style="top:${top}px;left:${left}%;width:${100 / cols}%">${itemIcon(x.id, best, { gray: !x.found.length, nosym: true })}
-        <span class="nm">${esc(x.name)}</span><span class="qdots">${x.qs.map(q => `<i class="${x.found.includes(q) ? "on" : ""}" style="--qc:${S.rq[q]}"></i>`).join("")}</span></button>`;
+        ${x.wish ? `<i class="cwish">${ic("star", 14)}</i>` : ""}<span class="nm">${esc(x.name)}${x.legacy ? ` <span class="muted">(arch.)</span>` : ""}</span><span class="qdots">${x.qs.map(q => `<i class="${x.found.includes(q) ? "on" : ""}" style="--qc:${S.rq[q]}"></i>`).join("")}</span></button>`;
     }).join("");
   };
   function onScroll() {                               // najwyżej raz na klatkę; zapasowo po 120 ms (gdy klatki stoją)
@@ -353,6 +406,8 @@ function defSheet(id, q, lvl) {
   sheet(`<div class="ihead">${itemIcon(id, x.q, { gray, lvl: x.lvl, cls: "big" })}<div class="grow"><h2 style="color:${x.qcolor}">${esc(x.name)}</h2>
       <div class="small"><b style="color:${x.qcolor}">${x.qsym} · ${esc(x.qname)}</b>${x.equip ? ` · poziom ${x.lvl}/10 · mnożnik ×${x.m}` : ""}</div>
       <div class="muted small">${esc(x.head)}${gray ? " · jeszcze nie zdobyty w tej jakości" : ""}</div></div></div>
+    ${x.legacy ? `<div class="card small archive">${ic("lock", 13)}${x.alias ? esc(x.alias) : "Archiwalny przedmiot (od Bety 1.6) - nie wypada już z łupu, skrzyń ani u handlarza. Zdobyte egzemplarze możesz nosić, ulepszać, zaklinać i sprzedać."}</div>` : ""}
+    ${x.can_wish ? `<div class="btns"><button id="dws" class="${x.wish ? "" : "primary"}">${ic(x.wish ? "star" : "star0", 15)}${x.wish ? "Już nie szukam" : "Szukam takiego"}</button></div>` : ""}
     <div class="chips">${x.qualities.map(qq => `<button class="chip ${qq === x.q ? "on" : ""}" data-q="${qq}" style="--qc:${S.rq[qq]}"><i class="qdot" style="background:${S.rq[qq]}"></i>${["", "I", "II", "III", "IV", "V", "VI"][qq]}</button>`).join("")}</div>
     ${x.equip ? `<div class="setrow"><div class="row"><span class="grow">Poziom</span><b id="dl">${x.lvl}</b></div><input type="range" id="dlv" min="0" max="10" step="1" value="${x.lvl}" style="--v:${x.lvl * 10}%"></div>` : ""}
     ${x.lines ? `<div class="card">${x.lines.map(l => `<div class="small ${l.t === "base" ? "" : l.neg ? "neg" : "pos"}">${esc(l.text)}</div>`).join("")}</div>` : ""}
@@ -363,6 +418,10 @@ function defSheet(id, q, lvl) {
     ${x.pool && x.pool.length ? `<details class="card"><summary class="small"><b>Możliwe zaklęcia</b> (zakresy dla tej jakości)</summary>${x.pool.map(t => `<div class="small">${esc(t)}</div>`).join("")}</details>` : ""}
     <div class="btns"><button id="dx">Zamknij</button></div>`, s => {
     $("#dx", s).onclick = closeSheet;
+    if ($("#dws", s)) $("#dws", s).onclick = () => huntWish(id, () => {
+      if (S.tab === "rpg" && (S.rsub === "collection" || S.rsub === "dungeons")) render();   // gwiazdka / karta poszukiwanych
+      defSheet(id, x.q, x.lvl || 0);
+    });
     s.querySelectorAll("[data-q]").forEach(b => (b.onclick = () => defSheet(id, +b.dataset.q, x.lvl || 0)));
     const r = $("#dlv", s);
     if (r) { r.oninput = () => { $("#dl", s).textContent = r.value; r.style.setProperty("--v", r.value * 10 + "%"); }; r.onchange = () => defSheet(id, x.q, +r.value); }
@@ -380,8 +439,8 @@ function renderMerchant() {
   <div class="rtop"><span class="coins">${ic("coin", 20)}<b>${m.coins}</b> ${monetW(m.coins)}</span><span class="muted small">nowe towary za ${esc(m.reset)}</span></div>
   ${mSeg(RPG.mtab)}
   ${buy ? `<div class="rgrid offers">${m.offers.map(o => `<button class="rcell offer${o.bought ? " sold" : ""}" data-of="${o.id}">${itemIcon(o.def_id, o.q, { n: o.n })}
-      <span class="nm">${esc(o.name)}</span><span class="price${o.can || o.bought ? "" : " neg"}">${o.bought ? "kupione" : `${ic("coin", 13)}${o.price}`}</span></button>`).join("")}</div>
-    <div class="muted small" style="padding:6px">Towary zmieniają się codziennie o północy. Cena zakupu to 3-5 razy wartość sprzedaży.</div>`
+      <span class="nm">${esc(o.name)}</span>${o.missing ? `<span class="eqm tgt">do celu</span>` : ""}<span class="price${o.can || o.bought ? "" : " neg"}">${o.bought ? "kupione" : `${ic("coin", 13)}${o.price}`}</span></button>`).join("")}</div>
+    <div class="muted small" style="padding:6px">Towary zmieniają się codziennie o północy. Cena zakupu to ok. 2-3 razy wartość sprzedaży. „Do celu” - składnik, którego brakuje Twojemu celowi ulepszania.</div>`
   : `<div class="list">${m.inventory.map(e => `<div class="item tap" data-se="${esc(e.key)}">${itemIcon(e.def_id, e.q, { n: e.n, lvl: e.lvl })}
       <div class="nm"><b>${esc(e.name)}</b><span class="muted small">${esc(e.qname)}${e.n > 1 ? ` · ×${e.n}` : ""}${e.equipped ? " · założone" : ""}</span></div>
       <b class="gold" style="flex:none">${e.value}${e.n > 1 ? "/szt." : ""}</b></div>`).join("") || `<div class="item muted">Nie masz nic do sprzedania.</div>`}</div>
@@ -541,22 +600,24 @@ function renderSmith() {
   const conf = k.conflicts.map(c => `<div class="card small lockwhy">${ic("info", 14)}Po połączeniu danych z drugim telefonem: ${esc(c.text)}
       <div class="btns"><button data-ack="${esc(c.id)}">Rozumiem</button><button data-sk="eq">Pokaż kowala</button></div></div>`).join("");
   const eq = k.items.map(e => `<div class="item tap" data-up="${esc(e.key)}">${itemIcon(e.def_id, e.q, { lvl: e.lvl, ench: e.ench })}
-      <div class="nm"><b>${esc(e.name)}</b><span class="muted small blk">${esc(e.qname)} · poziom ${e.lvl}${e.equipped ? " · założone" : ""}</span>
+      <div class="nm"><b>${esc(e.name)}</b><span class="muted small blk">${esc(e.qname)} · poziom ${e.lvl}${e.equipped ? " · założone" : ""}${e.target ? ` · <span class="gold">cel ulepszania</span>` : ""}${e.legacy ? " · archiwalny" : ""}</span>
       <span class="small blk ${e.max ? "muted" : e.can ? "pos" : "muted"}">${esc(e.action)}${e.max ? "" : e.can ? " · gotowe" : " · brakuje składników"}</span></div><span class="muted">›</span></div>`).join("")
     || `<div class="item muted">Nie masz jeszcze wyposażenia. Zdobywaj je w dungeonach albo kup u handlarza.</div>`;
   const mats = k.mats.map(e => `<div class="item tap" data-um="${esc(e.key)}">${itemIcon(e.def_id, e.q, { n: e.n })}
-      <div class="nm"><b>${esc(e.name)}</b><span class="muted small blk">${esc(e.qname)} → <b style="color:${e.to.qcolor};display:inline">${esc(e.to.qname)}</b> · masz ${e.n} z ${e.need} szt.</span>
-      <span class="small blk ${e.can ? "pos" : "muted"}">${e.can ? "gotowe" : "brakuje składników"} · ${monet(e.coins)} + Uranit</span></div><span class="muted">›</span></div>`).join("")
+      <div class="nm"><b>${esc(e.name)}</b><span class="muted small blk">${esc(e.qname)} → <b style="color:${e.to.qcolor};display:inline">${esc(e.to.qname)}</b> · masz ${e.n} z ${e.need} szt.${e.alias ? ` (w tym ${e.alias} archiwalnych)` : ""}</span>
+      <span class="small blk ${e.can ? "pos" : "muted"}">${e.can ? "gotowe" : "brakuje składników"} · ${monet(e.coins)}</span></div><span class="muted">›</span></div>`).join("")
     || `<div class="item muted">Nie masz surowców do przemiany. Surowce zdobywasz w zadaniach, dungeonach i u handlarza.</div>`;
   main().innerHTML = rpgNav() + `
   <div class="rtop"><span class="coins">${ic("coin", 20)}<b>${k.coins}</b> ${monetW(k.coins)}</span>
     <span class="coins">${itemIcon("mat_URANIT", 3, { nosym: true, cls: "tiny" })}<b class="uran">${k.uranit}</b> Uranit</span></div>
   ${conf}
   <div class="seg"><button data-sk="eq" class="${seg === "eq" ? "on" : ""}">Wyposażenie</button><button data-sk="mat" class="${seg === "mat" ? "on" : ""}">Surowce</button></div>
+  ${seg === "eq" ? huntCard() : ""}
   ${seg === "eq" ? `<div class="list">${eq}</div>
-    <div class="muted small" style="padding:6px">Poziom 0-10: materiały z receptury w jakości przedmiotu + monety. Od poziomu 10: wyższa jakość za materiały następnej jakości, Uranit i monety (poziom wraca do 0, statystyki i tak rosną). Zaklęcia zostają.</div>`
+    <div class="muted small" style="padding:6px">Poziom 0-10: materiały z receptury w jakości przedmiotu + monety. Od poziomu 10: wyższa jakość za materiały następnej jakości, Uranit i monety (poziom wraca do 0, statystyki i tak rosną). Zaklęcia zostają. Archiwalne surowce zastępują swoje aktywne odpowiedniki.</div>`
   : `<div class="list">${mats}</div>
-    <div class="muted small" style="padding:6px">Przemiana: 5 sztuk surowca jakości I (6 dla II, 7 dla III…) + 1 Uranit + 50 monet × jakość = 1 sztuka tego samego surowca o jakości wyżej. Uranitu nie da się ulepszać.</div>`}`;
+    <div class="muted small" style="padding:6px">Przemiana: 3 sztuki surowca jakości I (4 dla II, 5 dla III…) + 20 monet × jakość = 1 sztuka tego samego surowca o jakości wyżej - bez Uranitu. Archiwalne surowce liczą się do swojego aktywnego odpowiednika. Uranitu nie da się ulepszać.</div>`}`;
+  if ($("#hunt")) bindHunt($("#hunt"));
   main().onclick = e => {
     const sk = e.target.closest("[data-sk]");
     if (sk) { RPG.stab = sk.dataset.sk; return renderSmith(); }
@@ -570,7 +631,7 @@ function renderSmith() {
 }
 function smithLines(lines, coins, coinsHave, coinsOk) {
   return lines.map(l => `<div class="row small sline ${l.ok ? "" : "miss"}">${itemIcon(l.def_id, l.q, { nosym: true, cls: "tiny" })}
-      <span class="grow">${esc(l.name)} <span style="color:${l.qcolor}">${l.qsym}</span></span><b>${l.have} / ${l.need}</b></div>`).join("") +
+      <span class="grow">${esc(l.name)} <span style="color:${l.qcolor}">${l.qsym}</span>${l.alias ? ` <span class="muted">(w tym ${l.alias} archiwalnych)</span>` : ""}</span><b>${l.have} / ${l.need}</b></div>`).join("") +
     `<div class="row small sline ${coinsOk ? "" : "miss"}"><span class="tinyc">${ic("coin", 18)}</span><span class="grow">Monety</span><b>${coinsHave} / ${coins}</b></div>`;
 }
 function smithSheet(iid) {
@@ -647,7 +708,7 @@ function smithMatSheet(key, k) {
   const token = smithToken(), max = Math.max(1, x.kmax);
   sheet(`<div class="ihead">${itemIcon(x.def_id, x.q, { cls: "big" })}<div class="grow"><h2>${esc(x.name)}</h2>
       <div class="small"><b style="color:${x.qcolor}">${x.qsym} · ${esc(x.qname)}</b> → <b style="color:${x.to_q.qcolor}">${x.to_q.qsym} · ${esc(x.to_q.qname)}</b></div>
-      <div class="muted small">${x.per.n} szt. + 1 Uranit + ${monet(x.per.coins)} = 1 szt. jakości wyżej</div></div></div>
+      <div class="muted small">${x.per.n} szt. ${esc(x.qname.toLowerCase())}${x.per.uranit ? " + " + x.per.uranit + " Uranit" : ""} + ${monet(x.per.coins)} = 1 szt. ${esc(x.to_q.qname.toLowerCase())}</div></div></div>
     ${max > 1 ? `<div class="setrow"><div class="row"><span class="grow">Ile przemian</span><b id="mk">${x.k}</b></div><input type="range" id="mkr" min="1" max="${max}" value="${x.k}" style="--v:${100 * (x.k - 1) / Math.max(1, max - 1)}%"></div>` : ""}
     <div class="card"><div class="small muted" style="margin-bottom:2px">Składniki (masz / potrzeba)</div>${smithLines(x.lines, x.coins, x.coins_have, x.coins_ok)}
       <div class="row small" style="margin-top:6px"><span class="grow">Otrzymasz</span><b style="color:${x.to_q.qcolor}">${x.k} × ${esc(x.name)} (${esc(x.to_q.qname)})</b></div></div>
@@ -689,7 +750,7 @@ function renderEnch() {
   const conf = k.conflicts.map(c => `<div class="card small lockwhy">${ic("info", 14)}Po połączeniu danych z drugim telefonem: ${esc(c.text)}
       <div class="btns"><button data-eack="${esc(c.id)}">Rozumiem</button></div></div>`).join("");
   const eq = k.items.map(e => `<div class="item tap" data-en="${esc(e.key)}">${itemIcon(e.def_id, e.q, { lvl: e.lvl, ench: e.ench })}
-      <div class="nm"><b>${esc(e.name)}</b><span class="muted small blk">${esc(e.qname)} · poziom ${e.lvl}${e.equipped ? " · założone" : ""}</span>
+      <div class="nm"><b>${esc(e.name)}</b><span class="muted small blk">${esc(e.qname)} · poziom ${e.lvl}${e.equipped ? " · założone" : ""}${e.target ? ` · <span class="gold">cel ulepszania</span>` : ""}${e.legacy ? " · archiwalny" : ""}</span>
       <div class="ench-list">${enchRows(e.rows, "bez zaklęć")}</div></div><span class="muted">›</span></div>`).join("")
     || `<div class="item muted">Nie masz jeszcze wyposażenia. Zdobywaj je w dungeonach albo kup u handlarza.</div>`;
   const sc = k.scrolls.map(e => `<div class="item tap" data-sc="${esc(e.key)}">${itemIcon(e.def_id, e.q)}
@@ -998,9 +1059,11 @@ function devSimDone(r) {
       <div class="row"><span class="grow">Uranit</span><b>+${m.uranit}</b></div>
       <div class="row"><span class="grow">Skarby</span><b>+${m.treasures}</b></div>
       <div class="row"><span class="grow">Surowce (sztuk)</span><b>+${m.mats}</b></div><div class="qtags">${m.mats_q.map(chip).join("")}</div>
-      ${m.gear ? `<div class="row"><span class="grow">w tym dla założonego wyposażenia</span><b>${m.gear}</b></div>` : ""}
+      ${m.gear ? `<div class="row"><span class="grow">w tym dla celu / założonego wyposażenia</span><b>${m.gear}</b></div>` : ""}
       <div class="row"><span class="grow">Wyposażenie</span><b>+${m.equip}</b></div><div class="qtags">${m.equip_q.map(chip).join("")}</div>
       <div class="row"><span class="grow">w tym zaklęte</span><b>${m.enchanted}</b></div>
+      ${m.wish ? `<div class="row"><span class="grow">w tym poszukiwane</span><b>${m.wish}</b></div>` : ""}
+      <div class="row"><span class="grow">Archiwalne (powinno być 0)</span><b>${m.legacy || 0}</b></div>
       <div class="row"><span class="grow">Jajka</span><b>+${m.eggs}</b></div></div>
     <div class="btns"><button id="dr0">Zamknij</button><button class="primary" id="dr1">Jeszcze raz</button></div>`, s => {
     $("#dr0", s).onclick = () => { closeSheet(); render(); };
@@ -1308,7 +1371,8 @@ function renderDuel() {
   <details class="card small pool"><summary>Jak przebiega pojedynek?</summary>
     <div>• Maks. ${d.rounds} rund. W każdej obaj wybieracie akcję (${d.secs} s, potem automatycznie Obrona); ruchy są odkrywane razem.</div>
     ${d.actions.filter(a => a.info).map(a => `<div>• <b>${esc(a.name)}</b> - ${esc(a.info)}.</div>`).join("")}
-    <div>• <b>Zdolność peta</b> - zależna od gatunku, potem odnowienie 3-4 rundy.</div>
+    <div>• <b>Skupienie</b> - na start ${(d.focus || {}).start || 2}, maks. ${(d.focus || {}).max || 4}, +1 po każdej rundzie. Koszty: ${d.actions.filter(a => a.cost).map(a => `${esc(a.name)} ${a.cost}`).join(", ")}; pozostałe akcje są darmowe. Akcja, na którą nie stać, zamienia się w Obronę.</div>
+    <div>• <b>Zdolność peta</b> - zależna od gatunku, koszt 2 Skupienia, potem odnowienie 3-4 rundy.</div>
     <div>• Obrażenia w rundzie = DPS broni za 1 sekundę; liczą się krytyk, unik, blok, pancerz i odporności. Po ${d.rounds} rundach wygrywa ten, komu zostało więcej % HP.</div>
     <div>• Pojedynek nie zmienia XP, rekordów ani ekwipunku. Wymieniane są tylko dane do walki (pseudonim, wygląd, wyposażenie, pet, premie drzewka).</div></details>`;
   main().onclick = e => {
@@ -1499,21 +1563,43 @@ async function duelSendQRGuest(r, b) {
   }));
 }
 /* --- arena --- */
+/* v3.0 Beta 1.6: Skupienie (start 2, maks. 4, +1 po każdej rundzie) i 4 nowe akcje - koszty i opisy z rdzenia
+   (duel_info). Akcje, na które nie stać, są wyszarzone; dwa rzędy po 5 przycisków (małe ekrany). */
+const DACT = ["atk", "quick", "heavy", "feint", "guard", "def", "counter", "parry", "focus", "pet"];
+function duelMeta() {
+  if (!DU.meta) {
+    const d = RPG.duel || call("duel_info", meName());
+    DU.meta = { act: Object.fromEntries(d.actions.map(a => [a.id, a])), focus: d.focus || { start: 2, max: 4 } };
+  }
+  return DU.meta;
+}
+const duelName = a => (a === "pet" && DU.cards ? (DU.cards[DU.side].pet || {}).ability || "Pet" : (duelMeta().act[a] || {}).name || a);
+function focusPips(n, max, cls = "") {
+  return `<span class="fpips ${cls}" title="Skupienie ${n} / ${max}">${Array.from({ length: max }, (_, i) => `<i class="${i < n ? "on" : ""}"></i>`).join("")}</span>`;
+}
 function duelArena() {
-  const st = DU.st, me = DU.side, op = 1 - me, c = DU.cards;
-  const avail = DU.avail || (c[me].pet ? ["atk", "heavy", "quick", "def", "counter", "pet"] : ["atk", "heavy", "quick", "def", "counter"]);
-  const names = { atk: "Atak", heavy: "Mocny cios", quick: "Szybki atak", def: "Obrona", counter: "Kontratak", pet: c[me].pet ? c[me].pet.ability : "Pet" };
-  const all = ["atk", "heavy", "quick", "def", "counter"].concat(c[me].pet ? ["pet"] : []);
+  const st = DU.st, me = DU.side, op = 1 - me, c = DU.cards, M = duelMeta();
+  const foc = st.focus || [M.focus.start, M.focus.start], fmax = M.focus.max, buff = st.buff || [0, 0];
+  const can = a => (M.act[a] ? M.act[a].cost : 0) <= foc[me] && (a !== "pet" || (c[me].pet && !st.cd[me]));
+  const avail = DU.avail || DACT.filter(can);
+  const all = DACT.filter(a => a !== "pet" || c[me].pet);
   const side = (i, cls) => `<div class="dside ${cls}" id="ds${i}"><div class="dname">${esc(c[i].name)}</div>
     <div class="hpbar"><i id="hp${i}" style="width:${Math.max(0, 100 * st.hp[i] / st.max[i])}%"></i></div><div class="small center" id="hpt${i}">${Math.max(0, Math.round(st.hp[i]))} / ${Math.round(st.max[i])} HP</div>
+    <div class="small center dfoc">${focusPips(foc[i], fmax)}${buff[i] ? `<span class="gold" title="Przygotowany atak">${ic("sparkle", 12)}</span>` : ""}</div>
     <div class="dfig">${charSvg(c[i].character)}${c[i].pet ? petSvg(c[i].pet.art, "dpet", c[i].pet.name) : ""}<span class="dfloat" id="df${i}"></span></div></div>`;
   main().innerHTML = `<div class="arena">
     <div class="dtop"><b>Runda ${Math.min(st.r + 1, 8)} / 8</b><span class="muted small">${DU.kind === "bot" ? "trening z cieniem" : DU.kind === "qr" ? "kody QR" : "Wi-Fi"}${st.mode === "friend" ? " · towarzyski" : ""}</span><span id="dtime" class="gold"></span></div>
     <div class="dfield">${side(me, "me")}<div class="dvs">VS</div>${side(op, "opp")}</div>
     <div class="dlog" id="dlog">${(DU.lines || []).map(l => `<div>${esc(l)}</div>`).join("")}</div>
-    <div class="dacts" id="dacts">${all.map(a => `<button data-da="${a}" ${avail.includes(a) && !DU.my && !st.done ? "" : "disabled"}>${esc(names[a])}${a === "pet" && !avail.includes("pet") ? ` <span class="muted">(${st.cd[me]})</span>` : ""}</button>`).join("")}</div>
+    <div class="row small dfocrow"><span class="grow">Skupienie: <b>${foc[me]}</b> / ${fmax} (+1 po rundzie)${buff[me] ? ` · <span class="gold">przygotowany atak (${buff[me]} ${buff[me] === 1 ? "runda" : "rundy"})</span>` : ""}</span><button class="ghost icbtn" id="dhelp" aria-label="Akcje i koszty">${ic("info", 16)}</button></div>
+    <div class="dacts" id="dacts">${all.map(a => {
+      const cost = M.act[a] ? M.act[a].cost : 0, on = avail.includes(a) && !DU.my && !st.done;
+      return `<button data-da="${a}" ${on ? "" : "disabled"} title="${esc((M.act[a] || {}).info || "")}"><span class="dan">${esc(duelName(a))}</span>${cost ? focusPips(cost, cost, "cost") : `<span class="dfree">0</span>`}${a === "pet" && st.cd[me] ? `<span class="muted"> (${st.cd[me]})</span>` : ""}</button>`;
+    }).join("")}</div>
     <div class="btns"><button class="ghost" id="dquit">Opuść pojedynek</button></div></div>`;
   main().onclick = e => {
+    if (e.target.closest("#dhelp")) return infoSheet("Akcje i Skupienie", `Skupienie: start ${M.focus.start}, maks. ${fmax}, +1 po każdej rundzie. Koszt akcji pobierany jest przy rozstrzygnięciu; akcja, na którą nie stać, zamienia się w Obronę.\n\n` +
+      all.map(a => `• ${duelName(a)} (koszt ${M.act[a] ? M.act[a].cost : 0}) - ${a === "pet" ? "zdolność peta, potem odnowienie" : (M.act[a] || {}).info}`).join("\n"));
     const b = e.target.closest("[data-da]"); if (b && !b.disabled) return duelChoose(b.dataset.da);
     if (e.target.closest("#dquit")) confirmSheet("Opuścić pojedynek?", "Walka zostanie przerwana bez zapisu i bez nagrody.", "Opuść", () => {
       try { if (DU.dc) DU.dc.send(JSON.stringify({ t: "bye" })); } catch (x) { /* - */ } DU.ending = true; duelClose(); render();
@@ -1538,7 +1624,7 @@ async function duelChoose(a) {
   DU.my = a; DU.mine[DU.st.r] = a;
   FX.play("tap");
   document.querySelectorAll("#dacts button").forEach(b => (b.disabled = true));
-  const log = $("#dlog"); if (log) log.innerHTML = `<div class="muted">Wybrano: ${esc(a === "pet" ? DU.cards[DU.side].pet.ability : { atk: "Atak", heavy: "Mocny cios", quick: "Szybki atak", def: "Obrona", counter: "Kontratak" }[a])}. Czekam na ruch rywala…</div>`;
+  const log = $("#dlog"); if (log) log.innerHTML = `<div class="muted">Wybrano: ${esc(duelName(a))}. Czekam na ruch rywala…</div>`;
   await DU.send(DU.st.r, a);
   duelTry();
 }

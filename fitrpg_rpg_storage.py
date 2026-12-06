@@ -25,11 +25,15 @@ blokują cofnięcie swoich wpisów (rozdz. 31.2). Aktywny pet to mały stan rpg[
 Stan (ekwipunek, saldo, partie, odkrycia kolekcji, blokady cofania) jest wyliczany z dziennika - zawsze tak samo, także
 po połączeniu danych z dwóch telefonów (suma zdarzeń po id). Wyposażenie postaci i wygląd to małe stany z czasem zmiany
 (nowsza zmiana wygrywa przy łączeniu).
+Beta 1.6 (rebalans): ulepszenie z polem "alias" zużywa FIFO także archiwalne odpowiedniki surowca (partie zachowują
+id i pochodzenie); lista poszukiwanych (rpg["wish"]) i cel ulepszania (rpg["target"]) to małe stany z czasem zmiany;
+liczniki ochrony przed pechem wynikają z zapisanych nagród (luck_step) - bez osobnego zapisu.
 
 Moduł nie zmienia XP ani żadnych obliczeń silnika treningowego (fitrpg_core).
 """
 import copy
 import hashlib
+import json
 import random
 import re
 import secrets
@@ -61,17 +65,19 @@ def seed_for(uid, src):
 def new_rpg(now=None):
     return dict(schema=B.SCHEMA_VERSION, uid=secrets.token_hex(6), activatedAt=now or now_iso(), balance=B.BALANCE_VERSION,
                 events=[], equipment={}, cosmetics=dict(B.COSMETIC_DEFAULT, at=""), flags={}, merchant={"lastDate": ""},
-                conflicts=[], pet={"id": None, "at": ""})
+                conflicts=[], pet={"id": None, "at": ""}, wish={"ids": [], "at": ""}, target={"iid": None, "at": ""})
 
 
 def ensure(data, now=None):
     """data["rpg"] - tworzony przy pierwszym otwarciu profilu w v3.0 (aktywacja). Stare dane nie dostają nagród
-    wstecz: nagradzane są tylko zdarzenia od chwili aktywacji (rozdz. 0 pkt 5-6, 22.11)."""
+    wstecz: nagradzane są tylko zdarzenia od chwili aktywacji (rozdz. 0 pkt 5-6, 22.11).
+    v3.0 Beta 1.6: lista poszukiwanych (wish) i cel ulepszania (target) - jak wyposażenie: nowsza zmiana wygrywa."""
     r = data.get("rpg")
     if not isinstance(r, dict) or not r.get("uid"):
         data["rpg"] = r = new_rpg(now)
     for k, v in (("events", []), ("equipment", {}), ("cosmetics", dict(B.COSMETIC_DEFAULT, at="")), ("flags", {}),
-                 ("merchant", {"lastDate": ""}), ("conflicts", []), ("pet", {"id": None, "at": ""})):
+                 ("merchant", {"lastDate": ""}), ("conflicts", []), ("pet", {"id": None, "at": ""}),
+                 ("wish", {"ids": [], "at": ""}), ("target", {"iid": None, "at": ""})):
         r.setdefault(k, copy.deepcopy(v))
     return r
 
@@ -236,13 +242,44 @@ def _rebuild(rpg):
         if it and it["state"] == "inventory":
             it["state"] = "equipped"
             eq[slot] = iid
+    luck = new_luck()                                    # v3.0 Beta 1.6: liczniki z nagród, które nadal obowiązują
+    for e in rewards.values():
+        luck_step(luck, e)
     return dict(items=items, lots=lots, rewards=rewards, reversed=reversed_, discovered=discovered, coins=coins,
                 debt=debt, sales=sales, buys=buys, equipment=eq, upgrades=upgrades,
                 upgrade_conflicts=[u for u in upgrades if not u["ok"]], reverse_conflicts=rev_conf,
                 enchants=enchants, enchant_conflicts=[x for x in enchants if not x["ok"]],
                 crystals=crystals, chests=chests, chest_conflicts=[x for x in chests if not x["ok"]], devs=devs,
                 pets=pets, pet_active=pet_active, pet_events=pet_evs, pet_conflicts=[x for x in pet_evs if not x["ok"]],
-                pets_found=pets_found, petxp_day=daypx, tree=tree, tree_events=tree_evs, duels=duels)
+                pets_found=pets_found, petxp_day=daypx, tree=tree, tree_events=tree_evs, duels=duels, luck=luck)
+
+
+# ------------------------------------------------------------------------------------------------
+#  v3.0 Beta 1.6: UKRYTA OCHRONA PRZED PECHEM (rebalans, rozdz. 3.4-3.6)
+#  Liczniki NIE są zapisywane osobno - wynikają z zapisanych nagród za dungeony (Beta 1.6+, pole "rs" >= 2), w
+#  kolejności dziennika. Każda nagroda zapisuje listę poszukiwanych z chwili dungeonu, więc: cofnięty dungeon znika z
+#  liczników, połączenie danych z dwóch telefonów liczy każdą nagrodę raz (kolejność: czas, numer), ponowne
+#  sync_rewards niczego nie dolicza, a zapisanych nagród nic nie przelosowuje.
+# ------------------------------------------------------------------------------------------------
+def new_luck():
+    return {"wish": {}, "q": 0}
+
+
+def luck_step(luck, e):
+    """Licznik celu (rozdz. 3.4): +1 dla każdego celu za dungeon z wyposażeniem, w którym nie wypadł ŻADEN cel; zdobyty
+    cel - 0 (pozostałe bez zmian); cel, którego nie było na liście w chwili dungeonu, traci licznik (usunięcie z listy
+    zeruje). Licznik jakości (Platyna / Elita): +1 za przedmiot bez Q5/Q6, 0 po Q5/Q6."""
+    if e.get("stype") != "dungeon" or int(e.get("rs", 1) or 1) < 2:
+        return luck
+    eq = [it for it in e.get("items", []) if not it.get("egg") and it.get("def") in I.DEFS and
+          I.is_equipment(I.DEFS[it["def"]])]
+    got = {it["def"] for it in eq}
+    wish = [d for d in e.get("wish") or [] if isinstance(d, str)]
+    miss = bool(eq) and not (got & set(wish))
+    luck["wish"] = {d: 0 if d in got else luck["wish"].get(d, 0) + (1 if miss else 0) for d in wish}
+    if int(e.get("tier", 0) or 0) in B.QPITY_TIERS and eq:
+        luck["q"] = 0 if any(int(it.get("q", 1)) >= 5 for it in eq) else luck["q"] + 1
+    return luck
 
 
 def _apply_tree(e, lots, debt, tree):
@@ -478,7 +515,8 @@ def _apply_chest(e, o, items, lots, discovered):
     kind, at = e.get("kind"), e.get("at", "")
     if kind == "buy":
         out, q, price = e.get("out") or {}, int(e.get("q", 0) or 0), int(e.get("price", 0) or 0)
-        if q not in B.QUALITIES or price != B.CHEST_PRICE[q] or not isinstance(out.get("iid"), str) or out["iid"] in items:
+        prices = {t.get(q) for t in [B.CHEST_PRICE] + list(B.CHEST_PRICE_OLD)}     # Beta 1.6: stare zakupy ważne
+        if q not in B.QUALITIES or price not in prices or not isinstance(out.get("iid"), str) or out["iid"] in items:
             return False, "nieprawidłowy zakup skrzyni"
         if _avail(lots, "crystal") < price:
             return False, "zabrakło kryształów (wydane na innym urządzeniu)"
@@ -507,9 +545,16 @@ def _apply_chest(e, o, items, lots, discovered):
     return False, "nieznana czynność skrzyni"
 
 
-def _avail(lots, kind, def_=None, q=None):
-    return sum(l["rem"] for l in lots.values() if l["kind"] == kind and l["rem"] > 0 and
-               (def_ is None or (l["def_"] == def_ and l["q"] == q)))
+def _match(l, def_, q, alias):
+    """Czy partia pasuje: ta sama definicja i jakość; z alias=True (Beta 1.6) także archiwalny odpowiednik
+    aktywnego surowca def_ (partia zachowuje własny identyfikator, pochodzenie i listę zużyć)."""
+    if def_ is None:
+        return True
+    return l["q"] == q and (l["def_"] == def_ or (alias and I.canon(l["def_"]) == def_))
+
+
+def _avail(lots, kind, def_=None, q=None, alias=False):
+    return sum(l["rem"] for l in lots.values() if l["kind"] == kind and l["rem"] > 0 and _match(l, def_, q, alias))
 
 
 def _apply_upgrade(e, o, items, lots, debt, discovered):
@@ -544,14 +589,15 @@ def _apply_upgrade(e, o, items, lots, debt, discovered):
             return False, "przedmiotu nie ma już w ekwipunku"
         if [int(it["q"]), int(it.get("lvl", 0))] != frm:
             return False, "ten przedmiot został już ulepszony na innym urządzeniu"
+    alias = bool(e.get("alias"))                         # Beta 1.6: składniki z archiwalnymi odpowiednikami
     if _avail(lots, "coin") - debt < int(e.get("coins", 0)):
         return False, "zabrakło monet (wydane na innym urządzeniu)"
     for (d, q), n in need.items():
-        if _avail(lots, "stack", d, q) < n:
+        if _avail(lots, "stack", d, q, alias and d != "mat_URANIT") < n:
             return False, "zabrakło surowców (zużyte na innym urządzeniu)"
     _consume(lots, "coin", int(e.get("coins", 0)), e["id"])
     for (d, q), n in need.items():
-        _consume(lots, "stack", n, e["id"], def_=d, q=q)
+        _consume(lots, "stack", n, e["id"], def_=d, q=q, alias=alias and d != "mat_URANIT")
     if it is not None:
         it["q"], it["lvl"] = int(e["to"][0]), int(e["to"][1])
         it["hist"].append(dict(id=e["id"], kind=e["kind"], frm=list(e["frm"]), to=list(e["to"]), at=e.get("at", "")))
@@ -646,11 +692,12 @@ def _apply_enchant(e, o, items, lots, debt, discovered):
     return True, None
 
 
-def _consume(lots, kind, n, by, def_=None, q=None):
-    """Zużycie FIFO z partii (monety albo stos danego surowca / skarbu). Zwraca niedobór (0 = wystarczyło)."""
+def _consume(lots, kind, n, by, def_=None, q=None, alias=False):
+    """Zużycie FIFO z partii (monety albo stos danego surowca / skarbu; z alias=True - także archiwalnych odpowiedników,
+    najstarsze najpierw). Zwraca niedobór (0 = wystarczyło)."""
     need = int(n)
-    for l in sorted((l for l in lots.values() if l["kind"] == kind and l["rem"] > 0 and
-                     (def_ is None or (l["def_"] == def_ and l["q"] == q))), key=lambda l: (l["ord"], l["id"])):
+    for l in sorted((l for l in lots.values() if l["kind"] == kind and l["rem"] > 0 and _match(l, def_, q, alias)),
+                    key=lambda l: (l["ord"], l["id"])):
         take = min(need, l["rem"])
         l["rem"] -= take
         l["used"].append(by)
@@ -678,12 +725,13 @@ def add_event(rpg, ev):
 # ------------------------------------------------------------------------------------------------
 #  EKWIPUNEK: widoki, stosy, wyposażenie
 # ------------------------------------------------------------------------------------------------
-def stacks(st):
-    """Stosy widoczne w ekwipunku: suma partii o tej samej definicji i jakości."""
+def stacks(st, canon=False):
+    """Stosy widoczne w ekwipunku: suma partii o tej samej definicji i jakości. canon=True (Beta 1.6): sumy według
+    aktywnego odpowiednika - archiwalne surowce doliczone do surowca, który mogą zastąpić (do receptur kowala)."""
     agg = {}
     for l in st["lots"].values():
         if l["kind"] == "stack" and l["rem"] > 0:
-            k = (l["def_"], l["q"])
+            k = (I.canon(l["def_"]) if canon else l["def_"], l["q"])
             agg[k] = agg.get(k, 0) + l["rem"]
     return agg
 
@@ -849,6 +897,12 @@ def reverse_missing(rpg, history_eids, now=None):
 # ------------------------------------------------------------------------------------------------
 #  ŁĄCZENIE DANYCH Z DRUGIEGO URZĄDZENIA (rozdz. 16.9, 22.10)
 # ------------------------------------------------------------------------------------------------
+def _ev_pref(e):
+    """Kolejność wyboru, gdy oba telefony mają zdarzenie o tym samym id i różnej treści: wcześniejsze, potem treść
+    (bez numeru kolejnego - ten jest inny na każdym urządzeniu). Ten sam wynik na obu telefonach."""
+    return (e.get("at", ""), json.dumps({k: v for k, v in e.items() if k != "n"}, sort_keys=True, ensure_ascii=False))
+
+
 def merge(local, remote):
     """Łączy stan RPG dwóch urządzeń: suma zdarzeń po id (te same nagrody i zakupy liczone raz, sprzedaż na jednym
     urządzeniu wygrywa ze starszym widokiem z drugiego), wyposażenie i wygląd - nowsza zmiana wygrywa, flagi - suma."""
@@ -860,11 +914,14 @@ def merge(local, remote):
     ensure({"rpg": out})
     out["activatedAt"] = min(x for x in (local.get("activatedAt"), remote.get("activatedAt")) if x) \
         if local.get("activatedAt") or remote.get("activatedAt") else now_iso()
-    seen = {e["id"] for e in out["events"]}
+    seen = {e["id"]: k for k, e in enumerate(out["events"])}
     for e in local.get("events", []):
-        if e.get("id") not in seen:
+        k = seen.get(e.get("id"))
+        if k is None:
             out["events"].append(copy.deepcopy(e))
-            seen.add(e["id"])
+            seen[e["id"]] = len(out["events"]) - 1
+        elif _ev_pref(e) < _ev_pref(out["events"][k]):  # Beta 1.6: to samo id z różną treścią (np. nagroda za ten sam
+            out["events"][k] = copy.deepcopy(e)          # wpis policzona na dwóch telefonach) - na obu wygrywa ta sama
     out["events"].sort(key=_ev_key)
     out["seq"] = max([int(local.get("seq", 0) or 0), int(out.get("seq", 0) or 0)] +
                      [int(e.get("n", 0) or 0) for e in out["events"]])
@@ -875,11 +932,17 @@ def merge(local, remote):
     lc, rc = local.get("cosmetics") or {}, out.get("cosmetics") or {}
     if lc.get("at", "") > rc.get("at", ""):
         out["cosmetics"] = copy.deepcopy(lc)
-    lp, rp = local.get("pet") or {}, out.get("pet") or {}       # v3.0 Beta 1.4: aktywny pet - nowsza zmiana wygrywa
-    if lp.get("at", "") > rp.get("at", ""):
-        out["pet"] = copy.deepcopy(lp)
+    for key in ("pet", "wish", "target"):               # aktywny pet (1.4), poszukiwane i cel ulepszania (1.6) -
+        lp, rp = local.get(key) or {}, out.get(key) or {}      # nowsza zmiana wygrywa
+        if lp.get("at", "") > rp.get("at", ""):
+            out[key] = copy.deepcopy(lp)
     out["flags"] = {**(local.get("flags") or {}), **{k: v for k, v in (out.get("flags") or {}).items() if v}}
-    out["merchant"]["lastDate"] = max(local.get("merchant", {}).get("lastDate", ""), out["merchant"].get("lastDate", ""))
+    lm, rm = local.get("merchant") or {}, out["merchant"]
+    if lm.get("day", "") > rm.get("day", ""):           # Beta 1.6: zapamiętane oferty dnia - nowszy dzień wygrywa
+        for k in ("day", "v", "offers"):
+            if k in lm:
+                rm[k] = copy.deepcopy(lm[k])
+    rm["lastDate"] = max(lm.get("lastDate", ""), rm.get("lastDate", ""))
     seen_c = {(c.get("src"), c.get("why")) for c in out.get("conflicts", [])}
     for c in local.get("conflicts", []):
         if (c.get("src"), c.get("why")) not in seen_c:
@@ -895,12 +958,22 @@ def merge(local, remote):
 # ------------------------------------------------------------------------------------------------
 #  KOLEKCJA
 # ------------------------------------------------------------------------------------------------
+def in_collection(d, disc):
+    """Beta 1.6: kolekcja = aktywna zawartość + archiwalne definicje, które już odkryto (archiwum nie jest nową
+    zawartością do zbierania, ale zdobyte rzeczy nie znikają z kolekcji)."""
+    return d.get("active", True) or any((d["id"], q) in disc for q in d["qualities"])
+
+
 def collection_summary(rpg):
     st = state(rpg)
     disc = st["discovered"]
     cats = {}
     total_q = 0
+    n_defs = 0
     for d in I.DEFS.values():
+        if not in_collection(d, disc):
+            continue
+        n_defs += 1
         c = cats.setdefault(d["category"], dict(defs=0, defs_found=0, q=0, q_found=0))
         qs = d["qualities"]
         c["defs"] += 1
@@ -916,5 +989,5 @@ def collection_summary(rpg):
                        q_found=len(pf))
     total_q += cats["pet"]["q"]
     found_q = sum(c["q_found"] for c in cats.values())
-    return dict(defs=len(I.DEFS) + len(B.PET_SPECIES), defs_found=sum(c["defs_found"] for c in cats.values()), q=total_q,
+    return dict(defs=n_defs + len(B.PET_SPECIES), defs_found=sum(c["defs_found"] for c in cats.values()), q=total_q,
                 q_found=found_q, pct=100.0 * found_q / total_q if total_q else 0.0, cats=cats)

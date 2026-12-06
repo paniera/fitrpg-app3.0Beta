@@ -84,7 +84,8 @@ def _theme(name):
     return "MET03", "#b9c2cd"
 
 
-def _weapon_recipe(cls, name):
+def _weapon_recipe_v1(cls, name):
+    """Receptura z Bet 1.0-1.5 - od Bety 1.6 tylko do kolorów ikony (wygląd broni się nie zmienia)."""
     metal, accent = _theme(name)
     gem = _THEME_SECOND.get(accent)
     if cls in ("miecz", "krotki_miecz", "rapier"):
@@ -112,6 +113,51 @@ def _weapon_recipe(cls, name):
     return p, sup, accent
 
 
+# v3.0 Beta 1.6: receptury tylko z 32 aktywnych surowców (rebalans, rozdz. 5.4). Motyw broni (z nazwy) wybiera drugi
+# materiał i - dla żywiołów, srebra, złota i run - pomocniczy (pył / esencja).
+_SECOND_V2 = {"#a6e8ff": "GEM04", "#ff6a3d": "GEM03", "#a28bff": "GEM13", "#5ad1e6": "GEM13", "#5b4a7a": "TEX03",
+              "#dfe4ec": "GEM06", "#e7b53e": "GEM03", "#e9d6b0": "BONE01", "#5e8a4a": "WOOD02", "#9aa8b8": "STONE05"}
+_SUPPORT_V2 = {"#a6e8ff": "ALC02", "#ff6a3d": "ALC01", "#a28bff": "ALC03", "#5ad1e6": "ALC13", "#dfe4ec": "ALC07",
+               "#e7b53e": "ALC05"}
+
+
+def _weapon_recipe(cls, name):
+    metal, accent = _theme(name)
+    gem = _SECOND_V2.get(accent)
+    if cls in ("miecz", "krotki_miecz", "rapier"):
+        p, sup = [(metal, .7), ("WOOD02", .3)], "BIO03"
+    elif cls in ("miecz_dlugi", "wielki_miecz"):
+        p, sup = [(metal if metal != "MET02" else "MET03", .8), ("WOOD06", .2)], "TEX09"
+    elif cls == "sztylet":
+        p, sup = [(metal, .6), ("BIO02", .4)], "BIO01"
+    elif cls in ("buzdygan", "mlot"):
+        p, sup = [(metal if metal != "MET03" else "MET02", .8), ("WOOD02", .2)], "BIO03"
+    elif cls == "katana":
+        p, sup = [(metal if metal != "MET02" else "MET03", .6), ("TEX03", .4)], "BIO02"
+    elif cls in ("wlocznia", "halabarda"):
+        p, sup = [(metal, .6), ("WOOD02", .4)], "BIO02"
+    elif cls in ("topor", "topor_bojowy"):
+        p, sup = [(metal, .75), ("WOOD02", .25)], "BIO03" if cls == "topor" else "BONE01"
+    elif cls.startswith("luk"):
+        p, sup = [("WOOD04" if cls != "luk_dlugi" else "WOOD06", .5), ("TEX03", .25), ("BIO15", .25)], "TEX01"
+    elif cls.startswith("kusza"):
+        p, sup = [(metal, .65), ("WOOD02", .25), ("TEX01", .10)], "MET02"
+    else:                                                       # laska, różdżka
+        p, sup = [("WOOD06", .5), (gem or "GEM13", .5)], "TEX09"
+    if gem and cls not in ("laska", "rozdzka") and not cls.startswith("luk") and len(p) == 2:
+        p = [p[0], (gem, p[1][1])]
+    return p, _SUPPORT_V2.get(accent, sup)
+
+
+def _canon_recipe(r):
+    """Receptura w aktywnych surowcach: archiwalne id zamienione na odpowiedniki (te same pozycje zsumowane)."""
+    acc = {}
+    for m, ratio in r["primary"]:
+        c = K.MATERIAL_ALIASES.get(m, m)
+        acc[c] = acc.get(c, 0.0) + ratio
+    return dict(primary=list(acc.items()), support=K.MATERIAL_ALIASES.get(r["support"], r["support"]), units=r["units"])
+
+
 def _build():
     # surowce, Uranit, skarby, specjalne
     for mid, name, grp, val, col, lore in K.MATERIALS + [K.URANIT]:
@@ -134,8 +180,9 @@ def _build():
         else:
             d.update(stack=False, qualities=list(B.QUALITIES), sell=B.EGG_SELL, color="#f3ead7")
         DEFS[d["id"]] = d
-    # zbroje (24 zestawy x 5)
+    # zbroje (24 zestawy x 5; od Bety 1.6 aktywne zestawy mają receptury z katalogu SET_RECIPES)
     for (sid, arch, sname, pieces, prim, sup, b2, b4, b5, flaw, pal, adj, lore) in K.ARMOR_SETS:
+        prim, sup = K.SET_RECIPES.get(sid, (prim, sup))
         ids = []
         for slot, pname in zip(B.ARMOR_SLOTS, pieces):
             arm, hp = B.ARMOR_SLOT_BASE[slot]
@@ -152,38 +199,47 @@ def _build():
     # broń
     for wid, name, cls, traits, lore in K.WEAPONS:
         cname, hands, dmg, aps, ranged, ctraits = B.WEAPON_CLASSES[cls]
-        prim, sup, accent = _weapon_recipe(cls, name)
+        look, _, accent = _weapon_recipe_v1(cls, name)          # kolory ikony jak dotąd
+        prim, sup = _weapon_recipe(cls, name)
         key = "weapon2" if hands == 2 else "weapon1"
         DEFS["weapon_" + wid] = dict(id="weapon_" + wid, name=name, desc=lore, category="weapon", slot="weapon",
                                      cls=cls, clsName=cname, hands=hands, ranged=ranged, stack=False,
                                      qualities=list(B.QUALITIES), base=dict(dmg=dmg, aps=aps),
                                      traits=list(ctraits) + list(traits), pool="weapon",
                                      recipe=_recipe(prim, sup, B.UPGRADE_BASE_UNITS[key]), sellKey=key,
-                                     palette=(_mat_color(prim[0][0]), _mat_color(prim[1][0]) if len(prim) > 1 else "#6b4a33",
+                                     palette=(_mat_color(look[0][0]), _mat_color(look[1][0]) if len(look) > 1 else "#6b4a33",
                                               accent), icon="weapon_" + cls)
-    # lewa ręka
+    # lewa ręka (Beta 1.6: tarcza - metal + skóra niedźwiedzia + granit, nić runiczna; katalizator - kryształ motywu +
+    # srebro, pył motywu albo pył pradawnej magii; kolory ikon jak dotąd)
     for oid, name, kind, blk, red, arm, traits, lore in K.OFFHANDS:
         shield = kind == "shield"
         theme_metal, accent = _theme(name)
+        n = name.lower()
         if shield:
-            prim, sup = [(theme_metal if "drewnian" not in name.lower() else "WOOD02", .6), ("BIO03", .2),
-                         ("STONE02" if "runiczn" not in name.lower() else "GEM13", .2)], "BIO05"
+            base_m = theme_metal if "drewnian" not in n else "WOOD02"
+            look = [(base_m, .6), ("BIO03", .2), ("STONE02" if "runiczn" not in n else "GEM13", .2)]
+            prim = [(base_m if base_m != "MET03" else "MET02", .6), ("BIO11" if "smocz" in n else "BIO03", .2),
+                    ("STONE02" if "runiczn" not in n else "GEM13", .2)]
+            sup = "TEX09"
         else:
-            prim, sup = [(_THEME_SECOND.get(accent, "GEM13"), .6), ("MET04", .4)], "TEX09"
+            look = [(_THEME_SECOND.get(accent, "GEM13"), .6), ("MET04", .4)]
+            prim, sup = [(_SECOND_V2.get(accent, "GEM13"), .6), ("MET04", .4)], _SUPPORT_V2.get(accent, "ALC13")
         base = dict(armor=arm, block=blk, blockRed=red or (B.SHIELD_DEFAULT_BLOCK_RED if shield else 0.0))
         DEFS["offhand_" + oid] = dict(id="offhand_" + oid, name=name, desc=lore, category="offhand", slot="offHand",
                                       cls=kind, stack=False, qualities=list(B.QUALITIES), base=base, traits=list(traits),
                                       pool="shield" if shield else "catalyst",
                                       recipe=_recipe(prim, sup, B.UPGRADE_BASE_UNITS["shield" if shield else "catalyst"]),
                                       sellKey="offhand",
-                                      palette=(_mat_color(prim[0][0]), _mat_color(prim[1][0]), accent),
+                                      palette=(_mat_color(look[0][0]), _mat_color(look[1][0]), accent),
                                       icon=("shield_" if shield else "catalyst_") + oid)
-    # biżuteria
+    # biżuteria (Beta 1.6: klejnot najbliższy kolorem spośród aktywnych; naszyjnik - nić runiczna, pierścień - esencja
+    # życia)
     for jid, name, kind, traits, gem, lore in K.JEWELRY:
         metal = "MET05" if any(x in name.lower() for x in ("smocz", "słońc", "siły", "krwaw")) else "MET04"
-        gem_id = min((g for g in K.MATERIALS if g[2] == "gem"), key=lambda g: _cdist(g[4], gem))[0]
+        gem_id = min((g for g in K.MATERIALS if g[2] == "gem" and g[0] in K.ACTIVE_MATERIAL_IDS),
+                     key=lambda g: _cdist(g[4], gem))[0]
         prim = [(metal, .5 if kind == "neck" else .6), (gem_id, .5 if kind == "neck" else .4)]
-        sup = "TEX07" if kind == "neck" else "ALC13"
+        sup = "TEX09" if kind == "neck" else "ALC05"
         DEFS["jewel_" + jid] = dict(id="jewel_" + jid, name=name, desc=lore, category="jewelry",
                                     slot="neck" if kind == "neck" else "ring", stack=False, qualities=list(B.QUALITIES),
                                     base=dict(armor=B.JEWEL_ARMOR[kind]), traits=list(traits), pool=kind,
@@ -205,6 +261,60 @@ EQUIP_CATEGORIES = ("armor", "weapon", "offhand", "jewelry")
 
 def is_equipment(d):
     return d["category"] in EQUIP_CATEGORIES
+
+
+# ------------------------------------------------------------------------------------------------
+#  v3.0 Beta 1.6: AKTYWNY KATALOG, ARCHIWUM I ODPOWIEDNIKI SUROWCÓW (rebalans, rozdz. 2)
+# ------------------------------------------------------------------------------------------------
+ACTIVE_MATS = ["mat_" + m for m in K.ACTIVE_MATERIAL_IDS]
+MAT_CANON = {}                       # "mat_X" -> aktywny odpowiednik (aktywny surowiec -> on sam)
+MAT_ALIASES_OF = {m: [m] for m in ACTIVE_MATS}       # aktywny surowiec -> on i jego archiwalne odpowiedniki
+_ACTIVE_EQUIP = ({"armor_" + s for s in K.ACTIVE_SETS} | {"weapon_" + w for w in K.ACTIVE_WEAPONS} |
+                 {"offhand_" + o for o in K.ACTIVE_OFFHANDS})
+
+
+def _flags():
+    for d in DEFS.values():
+        if d["category"] == "material":
+            if d["id"] == "mat_URANIT":
+                d["active"] = True
+                continue
+            mid = d["mat"]
+            c = "mat_" + K.MATERIAL_ALIASES.get(mid, mid)
+            MAT_CANON[d["id"]] = c
+            d["active"] = d["id"] == c
+            if not d["active"]:
+                d["legacy"], d["canon"] = True, c
+                MAT_ALIASES_OF[c].append(d["id"])
+        elif is_equipment(d):
+            if d["category"] == "jewelry":
+                d["active"] = True
+            elif d["category"] == "armor":
+                d["active"] = "armor_" + d["set"] in _ACTIVE_EQUIP
+            else:
+                d["active"] = d["id"] in _ACTIVE_EQUIP
+            if not d["active"]:
+                d["legacy"] = True
+            d["recipe"] = _canon_recipe(d["recipe"])         # każda receptura (też archiwalna) w aktywnych surowcach
+        else:
+            d["active"] = True
+
+
+_flags()
+ACTIVE_EQUIPMENT = [d["id"] for d in DEFS.values() if is_equipment(d) and d["active"]]
+
+
+def canon(def_id):
+    """Aktywny odpowiednik surowca ("mat_MET12" -> "mat_MET06"); inne definicje bez zmian."""
+    return MAT_CANON.get(def_id, def_id)
+
+
+def alias_text(def_id):
+    """„Archiwalny - może zastąpić: …” dla archiwalnego surowca (None dla aktywnych i innych definicji)."""
+    d = DEFS.get(def_id)
+    if not d or not d.get("legacy") or d["category"] != "material":
+        return None
+    return f"Archiwalny surowiec - może zastąpić: {DEFS[d['canon']]['name']} (w recepturach kowala)."
 
 
 def slots_for(d):
@@ -284,30 +394,32 @@ def upgrade_cost(def_id, q, level):
         return None
     u, SL, SQ = r["units"], B.SMITH_LEVEL, B.SMITH_QUALITY
     q, level = int(q), int(level)
-    if level < B.LEVEL_MAX:
-        main = int(math.ceil(u * (1 + SL["main_step"] * level) - 1e-9))
-        sup = int(math.ceil(u * SL["sup_base"] * (1 + SL["sup_step"] * level) - 1e-9))
-        coins = int(math.ceil(SL["coin_base"] * (level + 1) ** SL["coin_exp"] * (1 + SL["coin_q"] * (q - 1)) - 1e-9))
+    up = lambda x: max(1, int(math.ceil(x - 1e-9)))     # liczba całkowita, nigdy mniej niż 1 sztuka
+    if level < B.LEVEL_MAX:                             # Beta 1.6: ceil(u(0,75 + 0,10 L)), ceil(u(0,15 + 0,04 L))
+        main = up(u * (SL["main_base"] + SL["main_step"] * level))
+        sup = up(u * (SL["sup_base"] + SL["sup_step"] * level))
+        coins = up(SL["coin_base"] * (level + 1) ** SL["coin_exp"] * (1 + SL["coin_q"] * (q - 1)))
         mats = [(m, q, n) for m, n in split_units(main, r["primary"]) if n > 0] + [(r["support"], q, sup)]
         return dict(kind="level", mats=mats, uranit=0, coins=coins, to=(q, level + 1))
-    if q < max(B.QUALITIES):
-        main = int(math.ceil(u * (SQ["main_add"] + q) - 1e-9))
-        sup = int(math.ceil(u * SQ["sup"] - 1e-9))
+    if q < max(B.QUALITIES):                            # Beta 1.6: ceil(u(1,5 + 0,5 Q)), max(1, ceil(0,3 u))
+        main = up(u * (SQ["main_base"] + SQ["main_q"] * q))
+        sup = up(u * SQ["sup"])
         mats = [(m, q + 1, n) for m, n in split_units(main, r["primary"]) if n > 0] + [(r["support"], q + 1, sup)]
-        return dict(kind="quality", mats=mats, uranit=q + SQ["uranit_add"],
-                    coins=int(math.ceil(SQ["coin_base"] * q ** SQ["coin_exp"] - 1e-9)), to=(q + 1, 0))
+        return dict(kind="quality", mats=mats, uranit=up((q + 1) / SQ["uranit_div"]),
+                    coins=up(SQ["coin_base"] * q ** SQ["coin_exp"]), to=(q + 1, 0))
     return dict(kind="max")
 
 
 def material_upgrade_cost(def_id, q):
-    """Przemiana surowca Q -> Q+1 (rozdz. 12.5): 5 + (Q-1) sztuk tego samego surowca jakości Q, 1 Uranit, 50 x Q monet.
-    None, gdy niemożliwa (Uranit, nie-surowiec, Q6)."""
+    """Przemiana surowca Q -> Q+1 (rozdz. 12.5; Beta 1.6: 3 + (Q-1) sztuk jakości Q, bez Uranitu, 20 x Q monet).
+    Archiwalny surowiec przetwarza się w swój aktywny odpowiednik (def - wynik), a do kosztu liczą się też inne
+    odpowiedniki tego samego surowca. None, gdy niemożliwa (Uranit, nie-surowiec, Q6)."""
     d = DEFS.get(def_id)
     q = int(q)
     if not d or d["category"] != "material" or def_id == "mat_URANIT" or q >= max(B.QUALITIES):
         return None
     SM = B.SMITH_MATERIAL
-    return dict(n=SM["base"] + (q - 1), uranit=SM["uranit"], coins=SM["coins"] * q, to=q + 1)
+    return dict(n=SM["base"] + (q - 1), uranit=SM["uranit"], coins=SM["coins"] * q, to=q + 1, out=canon(def_id))
 
 
 def enchant_range(eid, q):

@@ -8,12 +8,16 @@ deterministycznie (ziarno = profil RPG + eid wpisu), a nagrody wpisów, które z
 nienaruszone). Nie zmienia XP ani niczego w dotychczasowych danych - czyta tylko XP serii zapisane we wpisie.
 
 Źródła nagród:
-  wpis ćwiczenia (także etap dungeonu)  -> tylko monety: floor(XP serii / 12) x 0,8-1,2 (+ wkład w wyklucie jajek),
-  nagroda za zadanie (wpis w historii)  -> monety + 1-4 surowce maks. Q3 (+ 0,5% na jajko, raz dziennie),
+  wpis ćwiczenia (także etap dungeonu)  -> monety: floor(XP serii / 12) x 0,8-1,2 (+ wkład w wyklucie jajek);
+                                           od Bety 1.6 także surowce: XP / 250 (rzut na resztę, maks. 3, Q1-Q3),
+  nagroda za zadanie (wpis w historii)  -> monety + 1-7 surowców maks. Q3 (+ 0,5% na jajko, raz dziennie),
   ukończenie dungeonu (wpis w historii) -> monety, surowce, szansa na wyposażenie, skarb, Uranit, esencję, jajko;
                                            pierwszy dungeon od aktywacji - gwarantowane jajko Q1,
   dzień treningowy przy regularności x1.20 -> 5 kryształów raz na dzień (Beta 1.3, rozdz. 15.1, 31.3).
 Od Bety 1.4 nagroda za wpis, zadanie i dungeon niesie też XP aktywnego peta (pole "petxp", rozdz. 13.7).
+Beta 1.6 (rebalans po audycie kodu): tylko aktywny katalog, surowce ważone recepturami i brakami celu ulepszania,
+lista poszukiwanych (maks. 3) i ukryta ochrona przed pechem - liczniki z zapisanych nagród (storage.luck_step).
+Zapisane nagrody się nie zmieniają (REWARD_SYSTEM_VERSION 2 dotyczy tylko nowych).
 """
 import bisect
 import math
@@ -42,45 +46,64 @@ def pick_q(rng, table):
     return max(i + 1 for i, p in enumerate(table) if p > 0)
 
 
-STANDARD_MATS = [d["id"] for d in I.DEFS.values() if d["category"] == "material" and d["id"] != "mat_URANIT"]
+# v3.0 Beta 1.6: łup i handlarz losują tylko z AKTYWNEGO katalogu (32 surowce, aktywne wyposażenie); archiwalne
+# definicje zostają w I.DEFS (stare partie i egzemplarze), ale nie wypadają.
+STANDARD_MATS = list(I.ACTIVE_MATS)
 TREASURE_DEFS = [d["id"] for d in I.DEFS.values() if d["category"] == "treasure"]
 
 
 def _recipe_demand():
-    """v3.0 Beta 1.2: zapotrzebowanie receptur - ile jednostek danego surowca potrzebuje ulepszenie poziomu wszystkich
-    definicji wyposażenia (materiały główne wg proporcji, pomocniczy wg sup_base). Waga losowania surowca z łupu."""
-    w = {}
-    for d in I.DEFS.values():
-        r = d.get("recipe")
-        if not r:
-            continue
+    """Zapotrzebowanie receptur AKTYWNEGO wyposażenia (Beta 1.6; archiwalne receptury nie zwiększają wag): jednostki
+    surowca na ulepszenie poziomu wszystkich aktywnych definicji (główne wg proporcji x main_base, pomocniczy x
+    sup_base). Waga bazowa losowania surowca z łupu - każdy z 32 aktywnych surowców ma wagę > 0."""
+    w = {m: 0.0 for m in STANDARD_MATS}
+    for did in I.ACTIVE_EQUIPMENT:
+        r = I.DEFS[did]["recipe"]
         for m, ratio in r["primary"]:
-            w["mat_" + m] = w.get("mat_" + m, 0.0) + ratio * r["units"]
-        w["mat_" + r["support"]] = w.get("mat_" + r["support"], 0.0) + B.SMITH_LEVEL["sup_base"] * r["units"]
-    keys = sorted(k for k in w if k in I.DEFS)
+            w["mat_" + m] += ratio * r["units"] * B.SMITH_LEVEL["main_base"]
+        w["mat_" + r["support"]] += B.SMITH_LEVEL["sup_base"] * r["units"]
+    keys = sorted(w)
     return keys, [w[k] for k in keys]
 
 
 RECIPE_MATS, RECIPE_WEIGHTS = _recipe_demand()
+_BASE_P = [x / sum(RECIPE_WEIGHTS) for x in RECIPE_WEIGHTS]
 
 
-def pick_material(rng):
-    """Jedna jednostka zwykłego surowca: MAT_RECIPE_SHARE wg zapotrzebowania receptur, reszta równo ze wszystkich."""
-    if rng.random() < B.MAT_RECIPE_SHARE:
-        return rng.choices(RECIPE_MATS, RECIPE_WEIGHTS)[0]
-    return rng.choice(STANDARD_MATS)
+def _mix(deficit):
+    """Rozkład losowania: (1 - S) x zapotrzebowanie receptur + S x braki (S = MAT_TARGET_SHARE), ale żaden surowiec
+    ponad MAT_TARGET_MAX_MULT x swoja waga bazowa (nadwyżka rozdzielona proporcjonalnie na pozostałe)."""
+    td = sum(deficit)
+    if td <= 0:
+        return list(_BASE_P)
+    s = B.MAT_TARGET_SHARE
+    goal = [(1 - s) * b + s * d / td for b, d in zip(_BASE_P, deficit)]
+    cap = [B.MAT_TARGET_MAX_MULT * b for b in _BASE_P]
+    p, fixed = list(goal), set()
+    while True:
+        free = [i for i in range(len(p)) if i not in fixed]
+        mass = 1.0 - sum(p[i] for i in fixed)
+        tot = sum(goal[i] for i in free)
+        for i in free:
+            p[i] = goal[i] * mass / tot
+        over = [i for i in free if p[i] > cap[i] + 1e-12]
+        if not over:
+            return p
+        for i in over:
+            p[i] = cap[i]
+            fixed.add(i)
 
 
-def gear_needs(st):
-    """Składniki następnego ulepszenia założonego wyposażenia: [((surowiec, jakość), potrzeba, brakuje)] w stałej
-    kolejności slotów (bez Uranitu - ten wypada osobno). st["have"] (symulacja w trybie developerskim) zastępuje
-    stosy z dziennika."""
-    have = st["have"] if "have" in st else R.stacks(st)
+def pick_material(rng, weights=None):
+    """Jedna jednostka zwykłego surowca: jeden z 32 aktywnych, wg wag (domyślnie - zapotrzebowanie receptur)."""
+    return rng.choices(RECIPE_MATS, weights or _BASE_P)[0]
+
+
+def _needs_of(items, have):
+    """Składniki następnego ulepszenia podanych egzemplarzy: [((surowiec, jakość), potrzeba, brakuje)] (bez Uranitu).
+    have - stosy według aktywnych odpowiedników (archiwalny zapas liczy się do surowca, który zastępuje)."""
     need = {}
-    for slot in B.SLOTS:
-        it = st["items"].get(st["equipment"].get(slot))
-        if not it:
-            continue
+    for it in items:
         cost = I.upgrade_cost(it["def"], it["q"], it.get("lvl", 0))
         if not cost or cost["kind"] == "max":
             continue
@@ -90,27 +113,170 @@ def gear_needs(st):
     return [(k, n, max(0, n - have.get(k, 0))) for k, n in need.items()]
 
 
-def _gear_mat(rng, st, src, tier):
-    """Porcja surowca dla założonego wyposażenia (dungeon): losowanie ważone tym, czego brakuje (gdy niczego nie brakuje
-    - tym, co jest potrzebne). None, gdy nic nie jest założone albo wszystko ma najwyższy poziom i jakość."""
+def target_iid(st, rpg):
+    """Cel ulepszania (Beta 1.6): egzemplarz wyposażenia z ekwipunku (założony albo nie) albo None."""
+    iid = ((rpg or {}).get("target") or {}).get("iid")
+    it = st["items"].get(iid) if iid else None
+    if not it or it["state"] not in ("inventory", "equipped") or not I.is_equipment(I.DEFS[it["def"]]):
+        return None
+    return iid
+
+
+def needs_for(st, rpg, max_q=6):
+    """Braki do łupu celowanego (rebalans, rozdz. 4.3): (źródło, potrzeby). Priorytet: cel ulepszania (gdy da się go
+    jeszcze ulepszyć) > założone wyposażenie > nic. Tylko składniki jakości <= max_q (np. tier dungeonu).
+    st["have"] (symulacja w trybie developerskim) zastępuje stosy z dziennika."""
+    have = st["have"] if "have" in st else R.stacks(st, canon=True)
+    tid = target_iid(st, rpg)
+    if tid:
+        n = [x for x in _needs_of([st["items"][tid]], have) if x[0][1] <= max_q]
+        if n:
+            return "target", n
+    eq = [st["items"][st["equipment"][s]] for s in B.SLOTS if st["equipment"].get(s) in st["items"]]
+    n = [x for x in _needs_of(eq, have) if x[0][1] <= max_q]
+    return ("equipped", n) if n else (None, [])
+
+
+def gear_needs(st, rpg=None):
+    """Zgodność (Beta 1.2-1.5): składniki następnego ulepszenia według priorytetu needs_for."""
+    return needs_for(st, rpg)[1]
+
+
+def mat_weights(st, rpg, max_q=6):
+    """Wagi losowania rodzaju surowca dla jednej nagrody: receptury + braki (cel / założone) osiągalne w tej jakości."""
+    _, needs = needs_for(st, rpg, max_q)
+    miss = {}
+    for (m, _q), _n, k in needs:
+        if k > 0:
+            miss[m] = miss.get(m, 0) + k
+    return _mix([miss.get(m, 0) for m in RECIPE_MATS])
+
+
+def _tier_max_q(tier):
+    return max(i + 1 for i, p in enumerate(B.DG_MAT_QUALITY[tier]) if p > 0)
+
+
+def _gear_mats(rng, st, rpg, src, tier):
+    """Porcje dokładnie potrzebnego surowca (dungeon, rebalans rozdz. 4.3): losowanie ważone brakami (gdy niczego nie
+    brakuje - potrzebą), jakość jak w recepturze, ale nie wyższa niż najwyższa jakość surowców tego tieru. Od Platyny
+    dwa niezależne losowania, każde połowa zakresu. [] gdy nie ma ani celu, ani założonego wyposażenia z potrzebami."""
     if rng.random() >= B.DG_GEAR_MAT_CHANCE[tier]:
-        return None
-    needs = gear_needs(st)
+        return []
+    source, needs = needs_for(st, rpg, _tier_max_q(tier))
     if not needs:
-        return None
+        return []
+    lo, hi = B.DG_GEAR_MAT_COUNT[tier]
+    rolls = 1
+    if tier >= B.DG_GEAR_MAT_SPLIT_TIER:
+        rolls, lo, hi = 2, -(-lo // 2), -(-hi // 2)
     miss = [x for x in needs if x[2] > 0]
     pool, weights = (miss, [x[2] for x in miss]) if miss else (needs, [x[1] for x in needs])
-    (mid, q), _, _ = rng.choices(pool, weights)[0]
-    return {"lot": "lt-" + R.h12(src, "gear"), "def": mid, "q": q, "n": rng.randint(*B.DG_GEAR_MAT_COUNT[tier]),
-            "gear": True}
+    out = []
+    for k in range(rolls):
+        (mid, q), _, _ = rng.choices(pool, weights)[0]
+        out.append({"lot": "lt-" + (R.h12(src, "gear") if k == 0 else R.h12(src, "gear", k)), "def": mid, "q": q,
+                    "n": rng.randint(lo, hi), "gear": True, "for": source})
+    return out
+
+
 _BY_SLOT = {}
-for _d in I.DEFS.values():
-    if I.is_equipment(_d):
-        _BY_SLOT.setdefault((_d["category"], _d.get("slot")), []).append(_d["id"])
+for _did in I.ACTIVE_EQUIPMENT:
+    _d = I.DEFS[_did]
+    _BY_SLOT.setdefault((_d["category"], _d.get("slot")), []).append(_did)
+
+
+def wish_ids(rpg):
+    """Lista poszukiwanych (Beta 1.6): maks. 3 definicje AKTYWNEGO wyposażenia (archiwalne nie mają premii)."""
+    out = []
+    for d in ((rpg or {}).get("wish") or {}).get("ids") or []:
+        if d in I.DEFS and I.is_equipment(I.DEFS[d]) and I.DEFS[d].get("active") and d not in out:
+            out.append(d)
+    return out[:B.WISHLIST_MAX]
+
+
+def wish_chance(st, wish):
+    """Szansa na definicję z listy przy udanym rzucie na wyposażenie: 25% + 4 pp za każdy dungeon z wyposażeniem bez
+    żadnego celu, maks. 60%. Liczy się najmniejszy licznik z listy - nowo dodany cel nie dziedziczy „pecha” innych."""
+    if not wish:
+        return 0.0
+    lv = (st.get("luck") or {}).get("wish", {})
+    return min(B.WISH_MAX, B.WISH_BASE + B.WISH_STEP * min(lv.get(d, 0) for d in wish))
+
+
+def _pick_drop(rng, st, wish):
+    """Definicja wyposażenia z dungeonu: z listy poszukiwanych (szansa wish_chance; cele z większym licznikiem i cele
+    bez egzemplarza mają większą wagę) albo z całej aktywnej puli."""
+    x = rng.random()
+    p = wish_chance(st, wish)
+    if wish and x < p:
+        lv = (st.get("luck") or {}).get("wish", {})
+        owned = {it["def"] for it in st["items"].values() if it["state"] in ("inventory", "equipped")}
+        w = [(B.WISH_BASE + B.WISH_STEP * lv.get(d, 0)) * (1.0 if d in owned else B.WISH_MISSING_WEIGHT) for d in wish]
+        return rng.choices(wish, w)[0], p
+    return pick_equipment(rng), p
+
+
+def equip_quality(tier, st):
+    """Rozkład jakości wyposażenia z dungeonu z ukrytą ochroną (Platyna / Elita): po QPITY_AFTER przedmiotach bez Q5/Q6
+    +2 pp za każdy kolejny (maks. +12 pp) do Q5+Q6 (w ich proporcji), zabrane proporcjonalnie z Q1/Q2."""
+    t = list(B.DG_EQUIP_QUALITY[tier])
+    if tier not in B.QPITY_TIERS:
+        return t, 0.0
+    m = int((st.get("luck") or {}).get("q", 0))
+    bonus = min(B.QPITY_MAX, B.QPITY_STEP * max(0, m - B.QPITY_AFTER), t[0] + t[1])
+    if bonus <= 0:
+        return t, 0.0
+    hi, lo = t[4] + t[5], t[0] + t[1]
+    t[4], t[5] = t[4] + bonus * t[4] / hi, t[5] + bonus * t[5] / hi
+    t[0], t[1] = t[0] - bonus * t[0] / lo, t[1] - bonus * t[1] / lo
+    return t, round(bonus, 4)
+
+
+def set_target(rpg, iid, now=None):
+    """Cel ulepszania (Beta 1.6): jeden egzemplarz wyposażenia z ekwipunku albo None (bez celu). (True, None) albo
+    (False, powód). Mały stan z czasem zmiany - przy łączeniu danych nowsza zmiana wygrywa."""
+    if iid:
+        it = R.state(rpg)["items"].get(iid)
+        if not it or it["state"] not in ("inventory", "equipped") or not I.is_equipment(I.DEFS[it["def"]]):
+            return False, "Tego przedmiotu nie można ustawić jako celu ulepszania."
+    rpg["target"] = {"iid": iid or None, "at": now or R.now_iso()}
+    R.touch(rpg)
+    return True, None
+
+
+def toggle_wish(rpg, def_id, now=None):
+    """Dodanie / usunięcie definicji z listy poszukiwanych (maks. 3, tylko aktywne wyposażenie). (True, lista) albo
+    (False, powód). Usunięcie celu zeruje jego ukryty licznik (przy następnym dungeonie)."""
+    d = I.DEFS.get(def_id)
+    ids = wish_ids(rpg)
+    if def_id in ids:
+        ids.remove(def_id)
+    else:
+        if not d or not I.is_equipment(d):
+            return False, "Szukać można tylko wyposażenia: broni, zbroi, tarcz, katalizatorów i biżuterii."
+        if not d.get("active"):
+            return False, "To archiwalny przedmiot - nie wypada już z dungeonów, więc nie można go szukać."
+        if len(ids) >= B.WISHLIST_MAX:
+            return False, f"Możesz szukać najwyżej {B.WISHLIST_MAX} przedmiotów naraz - najpierw usuń któryś z listy."
+        ids.append(def_id)
+    rpg["wish"] = {"ids": ids, "at": now or R.now_iso()}
+    R.touch(rpg)
+    return True, ids
+
+
+def wish_status(rpg):
+    """Lista poszukiwanych do interfejsu - bez procentów (ukryty system), tylko subtelna podpowiedź, gdy szansa rośnie."""
+    st = R.state(rpg)
+    ids = wish_ids(rpg)
+    owned = {it["def"] for it in st["items"].values() if it["state"] in ("inventory", "equipped")}
+    hot = wish_chance(st, ids) >= B.WISH_BASE + 3 * B.WISH_STEP - 1e-9
+    return dict(ids=ids, max=B.WISHLIST_MAX, owned=[d for d in ids if d in owned],
+                hint="Twoje poszukiwania przynoszą coraz lepsze rezultaty." if hot else None)
 
 
 def pick_equipment(rng):
-    """Rodzaj wyposażenia wg wag (zbroja 35%, broń 30%, biżuteria 20%, lewa ręka 15%), potem slot i definicja."""
+    """Rodzaj wyposażenia wg wag (Beta 1.6: zbroja 42%, broń 30%, biżuteria 20%, lewa ręka 8%), potem slot i definicja
+    - równo, tylko z aktywnego katalogu."""
     x, acc, cat = rng.random(), 0.0, "armor"
     for c, w in B.EQUIP_TYPE_WEIGHTS:
         acc += w
@@ -218,12 +384,21 @@ def _egg_contrib(h, kind, egg):
     return 0.0
 
 
-def _mats(rng, src, n, table, max_q=6):
+def exercise_mat_count(xp, rng):
+    """Surowce za wpis ćwiczenia (Beta 1.6): XP / 250 = część całkowita + rzut na resztę, maks. 3 (jeden rzut zawsze)."""
+    x = max(0.0, float(xp)) / B.EXERCISE_MAT_XP
+    n = int(math.floor(x))
+    if rng.random() < x - n:
+        n += 1
+    return min(B.EXERCISE_MAT_MAX, n)
+
+
+def _mats(rng, src, n, table, max_q=6, weights=None):
     """n jednostek surowców: każda z osobnym rzutem jakości; te same (surowiec, jakość) łączone w jedną partię.
-    Od Bety 1.2 rodzaj surowca wg zapotrzebowania receptur (pick_material)."""
+    Od Bety 1.2 rodzaj surowca wg zapotrzebowania receptur, od Bety 1.6 tylko aktywne surowce i wagi z braków."""
     agg = {}
     for _ in range(n):
-        mid = pick_material(rng)
+        mid = pick_material(rng, weights)
         q = min(max_q, pick_q(rng, table))
         agg[(mid, q)] = agg.get((mid, q), 0) + 1
     return [{"lot": "lt-" + R.h12(src, "m", k), "def": mid, "q": q, "n": c}
@@ -247,16 +422,23 @@ def make_reward(data, rpg, h, kind, st):
     rng = random.Random(R.seed_for(rpg["uid"], src))
     day = h.get("date", "")
     ev = dict(t="reward", id="rw:" + src, src=src, stype=kind, at=R.now_iso(), day=day, ts=h.get("ts", ""),
-              coins=0, mats=[], items=[], hatch=[], bal=B.BALANCE_VERSION)
+              coins=0, mats=[], items=[], hatch=[], bal=B.BALANCE_VERSION, rs=B.REWARD_SYSTEM_VERSION)
+    tid = target_iid(st, rpg)
+    if tid:
+        ev["target"] = tid                                   # Beta 1.6: cel ulepszania w chwili nagrody (do wglądu)
     if kind == "exercise":
         ev["xp"] = float(h.get("xp", 0) or 0)
         ev["coins"] = coins_for_xp(ev["xp"], rng)
+        n = exercise_mat_count(ev["xp"], rng)              # Beta 1.6: surowce z treningu (XP / 250, maks. 3, Q1-Q3)
+        if n:
+            ev["mats"] = _mats(rng, src, n, B.EXERCISE_MAT_QUALITY, 3, mat_weights(st, rpg, 3))
     elif kind == "quest":
         period = (h.get("quest") or {}).get("period") or "daily"
         diff = max(1, min(3, _quest_diff(data, h)))
         coins, (lo, hi), table = B.QUEST_REWARDS["weekly" if period == "weekly" else "daily"][diff]
         ev.update(coins=coins, period=period, diff=diff)
-        ev["mats"] = _mats(rng, src, rng.randint(lo, hi), table, B.QUEST_MAX_QUALITY)
+        ev["mats"] = _mats(rng, src, rng.randint(lo, hi), table, B.QUEST_MAX_QUALITY,
+                           mat_weights(st, rpg, B.QUEST_MAX_QUALITY))
         rolled = any(e.get("stype") == "quest" and e.get("day") == day for e in st["rewards"].values())
         if not rolled:                                       # jeden rzut na jajko z zadań dziennie
             ev["eggRoll"] = True
@@ -269,13 +451,21 @@ def make_reward(data, rpg, h, kind, st):
         tier = dg["tier"] if dg else 0
         ev.update(tier=tier, dungeon=h.get("dungeon"))
         ev["coins"] = int(round(B.DUNGEON_COINS[tier] * rng.uniform(*B.DUNGEON_COIN_JITTER)))
-        ev["mats"] = _mats(rng, src, rng.randint(*B.DG_MAT_COUNT[tier]), B.DG_MAT_QUALITY[tier])
+        ev["mats"] = _mats(rng, src, rng.randint(*B.DG_MAT_COUNT[tier]), B.DG_MAT_QUALITY[tier], 6,
+                           mat_weights(st, rpg, _tier_max_q(tier)))
         got_item = False
+        wish = wish_ids(rpg)
+        ev["wish"] = wish                                    # Beta 1.6: lista z chwili dungeonu (liczniki z dziennika)
         if rng.random() < B.DG_EQUIP_CHANCE[tier]:
-            did = pick_equipment(rng)
-            q = pick_q(rng, B.DG_EQUIP_QUALITY[tier])
+            did, wp = _pick_drop(rng, st, wish)
+            table, qb = equip_quality(tier, st)
+            q = pick_q(rng, table)
             ench = roll_enchants(rng, did, q, 1, True) if rng.random() < B.DG_ENCHANT_CHANCE[tier] else []
-            ev["items"].append({"iid": "it-" + R.h12(src, "eq"), "def": did, "q": q, "lvl": 0, "ench": ench})
+            item = {"iid": "it-" + R.h12(src, "eq"), "def": did, "q": q, "lvl": 0, "ench": ench}
+            if did in wish:
+                item["wish"] = True
+            ev["items"].append(item)
+            ev["luck"] = {"w": round(wp, 4), "q": qb}         # użyte szanse (ukryte, do kontroli)
             got_item = True
         treasure = rng.random() < B.DG_TREASURE_CHANCE[tier]
         if treasure or (B.DG_GUARANTEE_ITEM and not got_item):
@@ -298,9 +488,7 @@ def make_reward(data, rpg, h, kind, st):
             q = pick_q(rng, B.DG_EQUIP_QUALITY[tier])
             ev["items"].append({"iid": "it-" + R.h12(src, "egg"), "def": "special_EGG", "q": q,
                                 "egg": _egg(rng, q, src, h.get("ts", ""))})
-        gear = _gear_mat(rng, st, src, tier)                # v3.0 Beta 1.2: surowiec dla założonego wyposażenia
-        if gear:
-            ev["mats"].append(gear)
+        ev["mats"] += _gear_mats(rng, st, rpg, src, tier)  # Beta 1.2/1.6: surowiec dla celu albo wyposażenia
     # wkład w wyklucie posiadanych jajek (zdobytych wcześniej niż to zdarzenie)
     for it in st["items"].values():
         egg = it.get("egg")
@@ -498,10 +686,12 @@ def reward_lines(ev):
                         B.QUALITY_COLOR[it["q"]]])
         else:
             extra = f", zaklęcia: {len(it['ench'])}" if it.get("ench") else ""
-            out.append([f"Łup: {d['name']} ({q_label(it['q'])}{extra})", B.QUALITY_COLOR[it["q"]]])
+            head = "Poszukiwany przedmiot" if it.get("wish") else "Łup"       # Beta 1.6: trafienie z listy
+            out.append([f"{head}: {d['name']} ({q_label(it['q'])}{extra})", B.QUALITY_COLOR[it["q"]]])
     for m in ev.get("mats", []):
         if m.get("gear"):
-            out.append([f"Dla Twojego wyposażenia: {I.DEFS[m['def']]['name']} ×{m['n']} ({q_label(m['q'])})",
+            who = "Dla celu ulepszania" if m.get("for") == "target" else "Dla Twojego wyposażenia"
+            out.append([f"{who}: {I.DEFS[m['def']]['name']} ×{m['n']} ({q_label(m['q'])})",
                         B.QUALITY_COLOR[int(m["q"])]])
     mats = [m for m in ev.get("mats", []) if I.DEFS[m["def"]]["category"] == "material" and not m.get("gear")]
     others = [m for m in ev.get("mats", []) if I.DEFS[m["def"]]["category"] != "material"]
@@ -544,21 +734,54 @@ def _merchant_q(rng):
     return pick_q(rng, B.MERCHANT_QUALITY)
 
 
-def offers(rpg, today=None):
-    """8 ofert dnia (deterministyczne z profilu RPG, daty i wersji handlarza). Kupione oferty oznaczone."""
-    d = merchant_date(rpg, today)
+_OTHER_MATS = [m for m in STANDARD_MATS if I.DEFS[m]["group"] in ("alchemy", "gem")]      # klejnoty i alchemia
+_BASIC_MATS = [m for m in STANDARD_MATS if m not in _OTHER_MATS]                         # zwykłe surowce
+
+
+def _pick_from(rng, pool):
+    """Surowiec z puli wg zapotrzebowania receptur (te, których receptury potrzebują więcej - częściej)."""
+    w = dict(zip(RECIPE_MATS, _BASE_P))
+    return rng.choices(pool, [w[m] for m in pool])[0]
+
+
+def _missing_offer(rng, st, rpg):
+    """„Brakujący składnik” (Beta 1.6): rodzaj z braków celu ulepszania (ważony brakującą liczbą), jakość jak w
+    recepturze, gdy to Q1-Q3 - inaczej zwykła pula handlarza. None bez celu albo bez braków."""
+    tid = target_iid(st, rpg)
+    if not tid:
+        return None
+    have = R.stacks(st, canon=True)
+    miss = [x for x in _needs_of([st["items"][tid]], have) if x[2] > 0]
+    if not miss:
+        return None
+    (mid, q), _, _ = rng.choices(miss, [x[2] for x in miss])[0]
+    return mid, (q if q <= 3 else _merchant_q(rng))
+
+
+def _gen_offers(rpg, d):
+    """Oferty dnia (Beta 1.6): 3 zwykłe surowce, klejnot / alchemia, wyposażenie, skarb, specjalna, dodatkowa; tylko
+    aktywny katalog; z szansą 50% jeden slot surowca to brakujący składnik celu ulepszania."""
     rng = random.Random(R.seed_for(rpg["uid"], f"handlarz:{d}:{B.MERCHANT_VERSION}"))
-    bought = {e.get("offer") for e in rpg.get("events", []) if e.get("t") == "buy"}
+    mat_slots = [k for k, kind in enumerate(B.MERCHANT_SLOTS) if kind in ("basic_mat", "other_mat")]
+    miss_on, miss_k = rng.random() < B.MERCHANT_MISSING_CHANCE, rng.choice(mat_slots)
+    st = R.state(rpg)
     out = []
-    basics = ["mat_" + m for m in K.BASIC_MATS]
-    non_basic = [m for m in STANDARD_MATS if m not in basics]
     for k, kind in enumerate(B.MERCHANT_SLOTS):
-        oid = f"{d}:{k}"
-        if kind in ("basic_mat", "other_mat"):
-            did = rng.choice(basics if kind == "basic_mat" else non_basic)
-            q, n = _merchant_q(rng), rng.randint(*B.MERCHANT_MAT_COUNT)
-            unit = I.sell_value(did, q)
-            price = round5(unit * n * rng.uniform(*B.MERCHANT_PRICE_MULT))
+        oid = f"{d}:m{B.MERCHANT_VERSION}:{k}"
+        slot_kind = kind
+        if kind == "extra":
+            kind = "equip" if rng.random() < B.MERCHANT_EXTRA_EQUIP else "any_mat"
+        miss = _missing_offer(rng, st, rpg) if miss_on and k == miss_k else None
+        tag = None
+        if miss or kind in ("basic_mat", "other_mat", "any_mat"):
+            if miss:
+                (did, q), tag = miss, "missing"
+            else:
+                did = _pick_from(rng, _BASIC_MATS if kind == "basic_mat" else _OTHER_MATS if kind == "other_mat"
+                                 else STANDARD_MATS)
+                q = _merchant_q(rng)
+            n = rng.randint(*B.MERCHANT_MAT_COUNT)
+            price = round5(I.sell_value(did, q) * n * rng.uniform(*B.MERCHANT_PRICE_MULT))
         elif kind == "equip":
             did, q, n = pick_equipment(rng), _merchant_q(rng), 1
             price = round5(I.sell_value(did, q, 0) * rng.uniform(*B.MERCHANT_PRICE_MULT))
@@ -572,11 +795,26 @@ def offers(rpg, today=None):
             elif x < 0.70:
                 did, q, n = "mat_URANIT", B.URANIT_QUALITY, rng.randint(1, 2)
             else:
-                did = rng.choice([m for m in non_basic if I.DEFS[m]["group"] in ("alchemy", "gem")])
+                did = rng.choice(_OTHER_MATS)
                 q, n = min(3, _merchant_q(rng) + 1), rng.randint(1, 3)
             price = round5(I.sell_value(did, q) * n * rng.uniform(*B.MERCHANT_PRICE_MULT))
-        out.append(dict(id=oid, kind=kind, def_id=did, q=q, n=n, price=price, bought=oid in bought))
-    return d, out
+        o = dict(id=oid, kind=slot_kind, def_id=did, q=q, n=n, price=price)
+        if tag:
+            o["tag"] = tag
+        out.append(o)
+    return out
+
+
+def offers(rpg, today=None):
+    """8 ofert dnia. Beta 1.6: losowane raz dziennie i zapamiętane w rpg["merchant"] (brakujący składnik nie zmienia się,
+    gdy zmieniają się braki); nowy dzień albo nowa wersja handlarza = nowe oferty. Kupione oferty oznaczone."""
+    d = merchant_date(rpg, today)
+    m = rpg.setdefault("merchant", {})
+    if m.get("day") != d or m.get("v") != B.MERCHANT_VERSION or not isinstance(m.get("offers"), list):
+        m.update(day=d, v=B.MERCHANT_VERSION, offers=_gen_offers(rpg, d))
+        R.touch(rpg)
+    bought = {e.get("offer") for e in rpg.get("events", []) if e.get("t") == "buy"}
+    return d, [dict(o, bought=o["id"] in bought) for o in m["offers"]]
 
 
 def buy(rpg, offer_id, today=None, now=None):

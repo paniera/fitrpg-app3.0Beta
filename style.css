@@ -575,10 +575,29 @@ button[disabled] { opacity: .45; cursor: not-allowed; }
 @keyframes ddodge { 40% { transform: translateX(-14px) translateY(-4px); opacity: .6; } }
 @keyframes dblock { 40% { filter: drop-shadow(0 0 8px #5ccfee) brightness(1.3); } }
 .dlog { min-height: 64px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; font-size: 13px; line-height: 1.4; }
-.dacts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-.dacts button { padding: 11px 4px; font-size: 13px; font-weight: 700; }
-.dacts button:disabled { opacity: .45; }
+/* v3.0 Beta 1.6: 2 rzędy po 5 akcji, koszt Skupienia jako kropki, niedostępne wyraźnie wyszarzone */
+.dacts { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }
+.dacts button { padding: 8px 2px 6px; font-size: 11.5px; font-weight: 700; line-height: 1.15; display: flex; flex-direction: column;
+  align-items: center; gap: 4px; min-height: 54px; }
+.dacts button .dan { display: block; }
+.dacts button:disabled { opacity: .32; filter: grayscale(1); }
+.dfree { font-size: 10px; color: var(--muted); font-weight: 600; }
+.fpips { display: inline-flex; gap: 3px; vertical-align: middle; }
+.fpips i { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid #5ccfee; display: block; }
+.fpips i.on { background: #5ccfee; }
+.fpips.cost i { width: 6px; height: 6px; background: #5ccfee; }
+.dfoc { display: flex; justify-content: center; align-items: center; gap: 4px; margin: 2px 0; }
+.dfocrow { padding: 0 2px; }
 .noanim .dside *, .norpganim .dside *, .noanim .dfloat, .norpganim .dfloat { animation: none !important; }
 .noanim .dfloat.show, .norpganim .dfloat.show { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .dside *, .dfloat { animation: none !important; } .dfloat.show { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .hatchanim * { animation: none; } .petstage.pop .pet { animation: none; } }
+
+/* v3.0 Beta 1.6 - rebalans: archiwum, poszukiwane, cel ulepszania */
+.card.archive { border-color: #6a6f7a; color: var(--muted); display: block; }
+.card.archive svg { vertical-align: -2px; margin-right: 4px; }
+.hunt h3 { display: flex; align-items: center; gap: 6px; }
+.hwish { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.hwish .rcell .nm { font-size: 11px; }
+.ccell .cwish { position: absolute; top: 4px; right: 8px; line-height: 0; }
+.eqm.tgt { background: #5a4a12; color: #ffd056; }.eqm.arch { color: var(--muted); }

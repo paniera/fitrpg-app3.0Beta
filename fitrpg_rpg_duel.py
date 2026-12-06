@@ -3,7 +3,8 @@
 FitRPG v3.0 - POJEDYNKI (Beta 1.5, specyfikacja v3.0 rozdz. 4.6-4.8, 19, 24.11).
 
 Turowa walka: maks. 8 rund, w każdej obaj gracze wybierają akcję (Atak, Mocny cios, Szybki atak, Obrona, Kontratak,
-zdolność peta). Akcje są ujawniane razem, a oba telefony liczą ten sam wynik: wspólne ziarno z dwóch jednorazowych
+zdolność peta; od Bety 1.6 także Parowanie, Zwód, Przełamanie gardy i Skupienie - akcje kosztują Skupienie: start 2,
+maks. 4, +1 po każdej rundzie, protokół 2). Akcje są ujawniane razem, a oba telefony liczą ten sam wynik: wspólne ziarno z dwóch jednorazowych
 liczb (nonce) i deterministyczny generator na każdą rundę. Statystyki przeciwnika telefon liczy SAM z przesłanych
 definicji (wyposażenie, pet, premie drzewka) - przesłana moc bojowa nie jest brana na wiarę; wszystkie liczby są
 sprawdzane (zakresy, katalog, limity). Wymieniane są tylko dane do walki: pseudonim, wygląd, wyposażenie, pet,
@@ -15,6 +16,7 @@ pierwsza walka dnia z tym samym przeciwnikiem.
 """
 import copy
 import hashlib
+import json
 import random
 import secrets
 
@@ -24,12 +26,19 @@ import fitrpg_rpg_pets as P
 import fitrpg_rpg_skills as SK
 import fitrpg_rpg_storage as R
 
-ACTIONS = ["atk", "heavy", "quick", "def", "counter", "pet"]
+ACTIONS = ["atk", "heavy", "quick", "def", "counter", "parry", "feint", "guard", "focus", "pet"]
 ACTION_NAMES = {"atk": "Atak", "heavy": "Mocny cios", "quick": "Szybki atak", "def": "Obrona", "counter": "Kontratak",
+                "parry": "Parowanie", "feint": "Zwód", "guard": "Przełamanie gardy", "focus": "Skupienie",
                 "pet": "Zdolność peta"}
 ACTION_INFO = {"atk": "zwykłe obrażenia", "heavy": "obrażenia ×1,45, ale przeciwnik ma +10 pp uniku",
                "quick": "obrażenia ×0,75 i +10 pp szansy krytycznej", "def": "nie atakujesz, otrzymujesz o 45% mniej",
-               "counter": "na mocny cios: −35% obrażeń i kontra ×0,5; inaczej −20% obrażeń", "pet": ""}
+               "counter": "na mocny cios: −55% obrażeń i kontra ×0,7; inaczej −20% obrażeń",
+               "parry": "bez ataku: na Atak i Mocny cios −65% i kontra ×0,5; na Szybki atak −30%",
+               "feint": "×0,55; na Obronę i Kontratak ×0,90 i omija połowę ich osłony",
+               "guard": "×1,05, ignoruje połowę bloku tarczy i 25% pancerza",
+               "focus": "+2 Skupienia; następny atak w ciągu 2 rund +15% obrażeń i +5 pp krytyka", "pet": ""}
+COST = B.DUEL_COST
+_STRIKES = ("atk", "heavy", "quick")                     # ataki wzmacniane przez Skupienie
 
 
 # ------------------------------------------------------------------------------------------------
@@ -118,7 +127,21 @@ def _stats(snap):
     return I.char_stats(eq, pet, [tuple(x) for x in snap.get("tree") or []])
 
 
+_FCACHE = {}
+
+
 def fighter(snap):
+    """Statystyki walki z danych gracza (wynik zapamiętany - te same dane w każdej rundzie; tylko do odczytu)."""
+    key = json.dumps(snap, sort_keys=True, ensure_ascii=False)
+    f = _FCACHE.get(key)
+    if f is None:
+        if len(_FCACHE) > 64:
+            _FCACHE.clear()
+        f = _FCACHE[key] = _fighter(snap)
+    return f
+
+
+def _fighter(snap):
     cs = _stats(snap)
     f, raw = cs["final"], cs["raw"]
     phys, elem_total = f["dpsPhys"], max(0.0, f["dps"] - f["dpsPhys"])
@@ -148,15 +171,19 @@ def new_match(hello_a, hello_b, mode=None):
     """Gracz 0 = zakładający pojedynek (A), 1 = dołączający (B). Tryb wybiera A."""
     fa, fb = fighter(hello_a["s"]), fighter(hello_b["s"])
     mid = match_id(hello_a["n"], hello_b["n"])
+    st = B.DUEL_FOCUS_START
     return dict(v=B.DUEL_PROTOCOL, id=mid, seed=int(hashlib.sha256(mid.encode()).hexdigest()[:15], 16),
                 mode=mode or hello_a.get("m", "rank"), snaps=[hello_a["s"], hello_b["s"]],
                 max=[round(fa["hp"], 3), round(fb["hp"], 3)], hp=[round(fa["hp"], 3), round(fb["hp"], 3)],
-                cd=[0, 0], shield=[0.0, 0.0], slow=[0, 0], feint=[0, 0], r=0, done=False, winner=None, log=[])
+                cd=[0, 0], shield=[0.0, 0.0], slow=[0, 0], evade=[0, 0], focus=[st, st], buff=[0, 0], r=0,
+                done=False, winner=None, log=[])
 
 
 def available(state, side):
+    """Akcje możliwe w tej rundzie: koszt Skupienia nie większy niż saldo, zdolność peta - pet bez odnowienia."""
     s = state["snaps"][side]
-    return [a for a in ACTIONS if a != "pet" or (s.get("pet") and state["cd"][side] == 0)]
+    f = state.get("focus", [B.DUEL_FOCUS_START] * 2)[side]
+    return [a for a in ACTIONS if COST[a] <= f and (a != "pet" or (s.get("pet") and state["cd"][side] == 0))]
 
 
 def _plan(act, species):
@@ -165,6 +192,8 @@ def _plan(act, species):
         p["mult"] = B.DUEL_MULT[act]
         if act == "quick":
             p["crit"] = B.DUEL_QUICK_CRIT
+        if act == "guard":                               # Przełamanie gardy: 25% pancerza mniej
+            p["ign"] = B.DUEL_GUARD_ARMOR
     elif act == "def":
         p["red"] = B.DUEL_DEFEND
     elif act == "pet":
@@ -174,7 +203,7 @@ def _plan(act, species):
     return p
 
 
-def _strike(rng, X, Y, mult, crit_bonus, dodge_bonus, ign, fire):
+def _strike(rng, X, Y, mult, crit_bonus, dodge_bonus, ign, fire, block_mult=1.0):
     r_dodge, r_var, r_crit, r_block = rng.random(), rng.random(), rng.random(), rng.random()
     if r_dodge < min(B.DUEL_DODGE_MAX, Y["dodge"] + dodge_bonus):
         return dict(dmg=0.0, dodge=True, crit=False, block=False)
@@ -191,21 +220,52 @@ def _strike(rng, X, Y, mult, crit_bonus, dodge_bonus, ign, fire):
         dmg += X["phys"] * fire * k * (1 - min(cap, max(0.0, Y["res"]["resFire"])))
     block = Y["block"] > 0 and r_block < Y["block"]
     if block:
-        dmg *= 1 - Y["blockRed"]
+        dmg *= 1 - Y["blockRed"] * block_mult
     return dict(dmg=dmg, dodge=False, crit=crit, block=block)
 
 
+def _reduction(act_i, act_j, plan_j):
+    """Osłona obrońcy j przed akcją napastnika i (Beta 1.6: Parowanie, Zwód omija połowę Obrony / Kontrataku)."""
+    red = plan_j["red"]
+    if act_j == "counter":
+        red = B.DUEL_COUNTER_RED if act_i == "heavy" else B.DUEL_COUNTER_ELSE
+    elif act_j == "parry":
+        red = B.DUEL_PARRY_RED if act_i in ("atk", "heavy") else B.DUEL_PARRY_RED_QUICK if act_i == "quick" else 0.0
+    if act_i == "feint" and act_j in ("def", "counter"):
+        red *= 1 - B.DUEL_FEINT_IGNORE
+    return red
+
+
 def resolve(state, act_a, act_b):
-    """Jedna runda: obie akcje naraz. Nieprawidłowa / niedostępna akcja albo brak wyboru = Obrona."""
+    """Jedna runda: obie akcje naraz. Nieprawidłowa / niedostępna (za droga) akcja albo brak wyboru = Obrona.
+    Beta 1.6: koszt Skupienia pobierany przy rozstrzygnięciu (saldo nigdy ujemne), Skupienie +2, po rundzie +1 (maks. 4);
+    przygotowany atak (Skupienie) wzmacnia następny Atak / Mocny / Szybki w ciągu 2 rund."""
     s = copy.deepcopy(state)
     if s["done"]:
         return s
+    s.setdefault("focus", [B.DUEL_FOCUS_START] * 2)
+    s.setdefault("buff", [0, 0])
+    s.setdefault("evade", s.pop("feint", [0, 0]))
     F = [fighter(s["snaps"][0]), fighter(s["snaps"][1])]
     acts = [a if a in available(s, i) else "def" for i, a in enumerate((act_a, act_b))]
     rng = random.Random(f"{s['seed']}:{s['r']}")
     plans = [_plan(acts[i], F[i]["pet"]) for i in (0, 1)]
+    f0 = list(s["focus"])
+    for i in (0, 1):
+        s["focus"][i] = max(0, s["focus"][i] - COST[acts[i]])
+        if acts[i] == "focus":
+            s["focus"][i] = min(B.DUEL_FOCUS_MAX, s["focus"][i] + B.DUEL_FOCUS_GAIN)
+    used = [acts[i] in _STRIKES and s["buff"][i] > 0 for i in (0, 1)]
+    for i in (0, 1):
+        if used[i]:
+            plans[i]["mult"] *= 1 + B.DUEL_FOCUS_BUFF_DMG
+            plans[i]["crit"] += B.DUEL_FOCUS_BUFF_CRIT
+        if acts[i] == "feint" and acts[1 - i] in ("def", "counter"):
+            plans[i]["mult"] = B.DUEL_FEINT_VS_DEF
     slow, s["slow"] = list(s["slow"]), [0, 0]
-    out = [dict(act=acts[i], hit=None, counter=None, taken=0.0, heal=0.0) for i in (0, 1)]
+    req = (act_a, act_b)
+    out = [dict(act=acts[i], hit=None, counter=None, taken=0.0, heal=0.0, f0=f0[i], f1=s["focus"][i], boost=used[i],
+                req=req[i] if req[i] in ACTIONS and req[i] != acts[i] else None) for i in (0, 1)]
     dmg, dealt = [0.0, 0.0], [0.0, 0.0]
     for i in (0, 1):                                     # tarcza Wiernej osłony działa już w tej rundzie
         s["shield"][i] += plans[i]["shield"] * s["max"][i]
@@ -214,19 +274,19 @@ def resolve(state, act_a, act_b):
         if p["mult"] <= 0:
             continue
         hit = _strike(rng, F[i], F[j], p["mult"] * (0.9 if slow[i] else 1.0), p["crit"],
-                      (B.DUEL_HEAVY_DODGE if acts[i] == "heavy" else 0.0) + (0.20 if s["feint"][j] else 0.0), p["ign"], p["fire"])
-        s["feint"][j] = 0                                # Zwód działa do najbliższego otrzymanego ataku
-        red = plans[j]["red"]
-        if acts[j] == "counter":
-            red = B.DUEL_COUNTER_RED if acts[i] == "heavy" else B.DUEL_COUNTER_ELSE
-        hit["dmg"] *= 1 - red
+                      (B.DUEL_HEAVY_DODGE if acts[i] == "heavy" else 0.0) + (0.20 if s["evade"][j] else 0.0), p["ign"],
+                      p["fire"], (1 - B.DUEL_GUARD_BLOCK) if acts[i] == "guard" else 1.0)
+        s["evade"][j] = 0                                # Akrobacja (pet) działa do najbliższego otrzymanego ataku
+        hit["dmg"] *= 1 - _reduction(acts[i], acts[j], plans[j])
         dmg[j] += hit["dmg"]
         dealt[i] += hit["dmg"]
         out[i]["hit"] = hit
-    for j in (0, 1):                                     # kontratak na mocny cios
+    for j in (0, 1):                                     # kontratak na mocny cios, parowanie ataku / mocnego ciosu
         i = 1 - j
-        if acts[j] == "counter" and acts[i] == "heavy":
-            hit = _strike(rng, F[j], F[i], B.DUEL_COUNTER_HIT, 0.0, 0.0, 0.0, 0.0)
+        k = (B.DUEL_COUNTER_HIT if acts[j] == "counter" and acts[i] == "heavy" else
+             B.DUEL_PARRY_HIT if acts[j] == "parry" and acts[i] in ("atk", "heavy") else 0.0)
+        if k > 0:
+            hit = _strike(rng, F[j], F[i], k, 0.0, 0.0, 0.0, 0.0)
             dmg[i] += hit["dmg"]
             dealt[j] += hit["dmg"]
             out[j]["counter"] = hit
@@ -251,12 +311,15 @@ def resolve(state, act_a, act_b):
             if sp == "P03":
                 s["slow"][1 - i] = 1                     # Szarża: przeciwnik wolniejszy w następnej rundzie
             if sp == "P04":
-                s["feint"][i] = 1
+                s["evade"][i] = 1
+    for i in (0, 1):                                     # przygotowany atak: zużyty, nowy (2 rundy) albo mija
+        s["buff"][i] = 0 if used[i] else B.DUEL_FOCUS_BUFF_ROUNDS if acts[i] == "focus" else max(0, s["buff"][i] - 1)
+        s["focus"][i] = min(B.DUEL_FOCUS_MAX, s["focus"][i] + B.DUEL_FOCUS_REGEN)    # +1 na następną rundę
     s["cd"] = [max(0, c - 1) for c in s["cd"]]
     s["hp"] = [round(x, 3) for x in s["hp"]]
     s["shield"] = [round(x, 3) for x in s["shield"]]
     s["r"] += 1
-    s["log"].append(dict(r=s["r"], out=out, hp=list(s["hp"])))
+    s["log"].append(dict(r=s["r"], out=out, hp=list(s["hp"]), focus=list(s["focus"])))
     if min(s["hp"]) <= 0 or s["r"] >= B.DUEL_ROUNDS:
         s["done"] = True
         s["winner"] = _winner(s)
@@ -282,11 +345,58 @@ def result_for(state, side):
     return "win" if state["winner"] == side else "loss"
 
 
+BOT_W = {"atk": 22, "heavy": 16, "quick": 14, "def": 9, "counter": 8, "parry": 8, "feint": 7, "guard": 7, "focus": 8,
+         "pet": 16}
+
+
 def bot_action(state, side):
-    """Ruch przeciwnika w walce treningowej (z cieniem) - losowy, ale powtarzalny."""
-    rng = random.Random(f"{state['seed']}:bot:{state['r']}")
+    """Ruch przeciwnika w walce treningowej (z cieniem) - losowy, ale powtarzalny i rozsądny (Beta 1.6): tylko akcje,
+    na które stać go Skupieniem, oszczędza przy niskim saldzie, wykorzystuje przygotowany atak, odpowiada na ostatnie
+    ruchy przeciwnika (Zwód na obronę, Kontratak / Parowanie na ciężkie ciosy) i Przełamanie gardy na tarczę."""
+    rng = random.Random(f"{state['seed']}:bot:{side}:{state['r']}")
     opts = available(state, side)
-    w = {"atk": 30, "heavy": 20, "quick": 15, "def": 12, "counter": 10, "pet": 18}
+    f = state.get("focus", [B.DUEL_FOCUS_START] * 2)[side]
+    w = dict(BOT_W)
+    if state.get("buff", [0, 0])[side] > 0:
+        for a, m in (("atk", 2.0), ("heavy", 2.2), ("quick", 1.5), ("focus", 0.2), ("def", 0.5), ("parry", 0.5)):
+            w[a] *= m
+    if f <= 1:
+        w["focus"] *= 2.2
+    elif f >= 3:
+        w["focus"] *= 0.3
+        w["heavy"] *= 1.3
+        w["guard"] *= 1.3
+    o = 1 - side
+    last = [x["out"][o]["act"] for x in state.get("log", [])[-2:]]
+    rep = 2.2 if len(last) == 2 and last[0] == last[1] else 1.0        # przeciwnik powtarza ruch - bot to karze
+    for a in set(last):
+        if a in ("def", "counter", "parry"):
+            w["feint"] *= 1.8 * rep
+            w["guard"] *= 1.2 * rep
+        elif a == "heavy":
+            w["counter"] *= 1.7 * rep
+            w["parry"] *= 1.5 * rep
+        elif a in ("atk", "guard"):
+            w["parry"] *= 1.5 * rep
+            w["counter"] *= 1.1 * rep if a == "guard" else 1.0
+        elif a == "quick":
+            w["def"] *= 1.4 * rep
+            w["atk"] *= 1.2
+        elif a == "feint":
+            w["atk"] *= 1.4 * rep
+            w["heavy"] *= 1.2 * rep
+        elif a == "focus":
+            w["def"] *= 1.6
+            w["parry"] *= 1.4
+    if state["snaps"][o].get("eq", {}).get("offHand") and fighter(state["snaps"][o])["block"] > 0:
+        w["guard"] *= 1.4
+    mine, theirs = (max(0.0, state["hp"][i]) / state["max"][i] for i in (side, o))
+    if mine < 0.35:
+        w["def"] *= 1.5
+        w["parry"] *= 1.3
+    if theirs < 0.25:
+        w["heavy"] *= 1.5
+        w["atk"] *= 1.3
     return rng.choices(opts, [w[a] for a in opts])[0]
 
 

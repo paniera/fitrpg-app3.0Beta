@@ -484,3 +484,91 @@ PETS = [
     ("P08", "Gryf", "atak precyzyjny", "Pół orzeł, pół lew. Z wysoka wypatruje słabego punktu i spada na niego jak błyskawica."),
     ("P09", "Smok", "wszechstronność", "Młody smok z wygasłego wulkanu. Wszystkiego po trochu: siła, żywotność, ogień - ale w żadnej dziedzinie nie jest najlepszy."),
 ]
+
+# ------------------------------------------------------------------------------------------------
+#  v3.0 Beta 1.6 - AKTYWNY KATALOG I ARCHIWUM (rebalans po audycie kodu, rozdz. 2)
+#  Żaden stary identyfikator nie znika: archiwalne surowce i wyposażenie zostają w definicjach (dziennik, stare
+#  partie i egzemplarze nadal się wczytują), można je nosić, sprzedać, ulepszać i zaklinać - ale nie wypadają z łupu,
+#  skrzyń ani u handlarza i nie zwiększają wag losowania surowców.
+# ------------------------------------------------------------------------------------------------
+ACTIVE_MATERIAL_IDS = [
+    "MET01", "MET02", "MET03", "MET04", "MET05", "MET06",            # metale (6)
+    "GEM03", "GEM04", "GEM05", "GEM06", "GEM13",                     # kamienie i kryształy (5)
+    "BIO01", "BIO02", "BIO03", "BIO11", "BIO15",                     # skóry, łuski, pióra (5)
+    "BONE01", "BONE06",                                              # kości (2)
+    "TEX01", "TEX03", "TEX09",                                       # tkaniny i nici (3)
+    "WOOD02", "WOOD04", "WOOD06",                                    # drewno (3)
+    "STONE02", "STONE05",                                            # kamień / budulec (2)
+    "ALC01", "ALC02", "ALC03", "ALC05", "ALC07", "ALC13",            # alchemia (6)
+]
+# Każdy wyłączony surowiec -> jeden aktywny odpowiednik (archiwalny zapas może go zastąpić w recepturze; partia
+# zachowuje swój identyfikator, pochodzenie i wartość sprzedaży - bez automatycznej zamiany 1:1).
+MATERIAL_ALIASES = {
+    # metale: szlachetne i rzadkie stopy -> Tytan
+    "MET07": "MET06", "MET08": "MET06", "MET09": "MET06", "MET10": "MET06", "MET11": "MET06", "MET12": "MET06",
+    # kamienie: magiczne / jasne -> Kryształ Runiczny; ciemne i przejrzyste -> Diament; ogniste i krwiste -> Rubin
+    "GEM01": "GEM13", "GEM02": "GEM13", "GEM08": "GEM13", "GEM10": "GEM13", "GEM14": "GEM13", "GEM15": "GEM13",
+    "GEM16": "GEM13", "GEM18": "GEM13",
+    "GEM07": "GEM06", "GEM09": "GEM06",
+    "GEM11": "GEM03", "GEM12": "GEM03", "GEM17": "GEM03",
+    # skóry i części zwierząt: lekkie -> Skóra wilka, grube -> Skóra niedźwiedzia, smocze -> Smocza łuska,
+    # pióra -> Pióro gryfa
+    "BIO04": "BIO02", "BIO07": "BIO02", "BIO17": "BIO02",
+    "BIO05": "BIO03", "BIO06": "BIO03", "BIO18": "BIO03", "BIO19": "BIO03",
+    "BIO08": "BIO11", "BIO09": "BIO11", "BIO10": "BIO11", "BIO12": "BIO11", "BIO13": "BIO11", "BIO20": "BIO11",
+    "BIO21": "BIO11",
+    "BIO14": "BIO15", "BIO16": "BIO15",
+    # kości: zwykłe -> Zwykła kość, smocze i pradawne -> Smocza kość
+    "BONE02": "BONE01", "BONE03": "BONE01", "BONE04": "BONE01", "BONE05": "BONE01", "BONE09": "BONE01",
+    "BONE07": "BONE06", "BONE08": "BONE06", "BONE10": "BONE06",
+    # tkaniny: włókna roślinne -> Len, jedwabie -> Jedwab, nici i włókna magiczne -> Nić runiczna
+    "TEX02": "TEX01", "TEX11": "TEX01",
+    "TEX04": "TEX03", "TEX05": "TEX03",
+    "TEX06": "TEX09", "TEX07": "TEX09", "TEX08": "TEX09", "TEX10": "TEX09", "TEX12": "TEX09",
+    # drewno: zwykłe -> Drewno dębowe, twarde i sprężyste -> Drewno cisowe, magiczne -> Drewno pradawne
+    "WOOD01": "WOOD02", "WOOD03": "WOOD02",
+    "WOOD05": "WOOD04", "WOOD10": "WOOD04",
+    "WOOD07": "WOOD06", "WOOD08": "WOOD06", "WOOD09": "WOOD06",
+    # kamień: budulec -> Granit, wulkaniczne i ciężkie -> Obsydian
+    "STONE01": "STONE02", "STONE03": "STONE02", "STONE04": "STONE02", "STONE07": "STONE02", "STONE10": "STONE02",
+    "STONE06": "STONE05", "STONE08": "STONE05", "STONE09": "STONE05",
+    # alchemia: ogień -> Pył żaru, lód -> Pył mrozu, błyskawica -> Pył burzy, życie -> Esencja życia,
+    # pustka i czas -> Esencja gwiezdna, cień i dusza -> Pył pradawnej magii
+    "ALC08": "ALC01", "ALC12": "ALC01", "ALC09": "ALC02", "ALC10": "ALC03", "ALC11": "ALC05",
+    "ALC06": "ALC07", "ALC14": "ALC07", "ALC04": "ALC13", "ALC15": "ALC13",
+}
+# Aktywne wyposażenie: 12 zestawów (4 lekkie, 4 średnie, 4 ciężkie - każdy z innym kompromisem), 36 broni (wszystkie
+# klasy, różne style: szybkie, zbalansowane, ciężkie, dystansowe, żywiołowe), 8 lewych rąk (4 tarcze, 4 katalizatory).
+# Biżuteria (24), pety (9) i skarby (30) - bez redukcji.
+ACTIVE_SETS = ["L01", "L02", "L03", "L05", "M09", "M10", "M12", "M16", "H17", "H19", "H20", "H24"]
+ACTIVE_WEAPONS = [
+    "W01", "W04", "W06",                  # miecz: obrona / atak / krytyk kosztem HP
+    "W07", "W09",                         # miecz długi: ciężki cios / lód
+    "W08", "W10",                         # wielki miecz: tytan / burza
+    "W14", "W15", "W16",                  # sztylet: unik / trucizna / kradzież życia
+    "W19", "W22", "W23",                  # buzdygan: na ciężkich / odporność na magię / przebicie
+    "W25", "W27", "W28",                  # katana: szybkość / krytyk / ogień
+    "W31", "W33", "W36",                  # włócznia: pierwszy atak / błyskawica / przebicie
+    "W37", "W38", "W42",                  # młot: pancerz / ciężki cios / HP
+    "W43", "W44", "W47",                  # topór: atak / lód / HP
+    "W50", "W51", "W52",                  # topór bojowy: atak / ogień / kradzież życia
+    "W55", "W58",                         # halabarda: pancerz / błyskawica
+    "W61", "W62", "W63", "W65",           # łuki: krótki / refleksyjny / długi / ogień
+    "W67", "W69",                         # kusze: ciężka / powtarzalna
+]
+ACTIVE_OFFHANDS = ["OH01", "OH02", "OH05", "OH07", "OH09", "OH10", "OH11", "OH12"]
+# Receptury aktywnych zestawów - tylko aktywne surowce: (materiały główne [(id, udział)], pomocniczy)
+SET_RECIPES = {
+    "L01": ([("BIO01", .6), ("TEX01", .4)], "BONE01"),        # Wędrowiec: skóra królika i len
+    "L02": ([("BIO02", .6), ("TEX01", .4)], "BIO15"),         # Leśny Łowca: skóra wilka, len, pióro gryfa
+    "L03": ([("TEX03", .5), ("STONE05", .5)], "TEX09"),       # Cień: jedwab i obsydian
+    "L05": ([("BIO02", .5), ("GEM03", .5)], "ALC01"),         # Płomienny Lis: skóra i rubin, pył żaru
+    "M09": ([("MET02", .7), ("BIO03", .3)], "TEX01"),         # Żelazny Strażnik: żelazo i skóra niedźwiedzia
+    "M10": ([("MET03", .6), ("BIO03", .4)], "BONE01"),        # Najemnik: stal i skóra niedźwiedzia
+    "M12": ([("MET02", .6), ("GEM13", .4)], "ALC13"),         # Runiczny Kowal: żelazo i kryształ runiczny
+    "M16": ([("GEM05", .5), ("WOOD06", .5)], "ALC05"),        # Szmaragdowy Druid: szmaragd i drewno pradawne
+    "H17": ([("MET01", .7), ("BIO03", .3)], "STONE02"),       # Miedziany Bastion: miedź i skóra niedźwiedzia
+    "H19": ([("MET06", .8), ("STONE05", .2)], "MET03"),       # Tytanowa Kolumna: tytan i obsydian
+    "H20": ([("STONE05", .6), ("MET03", .4)], "STONE02"),     # Obsydianowa Ściana: obsydian i stal
+    "H24": ([("MET03", .6), ("BIO11", .4)], "BONE06"),        # Pancerz Otchłani: stal, smocza łuska, smocza kość
+}

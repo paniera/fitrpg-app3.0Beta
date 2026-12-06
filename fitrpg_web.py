@@ -1248,6 +1248,10 @@ def _inv_entry_item(it, slot_of):
         e["nosell"] = True
     if it.get("dev"):
         e["dev"] = True
+    if d.get("legacy"):                                  # v3.0 Beta 1.6: archiwalne wyposażenie (nie wypada już z łupu)
+        e["legacy"] = True
+    if it["iid"] == ((_d().get("rpg") or {}).get("target") or {}).get("iid"):
+        e["target"] = True                               # v3.0 Beta 1.6: cel ulepszania
     return e
 
 
@@ -1257,7 +1261,7 @@ def _inventory(st):
     for (did, q), n in RS.stacks(st).items():
         d = RI.DEFS[did]
         out.append(dict(key=f"{did}|{q}", kind="stack", def_id=did, name=d["name"], cat=d["category"], n=n,
-                        group=d.get("group", ""), value=RI.sell_value(did, q), **_qinfo(q)))
+                        group=d.get("group", ""), value=RI.sell_value(did, q), legacy=bool(d.get("legacy")), **_qinfo(q)))
     order = {c: i for i, c in enumerate(("weapon", "offhand", "armor", "jewelry", "special", "material", "treasure"))}
     out.sort(key=lambda e: (order.get(e["cat"], 9), -e["q"], e["name"]))
     return out
@@ -1388,7 +1392,8 @@ def rpg_item(key):
         d, q = RI.DEFS[did], int(q)
         n = RS.stacks(st).get((did, q), 0)
         return _j(dict(ok=True, kind="stack", key=key, def_id=did, name=d["name"], desc=d["desc"], head=_def_head(d), n=n,
-                       value=RI.sell_value(did, q), total=RI.sell_value(did, q) * n, **_qinfo(q)))
+                       value=RI.sell_value(did, q), total=RI.sell_value(did, q) * n, legacy=bool(d.get("legacy")),
+                       alias=RI.alias_text(did), **_qinfo(q)))
     it = st["items"].get(key)
     if not it or it["state"] not in ("inventory", "equipped"):
         return _j(dict(ok=False, error="Nie masz już tego przedmiotu."))
@@ -1421,7 +1426,49 @@ def rpg_item(key):
                    compare=_compare(r, key, target) if target and not slot_of.get(key) else [],
                    compare_slot=RB.SLOT_NAMES.get(target, "") if target else "",
                    egg=_inv_entry_item(it, slot_of).get("egg"), equipable=bool(allowed),
-                   enchantable=RI.enchantable(d), scroll=_scroll_info(it), **_qinfo(it["q"])))
+                   enchantable=RI.enchantable(d), scroll=_scroll_info(it), legacy=bool(d.get("legacy")),
+                   is_target=key == (r.get("target") or {}).get("iid"), wish=d["id"] in RE.wish_ids(r),
+                   can_wish=RI.is_equipment(d) and bool(d.get("active")), **_qinfo(it["q"])))
+
+
+# --------------------------------------------------------------------------------------
+#  v3.0 Beta 1.6 - CEL ULEPSZANIA I LISTA POSZUKIWANYCH (rebalans, rozdz. 3.3-3.4, 4.3)
+# --------------------------------------------------------------------------------------
+def rpg_target(iid=""):
+    """Ustawienie (iid) albo zdjęcie ("") celu ulepszania - surowce z łupu częściej uzupełniają jego braki."""
+    r = _rpg()
+    ok, why = RE.set_target(r, iid or None)
+    if ok:
+        S["store"].save()
+    return _j(dict(ok=ok, error=why))
+
+
+def rpg_wish(def_id):
+    """Dodanie / usunięcie definicji z listy poszukiwanych (maks. 3)."""
+    r = _rpg()
+    ok, res = RE.toggle_wish(r, def_id)
+    if not ok:
+        return _j(dict(ok=False, error=res))
+    S["store"].save()
+    return _j(dict(ok=True, on=def_id in res, n=len(res), max=RB.WISHLIST_MAX))
+
+
+def rpg_hunt():
+    """Karta „Poszukiwane i cel ulepszania” (Dungeony, Kowal): lista poszukiwanych bez procentów, cel z brakami."""
+    r = _rpg()
+    st = RS.state(r)
+    ws = RE.wish_status(r)
+    wish = [dict(def_id=d, name=RI.DEFS[d]["name"], head=_def_head(RI.DEFS[d]), owned=d in ws["owned"]) for d in ws["ids"]]
+    tid = RE.target_iid(st, r)
+    target = None
+    if tid:
+        it = st["items"][tid]
+        plan = RK.item_plan(r, tid)
+        target = dict(key=tid, def_id=it["def"], name=RI.DEFS[it["def"]]["name"], lvl=it.get("lvl", 0),
+                      ench=len(it.get("ench", [])), kind=plan.get("kind"), ok=plan.get("ok", False),
+                      missing=[f"{RI.DEFS[x['def_id']]['name']} ×{x['need'] - x['have']} ({RB.QUALITY_NAMES[x['q']]})"
+                               for x in plan.get("lines", []) if not x["ok"]], **_qinfo(it["q"]))
+    return _j(dict(wish=wish, max=ws["max"], hint=ws["hint"], target=target))
 
 
 def _scroll_info(it):
@@ -1518,10 +1565,14 @@ def rpg_collection():
     st = RS.state(r)
     disc = st["discovered"]
     items = []
+    wish = set(RE.wish_ids(r))
     for d in RI.DEFS.values():
+        if not RS.in_collection(d, disc):                # v3.0 Beta 1.6: archiwum tylko, gdy już odkryte
+            continue
         items.append(dict(id=d["id"], name=d["name"], cat=d["category"],
                           sub=d.get("slot") or d.get("group") or "", qs=d["qualities"],
-                          found=[q for q in d["qualities"] if (d["id"], q) in disc]))
+                          found=[q for q in d["qualities"] if (d["id"], q) in disc],
+                          legacy=bool(d.get("legacy")), wish=d["id"] in wish))
     for sp in RB.PET_SPECIES:                            # v3.0 Beta 1.4: pety - odkryte przy wykluciu
         items.append(dict(id="pet_" + sp, name=RP.INFO[sp]["name"], cat="pet", sub="", qs=list(RB.QUALITIES),
                           found=[q for q in RB.QUALITIES if (sp, q) in st["pets_found"]]))
@@ -1539,9 +1590,12 @@ def rpg_def(def_id, q=1, lvl=0):
     d = RI.DEFS[def_id]
     q = int(q) if int(q) in d["qualities"] else d["qualities"][0]
     lvl = max(0, min(RB.LEVEL_MAX, int(lvl)))
-    disc = RS.state(_rpg())["discovered"]
+    r = _rpg()
+    disc = RS.state(r)["discovered"]
     out = dict(def_id=def_id, name=d["name"], desc=d["desc"], head=_def_head(d), qualities=d["qualities"],
-               found=[x for x in d["qualities"] if (def_id, x) in disc], equip=RI.is_equipment(d), **_qinfo(q))
+               found=[x for x in d["qualities"] if (def_id, x) in disc], equip=RI.is_equipment(d),
+               legacy=bool(d.get("legacy")), alias=RI.alias_text(def_id), wish=def_id in RE.wish_ids(r),
+               can_wish=RI.is_equipment(d) and bool(d.get("active")), **_qinfo(q))
     if RI.is_equipment(d):
         out["lvl"] = lvl
         out["lines"] = RI.item_lines(def_id, q, lvl)
@@ -1579,7 +1633,8 @@ def rpg_merchant():
     for o in offs:
         d = RI.DEFS[o["def_id"]]
         out.append(dict(id=o["id"], def_id=o["def_id"], name=d["name"], head=_def_head(d), n=o["n"], price=o["price"],
-                        bought=o["bought"], can=st["coins"] >= o["price"], **_qinfo(o["q"])))
+                        bought=o["bought"], can=st["coins"] >= o["price"], missing=o.get("tag") == "missing",
+                        **_qinfo(o["q"])))
     S["store"].save()
     return _j(dict(day=day, coins=st["coins"], crystals=st["crystals"], offers=out,
                    reset=f"{mins // 60} h {mins % 60:02d} min",
@@ -1629,8 +1684,9 @@ def _smith_label(plan):
 
 
 def _smith_lines(plan):
+    """Składniki: masz / potrzeba; alias - ile z „masz” to archiwalne odpowiedniki (Beta 1.6)."""
     return [dict(def_id=x["def_id"], name=RI.DEFS[x["def_id"]]["name"], need=x["need"], have=x["have"], ok=x["ok"],
-                 **_qinfo(x["q"])) for x in plan.get("lines", [])]
+                 alias=x.get("alias", 0), **_qinfo(x["q"])) for x in plan.get("lines", [])]
 
 
 def _smith_conflicts(r):
@@ -1658,8 +1714,8 @@ def rpg_smith():
             continue
         p = RK.item_plan(r, it["iid"])
         items.append(dict(_inv_entry_item(it, slot_of), action=_smith_label(p), can=p["ok"], max=p.get("kind") == "max"))
-    items.sort(key=lambda e: (not e["equipped"], not e["can"], e["max"], -e["q"], -e["lvl"], e["name"]))
-    stacks = RS.stacks(st)
+    items.sort(key=lambda e: (not e.get("target"), not e["equipped"], not e["can"], e["max"], -e["q"], -e["lvl"], e["name"]))
+    stacks, raw = RS.stacks(st, canon=True), RS.stacks(st)   # Beta 1.6: archiwalne liczą się do aktywnego odpowiednika
     mats = []
     for (did, q), n in stacks.items():
         cost = RI.material_upgrade_cost(did, q)
@@ -1668,7 +1724,7 @@ def rpg_smith():
         d = RI.DEFS[did]
         can = n >= cost["n"] and stacks.get(RK.URANIT, 0) >= cost["uranit"] and st["coins"] >= cost["coins"]
         mats.append(dict(key=f"{did}|{q}", def_id=did, name=d["name"], n=n, need=cost["n"], coins=cost["coins"], can=can,
-                         to=_qinfo(q + 1), **_qinfo(q)))
+                         alias=n - raw.get((did, q), 0), to=_qinfo(q + 1), **_qinfo(q)))
     mats.sort(key=lambda e: (not e["can"], -min(1.0, e["n"] / e["need"]), e["name"], e["q"]))
     return _j(dict(coins=st["coins"], uranit=stacks.get(RK.URANIT, 0), items=items, mats=mats,
                    conflicts=_smith_conflicts(r)))
@@ -1689,6 +1745,7 @@ def rpg_smith_item(iid):
                    label=_smith_label(p), frm=p["frm"], to=p["to"], can=p["ok"], why=p.get("why"),
                    lines=_smith_lines(p), coins=p.get("coins", 0), coins_have=st["coins"], coins_ok=p.get("coins_ok", True),
                    rows=rows, ench=len(it.get("ench", [])), equipped=bool(st["equipment"] and iid in st["equipment"].values()),
+                   is_target=iid == (r.get("target") or {}).get("iid"), legacy=bool(d.get("legacy")),
                    to_q=_qinfo(p["to"][0]), **_qinfo(p["frm"][0])))
 
 
@@ -1724,6 +1781,7 @@ def rpg_smith_mat(key, k=1):
     did, q = str(key).split("|")
     r = _rpg()
     p = RK.material_plan(r, did, int(q), int(k))
+    did = p.get("def_id") or did                       # Beta 1.6: wynik = aktywny odpowiednik
     d = RI.DEFS.get(did, {})
     return _j(dict(ok=p["kind"] == "material" and "per" in p, key=key, def_id=did, name=d.get("name", ""), k=p.get("k", 1),
                    kmax=p.get("kmax", 0), per=p.get("per"), can=p["ok"], why=p.get("why"), lines=_smith_lines(p),
@@ -1742,8 +1800,8 @@ def rpg_smith_mat_do(key, k, token):
     except Exception as e:
         RK.rollback(r, res["id"])
         return _j(dict(ok=False, error=f"Nie udało się zapisać danych - przemiana anulowana, nic nie zostało zużyte ({e})."))
-    d = RI.DEFS[did]
-    return _j(dict(ok=True, id=res["id"], name=d["name"], def_id=did, n=res["k"], **_qinfo(int(q) + 1)))
+    d = RI.DEFS[res["out"]["def"]]
+    return _j(dict(ok=True, id=res["id"], name=d["name"], def_id=d["id"], n=res["k"], **_qinfo(int(q) + 1)))
 
 
 def rpg_smith_ack(event_id):
@@ -2283,7 +2341,9 @@ def duel_info(name=""):
     names = {"win": "Wygrana", "loss": "Przegrana", "draw": "Remis"}
     return _j(dict(me=_duel_card(_my_snap(name)), today=RV.rewarded_today(r, today), per_day=RB.DUEL_REWARDED_PER_DAY,
                    rewards=RB.DUEL_REWARD, rounds=RB.DUEL_ROUNDS, secs=RB.DUEL_ACTION_SECONDS,
-                   actions=[dict(id=a, name=RV.ACTION_NAMES[a], info=RV.ACTION_INFO[a]) for a in RV.ACTIONS],
+                   actions=[dict(id=a, name=RV.ACTION_NAMES[a], info=RV.ACTION_INFO[a], cost=RB.DUEL_COST[a])
+                            for a in RV.ACTIONS],
+                   focus=dict(start=RB.DUEL_FOCUS_START, max=RB.DUEL_FOCUS_MAX, regen=RB.DUEL_FOCUS_REGEN),
                    hist=[dict(day=h.get("day", ""), opp=h.get("oname", ""), res=names.get(h.get("result"), ""), r=h.get("result"),
                               coins=h.get("coins", 0), mode=h.get("mode"), why=h.get("why") or "") for h in hist],
                    rank=rank))
@@ -2335,6 +2395,10 @@ def duel_begin(host_json, guest_json, mode=""):
 def _side_lines(state, i, o, who):
     pet = state["snaps"][i].get("pet")
     act = RB.PET_ABILITY[pet[0]][0] if o["act"] == "pet" and pet else RV.ACTION_NAMES[o["act"]]
+    if o.get("req"):                                     # Beta 1.6: za mało Skupienia albo zdolność niedostępna
+        act += f" (zamiast: {RV.ACTION_NAMES[o['req']]} - za mało Skupienia)"
+    if o.get("boost"):
+        act += " - przygotowany atak"
     L = [f"{who}: {act}"]
     for key, label in (("hit", ""), ("counter", "Kontra: ")):
         h = o.get(key)

@@ -7,11 +7,12 @@ przy premii za regularność x1.20, raz na dzień, od aktywacji RPG. Naliczanie:
 (nagroda "reward" za dzień, partia kryształów "cr-"). Cofnięcie wpisu, przez które dzień przestaje się kwalifikować,
 odbiera kryształy - a gdy zostały już wydane na skrzynię, wpis jest nieodwracalny.
 
-Sześć skrzyń Q1-Q6 (20 / 40 / 75 / 140 / 260 / 480 kryształów). Zakup od razu zużywa kryształy (partie FIFO) i dodaje
-skrzynię do ekwipunku. Otwarcie to osobna czynność: zawartość wynika z ziarna zapisanego przy zakupie i jest
-zapisywana w zdarzeniu otwarcia (id = id skrzyni - tej samej skrzyni nie da się otworzyć dwa razy). Skrzynia zawsze
-daje surowce dokładnie swojej jakości (Q1 2-4 ... Q6 5-8 szt.) i z szansą 50% dokładnie jeden przedmiot wyposażenia
-(L0, jakość skrzyni, 5% na jedno zaklęcie). Nigdy esencji, jajka ani peta.
+Sześć skrzyń Q1-Q6 (Beta 1.6: 15 / 25 / 40 / 60 / 85 / 120 kryształów; wcześniejsze zakupy po 20-480 zostają ważne).
+Zakup od razu zużywa kryształy (partie FIFO) i dodaje skrzynię do ekwipunku. Otwarcie to osobna czynność: zawartość
+wynika z ziarna zapisanego przy zakupie i jest zapisywana w zdarzeniu otwarcia (id = id skrzyni - tej samej skrzyni nie
+da się otworzyć dwa razy). Skrzynia zawsze daje surowce dokładnie swojej jakości (Beta 1.6: Q1 3-5 ... Q6 7-10 szt.,
+tylko aktywne surowce) i z szansą 65% dokładnie jeden przedmiot aktywnego wyposażenia (L0, jakość skrzyni, 8% na jedno
+zaklęcie). Nigdy esencji, jajka ani peta.
 Warstwa RPG nie wpływa na XP ani na trening.
 """
 import random

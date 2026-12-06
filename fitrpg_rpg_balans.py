@@ -10,11 +10,13 @@ punkty procentowe ("pp", np. szansa krytyczna), mnożnik procentowy ("pct", np. 
 czy mnożnik krytyka ("mult"). Warstwa RPG NIE wpływa na XP, poziomy, rekordy, progres ani odznaki.
 """
 
-BALANCE_VERSION = "3.0-beta-1.5"    # zapisywana w każdej nowej nagrodzie (pole "bal"); sprawdzana przed pojedynkiem
-REWARD_SYSTEM_VERSION = 1           # część klucza idempotencji i ziarna łupu (rozdz. 22.9)
-CATALOG_VERSION = 1
-MERCHANT_VERSION = 1
-SCHEMA_VERSION = 1                  # wersja struktury data["rpg"]
+BALANCE_VERSION = "3.0-beta-1.6"    # zapisywana w każdej nowej nagrodzie (pole "bal"); sprawdzana przed pojedynkiem
+# v3.0 Beta 1.6 (rebalans po audycie kodu, 03.12.2026): nowe losowania tylko dla NOWYCH nagród - zapisane nagrody,
+# skrzynie i zakupy zostają bez zmian (dziennik ich nie przelicza).
+REWARD_SYSTEM_VERSION = 2           # część klucza idempotencji i ziarna łupu (rozdz. 22.9); 2 = Beta 1.6
+CATALOG_VERSION = 2                 # 2 = aktywny katalog (32 surowce, 12 zestawów, 36 broni, 8 lewych rąk) + archiwum
+MERCHANT_VERSION = 2
+SCHEMA_VERSION = 1                  # wersja struktury data["rpg"] (nowe pola wish / target są opcjonalne - bez migracji)
 
 # ------------------------------------------------------------------------------------------------
 #  JAKOŚCI I POZIOMY (rozdz. 3)
@@ -146,15 +148,18 @@ SELL_BASE = {"weapon1": 35, "weapon2": 55, "offhand": 30, "helm": 20, "chest": 4
 SELL_ENCHANT_BONUS = 0.08           # +8% wartości za każde zaklęcie
 UPGRADE_BASE_UNITS = {"weapon1": 4, "weapon2": 6, "shield": 4, "catalyst": 3, "helm": 3, "chest": 6, "gloves": 2,
                       "legs": 4, "boots": 3, "neck": 2, "ring": 1}
-# KOWAL (rozdz. 12, v3.0 Beta 1.1)
-#   poziom L -> L+1: główne = ceil(u x (1 + 0.15 L)), pomocniczy = ceil(u x 0.25 x (1 + 0.10 L)),
-#                    monety = ceil(40 x (L + 1)^1.30 x (1 + 0.30 (Q - 1))); materiały jakości przedmiotu
-#   jakość Q -> Q+1 (tylko L10): główne = u x (3 + Q), pomocniczy = ceil(u x 0.50) - jakości Q+1,
-#                    Uranit = Q + 1, monety = ceil(500 x Q^1.5); po ulepszeniu L0, zaklęcia bez zmian
-#   surowiec Q -> Q+1: 5 + (Q - 1) sztuk tego samego surowca, 1 Uranit, 50 x Q monet -> 1 sztuka Q+1
-SMITH_LEVEL = dict(main_step=0.15, sup_base=0.25, sup_step=0.10, coin_base=40, coin_exp=1.30, coin_q=0.30)
-SMITH_QUALITY = dict(main_add=3, sup=0.50, uranit_add=1, coin_base=500, coin_exp=1.5)
-SMITH_MATERIAL = dict(base=5, uranit=1, coins=50)
+# KOWAL (rozdz. 12; v3.0 Beta 1.6 - rebalans, mniej grindu)
+#   poziom L -> L+1: główne = ceil(u x (0.75 + 0.10 L)), pomocniczy = ceil(u x (0.15 + 0.04 L)),
+#                    monety = ceil(25 x (L + 1)^1.15 x (1 + 0.20 (Q - 1))); materiały jakości przedmiotu
+#                    (Beta 1.1-1.5: 1 + 0.15 L / 0.25 x (1 + 0.10 L) / 40 x (L+1)^1.30 x (1 + 0.30 (Q-1)))
+#   jakość Q -> Q+1 (tylko L10): główne = ceil(u x (1.5 + 0.5 Q)), pomocniczy = max(1, ceil(u x 0.30)) - jakości Q+1,
+#                    Uranit = max(1, ceil((Q + 1) / 3)), monety = ceil(220 x Q^1.25); po ulepszeniu L0, zaklęcia
+#                    bez zmian (było: u x (3 + Q), ceil(u x 0.50), Q + 1 Uranitu, 500 x Q^1.5)
+#   surowiec Q -> Q+1: 3 + (Q - 1) sztuk surowca (lub jego archiwalnych odpowiedników), bez Uranitu, 20 x Q monet
+#                    -> 1 sztuka Q+1 (było: 5 + (Q-1), 1 Uranit, 50 x Q)
+SMITH_LEVEL = dict(main_base=0.75, main_step=0.10, sup_base=0.15, sup_step=0.04, coin_base=25, coin_exp=1.15, coin_q=0.20)
+SMITH_QUALITY = dict(main_base=1.5, main_q=0.5, sup=0.30, uranit_div=3, coin_base=220, coin_exp=1.25)
+SMITH_MATERIAL = dict(base=3, uranit=0, coins=20)
 ESSENCE_SELL = 250                 # Magiczna Esencja (zawsze Q4)
 SCROLL_SELL = 100                   # Magiczny Zwój: 100 x Q(jakość źródła)
 URANIT_SELL = 25                    # Uranit (zawsze Q3)
@@ -166,11 +171,17 @@ ESSENCE_QUALITY, URANIT_QUALITY = 4, 3
 # ------------------------------------------------------------------------------------------------
 COIN_XP_PER_COIN = 12.0             # 1 moneta za 12 XP z samych serii wpisu
 COIN_JITTER = (0.80, 1.20)
-QUEST_REWARDS = {                   # (monety, (min, max) surowców, rozkład jakości Q1..)
-    "daily": {1: (15, (1, 2), [1.00]), 2: (25, (1, 2), [0.80, 0.20]), 3: (40, (2, 2), [0.60, 0.35, 0.05])},
-    "weekly": {1: (60, (2, 2), [0.90, 0.10]), 2: (90, (2, 3), [0.60, 0.35, 0.05]),
-               3: (130, (3, 4), [0.35, 0.45, 0.20])},
+QUEST_REWARDS = {                   # (monety, (min, max) surowców, rozkład jakości Q1..) - Beta 1.6: więcej surowców
+    "daily": {1: (15, (1, 2), [1.00]), 2: (25, (2, 3), [0.75, 0.25]), 3: (40, (2, 4), [0.50, 0.40, 0.10])},
+    "weekly": {1: (60, (3, 4), [0.80, 0.20]), 2: (90, (4, 5), [0.55, 0.35, 0.10]),
+               3: (130, (5, 7), [0.35, 0.45, 0.20])},
 }
+# v3.0 Beta 1.6: surowce za zwykły wpis ćwiczenia (bez zmiany XP i monet). Oczekiwana liczba = XP serii / 250:
+# część całkowita + rzut na resztę (np. 100 XP -> 40% na 1 szt.), maks. 3 z jednego wpisu - liczba zależy od pracy,
+# nie od liczby zapisanych wpisów. Jakość Q1 82% / Q2 16% / Q3 2%, nigdy Q4-Q6.
+EXERCISE_MAT_XP = 250.0
+EXERCISE_MAT_MAX = 3
+EXERCISE_MAT_QUALITY = [0.82, 0.16, 0.02]
 QUEST_MAX_QUALITY = 3
 DUNGEON_COINS = [50, 90, 150, 240, 380, 550]        # Brąz ... Elita
 DUNGEON_COIN_JITTER = (0.90, 1.10)
@@ -178,26 +189,26 @@ DUNGEON_COIN_JITTER = (0.90, 1.10)
 # ------------------------------------------------------------------------------------------------
 #  ŁUP Z DUNGEONÓW (rozdz. 11, 29.3) - indeks = poziom dungeonu (0 Brąz ... 5 Elita), listy szans dla Q1..Q6
 # ------------------------------------------------------------------------------------------------
+# v3.0 Beta 1.6 (rebalans): Q5-Q6 tylko od Diamentu, wyższe tiery hojniejsze (Beta 1.2-1.5: Elita 15/22/28/20/12/3%)
 DG_EQUIP_QUALITY = [
-    [0.90, 0.10, 0, 0, 0, 0],
-    [0.65, 0.30, 0.05, 0, 0, 0],
-    [0.45, 0.35, 0.17, 0.03, 0, 0],
-    [0.30, 0.34, 0.24, 0.09, 0.03, 0],
-    [0.22, 0.28, 0.28, 0.15, 0.06, 0.01],
-    [0.15, 0.22, 0.28, 0.20, 0.12, 0.03],
+    [0.82, 0.18, 0, 0, 0, 0],
+    [0.55, 0.35, 0.10, 0, 0, 0],
+    [0.35, 0.35, 0.22, 0.08, 0, 0],
+    [0.20, 0.27, 0.29, 0.17, 0.06, 0.01],
+    [0.14, 0.22, 0.27, 0.21, 0.13, 0.03],
+    [0.10, 0.18, 0.26, 0.23, 0.17, 0.06],
 ]
 DG_MAT_QUALITY = [
-    [0.75, 0.25, 0, 0, 0, 0],
-    [0.55, 0.35, 0.10, 0, 0, 0],
-    [0.38, 0.35, 0.22, 0.05, 0, 0],
-    [0.25, 0.30, 0.27, 0.15, 0.03, 0],
-    [0.16, 0.25, 0.28, 0.20, 0.09, 0.02],
-    [0.12, 0.20, 0.27, 0.23, 0.14, 0.04],
+    [0.70, 0.30, 0, 0, 0, 0],
+    [0.45, 0.40, 0.15, 0, 0, 0],
+    [0.30, 0.35, 0.25, 0.10, 0, 0],
+    [0.20, 0.27, 0.28, 0.17, 0.07, 0.01],
+    [0.12, 0.20, 0.26, 0.22, 0.15, 0.05],
+    [0.08, 0.17, 0.25, 0.24, 0.18, 0.08],
 ]
-# v3.0 Beta 1.2 (decyzja użytkownika 03.12.2026: „zwiększ”): szansa na wyposażenie wyższa (było 12/18/25/32/40/48%),
-# Magiczna Esencja z każdego dungeonu (było 0/0/0,5/1/2/3%), Uranit bez zmian (już z każdego dungeonu).
-DG_EQUIP_CHANCE = [0.20, 0.28, 0.36, 0.45, 0.55, 0.65]
-DG_MAT_COUNT = [(2, 4), (3, 5), (4, 6), (5, 7), (6, 8), (7, 10)]
+# v3.0 Beta 1.6: szansa na wyposażenie 25-75% (Beta 1.2-1.5: 20-65%), zwykłe surowce 3-12 (było 2-10).
+DG_EQUIP_CHANCE = [0.25, 0.35, 0.45, 0.55, 0.65, 0.75]
+DG_MAT_COUNT = [(3, 5), (4, 6), (5, 7), (6, 9), (7, 10), (8, 12)]
 DG_TREASURE_CHANCE = [0.08, 0.10, 0.12, 0.15, 0.18, 0.22]
 DG_EGG_CHANCE = [0.008, 0.012, 0.018, 0.025, 0.035, 0.045]
 DG_ENCHANT_CHANCE = [0.01, 0.03, 0.06, 0.10, 0.15, 0.20]
@@ -206,16 +217,33 @@ DG_URANIT_COUNT = (1, 2)
 # v3.0 Beta 1.3 (decyzja użytkownika 03.12.2026: „zwiększ jeszcze trochę szansę na esencję”): ok. 2 razy częściej
 # (w Becie 1.2: 3/4/5/7/9/12%).
 DG_ESSENCE_CHANCE = [0.06, 0.08, 0.11, 0.14, 0.18, 0.22]
-# v3.0 Beta 1.2 - surowce do receptur:
-#  - zwykłe surowce z łupu (dungeony i zadania): 75% jednostek losowanych wg zapotrzebowania receptur (surowiec
-#    potrzebny w wielu przepisach - np. Stal - wypada częściej), 25% - równo spośród wszystkich 108 surowców,
-#  - dodatkowo w dungeonie szansa na porcję surowca do następnego ulepszenia założonego wyposażenia: dokładnie
-#    potrzebny surowiec w potrzebnej jakości (losowany z tych, których najbardziej brakuje).
-MAT_RECIPE_SHARE = 0.75
-DG_GEAR_MAT_CHANCE = [0.60, 0.65, 0.70, 0.75, 0.80, 0.85]
-DG_GEAR_MAT_COUNT = [(2, 3), (2, 3), (2, 4), (2, 4), (3, 4), (3, 5)]
+# v3.0 Beta 1.6 - surowce do receptur (zastępuje MAT_RECIPE_SHARE = 0,75 z Bety 1.2, w którym 25% losowań szło równo
+# ze wszystkich 108 surowców, także 47 nieużywanych w żadnej recepturze):
+#  - każdy zwykły surowiec z łupu (dungeon, zadanie, trening, skrzynia, handlarz) to jeden z 32 AKTYWNYCH surowców,
+#    ważony zapotrzebowaniem receptur AKTYWNEGO wyposażenia (archiwalne receptury nie zwiększają wag),
+#  - gdy są braki (cel ulepszania, a bez celu - założone wyposażenie): 60% wagi wg receptur + 40% wg braków, ale
+#    jeden surowiec najwyżej x3 względem swojej wagi bazowej (częściej, nigdy na pewno),
+#  - dodatkowo w dungeonie porcja dokładnie potrzebnego surowca (cel > założone > nic) w potrzebnej jakości, ale nie
+#    wyższej niż najwyższa jakość surowców danego tieru (Brąz nie da Q6 - poprawka względem Bety 1.2-1.5).
+MAT_TARGET_SHARE = 0.40
+MAT_TARGET_MAX_MULT = 3.0
+DG_GEAR_MAT_CHANCE = [0.75, 0.80, 0.90, 0.95, 1.00, 1.00]
+DG_GEAR_MAT_COUNT = [(2, 3), (2, 4), (3, 4), (3, 5), (4, 5), (4, 6)]
+DG_GEAR_MAT_SPLIT_TIER = 4          # od Platyny: dwa niezależne losowania, każde połowa zakresu (w górę)
 DG_GUARANTEE_ITEM = True            # rozdz. 30.6: gdy nie wypadnie ani wyposażenie, ani skarb - 1 skarb (jakość jak surowce)
-EQUIP_TYPE_WEIGHTS = [("armor", 0.35), ("weapon", 0.30), ("jewelry", 0.20), ("offhand", 0.15)]
+EQUIP_TYPE_WEIGHTS = [("armor", 0.42), ("weapon", 0.30), ("jewelry", 0.20), ("offhand", 0.08)]
+# Lista poszukiwanych (maks. 3 definicje aktywnego wyposażenia) i ukryta ochrona przed pechem - liczniki wyliczane z
+# zapisanych nagród (cofnięcie dungeonu cofa jego wkład, połączenie danych liczy każdą nagrodę raz):
+#  - przy udanym rzucie na wyposażenie: 25% szansy na definicję z listy, +4 pp za każdy dungeon z wyposażeniem bez
+#    celu, maks. 60%; licznik celu zeruje się po jego zdobyciu albo usunięciu z listy; cel bez egzemplarza ma
+#    wagę x1,25 przy wyborze spośród celów. Jakość, poziom i zaklęcia nie zależą od listy.
+#  - Platyna i Elita: po 8 przedmiotach z rzędu bez Q5/Q6 +2 pp do Q5+Q6 za każdy kolejny (maks. +12 pp), zabierane
+#    proporcjonalnie z Q1/Q2; zeruje się po Q5/Q6. Niższe tiery - bez ochrony. Q6 nigdy nie jest gwarantowane.
+WISHLIST_MAX = 3
+WISH_BASE, WISH_STEP, WISH_MAX = 0.25, 0.04, 0.60
+WISH_MISSING_WEIGHT = 1.25
+QPITY_TIERS = (4, 5)
+QPITY_AFTER, QPITY_STEP, QPITY_MAX = 8, 0.02, 0.12
 
 # ------------------------------------------------------------------------------------------------
 #  JAJKA (rozdz. 11.8, 13) - zdobywanie i postęp wyklucia (od Bety 1.0), wyklucie peta od Bety 1.4
@@ -278,15 +306,29 @@ TREE_WEEK_GOAL = 3                  # „cel tygodniowy” = min. 3 dni treningo
 # ------------------------------------------------------------------------------------------------
 #  POJEDYNKI (rozdz. 4.6-4.8, 19) - od Bety 1.5. Silnik: fitrpg_rpg_duel.py
 # ------------------------------------------------------------------------------------------------
-DUEL_PROTOCOL = 1
+DUEL_PROTOCOL = 2                   # 2 = Beta 1.6 (Skupienie i 4 nowe akcje) - klient protokołu 1 nie rozpocznie walki
 DUEL_ROUNDS = 8
 DUEL_ACTION_SECONDS = 20            # potem automatycznie „Obrona”
 DUEL_SESSION_SECONDS = 90           # zestawienie połączenia
-DUEL_MULT = {"atk": 1.00, "heavy": 1.45, "quick": 0.75}
+DUEL_MULT = {"atk": 1.00, "heavy": 1.45, "quick": 0.75, "feint": 0.55, "guard": 1.05}
+# v3.0 Beta 1.6 - Skupienie (Focus): start 2, maks. 4, +1 po każdej rundzie (= na początku następnej), koszt pobierany
+# przy rozstrzygnięciu; akcja za droga albo niedostępna = Obrona (saldo nigdy ujemne).
+DUEL_FOCUS_START, DUEL_FOCUS_MAX, DUEL_FOCUS_REGEN = 2, 4, 1
+# Symulacja 10 000+ walk (rebalans, rozdz. 7.5): przy koszcie 1 Mocny cios był „darmowy” (+1 Skupienia co rundę) -
+# powtarzany wygrywał 79% walk, a Kontratak i Parowanie przegrywały z nim. Dlatego (rozdz. 7.5: „zmienić koszt lub
+# mnożnik”): Mocny cios kosztuje 2, Kontratak na mocny cios -55% i kontra x0,70 (było -35%, x0,50), kontra
+# Parowania x0,50 (projekt: x0,35 - przy nim Parowanie remisowało z Atakiem i przegrywało z Mocnym ciosem).
+DUEL_COST = {"atk": 0, "quick": 0, "heavy": 2, "def": 0, "counter": 1, "parry": 1, "feint": 1, "guard": 2, "focus": 0,
+             "pet": 2}
+DUEL_PARRY_RED, DUEL_PARRY_RED_QUICK, DUEL_PARRY_HIT = 0.65, 0.30, 0.50   # Parowanie: na Atak/Mocny cios / na Szybki
+DUEL_FEINT_VS_DEF, DUEL_FEINT_IGNORE = 0.90, 0.50   # Zwód na Obronę / Kontratak: x0,90 i połowa ich redukcji
+DUEL_GUARD_BLOCK, DUEL_GUARD_ARMOR = 0.50, 0.25     # Przełamanie gardy: ignoruje 50% bloku i 25% pancerza
+DUEL_FOCUS_GAIN = 2                 # Skupienie: +2 (do maks.) i przygotowany następny atak w ciągu 2 rund
+DUEL_FOCUS_BUFF_DMG, DUEL_FOCUS_BUFF_CRIT, DUEL_FOCUS_BUFF_ROUNDS = 0.15, 0.05, 2
 DUEL_HEAVY_DODGE = 0.10             # mocny cios: +10 pp uniku przeciwnika
 DUEL_QUICK_CRIT = 0.10              # szybki atak: +10 pp własnego krytyka
 DUEL_DEFEND = 0.45                  # obrona: -45% otrzymanych obrażeń
-DUEL_COUNTER_HIT, DUEL_COUNTER_RED, DUEL_COUNTER_ELSE = 0.50, 0.35, 0.20
+DUEL_COUNTER_HIT, DUEL_COUNTER_RED, DUEL_COUNTER_ELSE = 0.70, 0.55, 0.20     # Beta 1.6 (było 0.50, 0.35, 0.20)
 DUEL_CRIT_MAX, DUEL_DODGE_MAX = 0.60, 0.50      # limity z premiami akcji (statystyki: 40% i 30%)
 DUEL_HIT_SPREAD = (0.90, 1.10)
 DUEL_REWARD = {"win": 30, "loss": 10, "draw": 15}
@@ -297,7 +339,7 @@ PET_ABILITY = {                     # aktywna zdolność w pojedynkach (rozdz. 1
     "P01": ("Zasadzka", "atak ×1,20 i +20 pp szansy krytycznej", 3),
     "P02": ("Wierna osłona", "o 25% mniej otrzymanych obrażeń w tej rundzie i tarcza 4% maks. HP", 3),
     "P03": ("Szarża", "atak ×1,30, przeciwnik ma −10% szybkości ataku w następnej rundzie", 3),
-    "P04": ("Zwód", "atak ×0,80 i +20 pp uniku do następnego otrzymanego ataku", 3),
+    "P04": ("Akrobacja", "atak ×0,80 i +20 pp uniku do następnego otrzymanego ataku", 3),   # do Bety 1.5: „Zwód”
     "P05": ("Roztrzaskanie", "atak ×1,45", 3),
     "P06": ("Ryk", "odzyskuje 5% maks. HP i zadaje 0,5× zwykłych obrażeń", 3),
     "P07": ("Twarda regeneracja", "odzyskuje 7% maks. HP, bez obrażeń", 4),
@@ -308,12 +350,18 @@ PET_ABILITY = {                     # aktywna zdolność w pojedynkach (rozdz. 1
 # ------------------------------------------------------------------------------------------------
 #  HANDLARZ (rozdz. 10.7)
 # ------------------------------------------------------------------------------------------------
-MERCHANT_SLOTS = ["basic_mat", "basic_mat", "other_mat", "other_mat", "equip", "equip", "treasure", "special"]
-MERCHANT_PRICE_MULT = (3.0, 5.0)
+# v3.0 Beta 1.6: 3 zwykłe surowce, 1 klejnot / alchemia, 1 wyposażenie, 1 skarb, 1 specjalna, 1 dodatkowa (surowiec
+# albo wyposażenie). Tylko aktywne surowce i aktywne wyposażenie. 50% szansy, że jeden slot surowca to „brakujący
+# składnik” celu ulepszania (rodzaj z braków; jakość z braków, gdy to Q1-Q3, inaczej zwykła pula). Oferty dnia są
+# zapamiętywane w danych RPG (rpg["merchant"]["offers"]) - nie zmieniają się w ciągu dnia, gdy zmieniają się braki.
+MERCHANT_SLOTS = ["basic_mat", "basic_mat", "basic_mat", "other_mat", "equip", "treasure", "special", "extra"]
+MERCHANT_PRICE_MULT = (1.8, 2.8)                    # Beta 1.0-1.5: 3,0-5,0 x wartość sprzedaży
 MERCHANT_QUALITY = [0.62, 0.28, 0.10]               # zwykła pula Q1-Q3
 MERCHANT_Q4_CHANCE = 0.01                           # do 1% szansy na Q4 w slocie
 MERCHANT_ESSENCE_CHANCE = 0.005                     # 0,5% na Magiczną Esencję w ofercie specjalnej
-MERCHANT_MAT_COUNT = (3, 6)                         # sztuk w ofercie surowca
+MERCHANT_MAT_COUNT = (4, 8)                         # sztuk w ofercie surowca (było 3-6)
+MERCHANT_MISSING_CHANCE = 0.50
+MERCHANT_EXTRA_EQUIP = 0.50                         # slot dodatkowy: 50% wyposażenie, 50% surowiec
 
 # ------------------------------------------------------------------------------------------------
 #  KRYSZTAŁY I SKRZYNIE (rozdz. 15, 31.3-31.4) - od Bety 1.3
@@ -322,10 +370,13 @@ MERCHANT_MAT_COUNT = (3, 6)                         # sztuk w ofercie surowca
 # premia za regularność w tym dniu wynosi x1.20 (pełna). Raz na dzień, tylko za dni od aktywacji RPG.
 CRYSTALS_PER_DAY = 5
 CRYSTAL_MIN_MULT = 1.20
-CHEST_PRICE = {1: 20, 2: 40, 3: 75, 4: 140, 5: 260, 6: 480}                 # kryształów
-CHEST_MAT_COUNT = {1: (2, 4), 2: (2, 4), 3: (3, 5), 4: (3, 6), 5: (4, 7), 6: (5, 8)}
-CHEST_EQUIP_CHANCE = 0.50           # dokładnie jeden przedmiot wyposażenia (L0, jakość skrzyni) albo nic
-CHEST_ENCHANT_CHANCE = 0.05         # przedmiot ze skrzyni: 5% szansy na dokładnie jedno zaklęcie
+# v3.0 Beta 1.6: elitarna skrzynia 120 kryształów = 24 kwalifikujące się dni (było 480 = 96 dni). Zakupy z Bety 1.3-1.5
+# po starych cenach zostają ważne (CHEST_PRICE_OLD - dziennik sprawdza cenę zapisaną w zdarzeniu zakupu).
+CHEST_PRICE = {1: 15, 2: 25, 3: 40, 4: 60, 5: 85, 6: 120}                   # kryształów
+CHEST_PRICE_OLD = [{1: 20, 2: 40, 3: 75, 4: 140, 5: 260, 6: 480}]
+CHEST_MAT_COUNT = {1: (3, 5), 2: (3, 5), 3: (4, 6), 4: (5, 7), 5: (6, 8), 6: (7, 10)}
+CHEST_EQUIP_CHANCE = 0.65           # dokładnie jeden przedmiot wyposażenia (L0, jakość skrzyni) albo nic (było 50%)
+CHEST_ENCHANT_CHANCE = 0.08         # przedmiot ze skrzyni: 8% szansy na dokładnie jedno zaklęcie (było 5%)
 CHEST_NAMES = {1: "Skrzynia Pospolita", 2: "Skrzynia Niepospolita", 3: "Skrzynia Rzadka", 4: "Skrzynia Epicka",
                5: "Skrzynia Legendarna", 6: "Skrzynia Elitarna"}
 
