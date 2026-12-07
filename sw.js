@@ -6,13 +6,13 @@
    przy starcie prosi o sprawdzenie pamięci ("sprawdz") - brakujące pliki są pobierane od nowa, gdy jest internet.
    Pliki aplikacji: pamięć wersji (VERSION podmieniane przez zbuduj_mobile.py - nowa wersja = nowa pamięć).
    Silnik Pyodide z CDN: osobna, trwała pamięć (pobierany raz). */
-const VERSION = "fitrpg-v3beta-shell-079c2b19";
+const VERSION = "fitrpg-v3beta-shell-ba35be72";
 const PREFIX = "fitrpg-v3beta-";
 const PYODIDE_CACHE = "fitrpg-v3beta-pyodide-0.26.4";
 const SHELL = ["./", "index.html", "style.css", "efekty.js", "rysunki.js", "rpg.js", "app.js", "fitrpg_core.py", "fitrpg_sync.py", "fitrpg_web.py",
                "fitrpg_qrkod.py", "fitrpg_przekaz.py", "fitrpg_rpg_balans.py", "fitrpg_rpg_katalog.py", "fitrpg_rpg_items.py",
                "fitrpg_rpg_grafika.py", "fitrpg_rpg_storage.py", "fitrpg_rpg_economy.py", "fitrpg_rpg_blacksmith.py", "fitrpg_rpg_enchanting.py",
-               "fitrpg_rpg_chests.py", "fitrpg_rpg_dev.py", "fitrpg_rpg_pets.py", "fitrpg_rpg_skills.py", "fitrpg_rpg_duel.py", "fitrpg_rpg_builds.py", "fitrpg_rpg_style.py", "fitrpg_rpg_craft.py", "fitrpg_rzetelnosc.py", "jsqr.js", "jsqr_LICENSE.txt",
+               "fitrpg_rpg_chests.py", "fitrpg_rpg_dev.py", "fitrpg_rpg_dungeons.py", "fitrpg_rpg_pets.py", "fitrpg_rpg_skills.py", "fitrpg_rpg_duel.py", "fitrpg_rpg_builds.py", "fitrpg_rpg_style.py", "fitrpg_rpg_craft.py", "fitrpg_rzetelnosc.py", "jsqr.js", "jsqr_LICENSE.txt",
                "manifest.json", "icon-192.png", "icon-512.png", "icon-maskable-512.png"];   // strona płaska (bez podfolderów)
 
 const PYODIDE_URL = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/";

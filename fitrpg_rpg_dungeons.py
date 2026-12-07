@@ -1,22 +1,28 @@
 # -*- coding: utf-8 -*-
 """
-FitRPG v3.0 - WŁASNE DUNGEONY (v3.0 Beta 1.11, etap P3 specyfikacji wybranych funkcji, rozdz. 13).
+FitRPG v3.0 - WŁASNE DUNGEONY (v3.0 Beta 1.13, specyfikacja naprawcza rozdz. E; szablony i udostępnianie z Bety 1.11).
 
-Szablon to lekki wpis w rpg["customDungeons"][id] (poza dziennikiem RPG, rozdz. 16.2):
+Szablon to lekki wpis w rpg["customDungeons"][id] (poza dziennikiem RPG):
     {"id", "n": nazwa, "d": opis, "c": kategoria, "s": [[id ćwiczenia, serie, ilość], ...], "src": "own"/"imp",
      "o": pseudonim autora (opcjonalnie, tylko z importu), "cr": utworzony, "at": zmieniony, "h": skrót treści, "v"}
 Usunięcie = tombstone {"id", "del": 1, "at"} - łączenie danych z drugiego telefonu nie przywraca usuniętego szablonu.
-Etapy są wyłącznie z istniejącej bazy ćwiczeń (C.EX_BY_ID); brak ręcznego XP, monet, łupu, mnożników i poziomu.
+Szablon to tylko definicja: bez XP, monet, łupu, poziomu i czasu podanego przez twórcę (import je pomija).
 
-Poziom (Brąz-Elita) jest liczony ZAWSZE dla aktualnego profilu: suma szacunków Engine.evaluate(..., ideal=True) etapów
-(C.dg_max_base - bez zapisu czegokolwiek) porównana z wbudowanymi dungeonami tego samego profilu (mediana każdego
-poziomu = kotwica, progi pomiędzy). Ocena jest normalizowana liczbą etapów (x sqrt(5 / liczba etapów)), żeby 8 lekkich
-etapów nie dawało automatycznie Elity, a 8 etapów nadal było cięższe niż 2 o podobnej intensywności. Poziom autora nie
-ma znaczenia - eksport go nie zawiera.
-
-Przejście korzysta z istniejącego mechanizmu dungeonów (fitrpg_core: custom_dungeon_start, dungeon_stage,
-dungeon_finish): etapy to zwykłe wpisy treningowe, premia za ukończenie i łup RPG - jak w dungeonie tego poziomu,
-ale tylko za 1 własny dungeon dziennie (wspólnie dla wszystkich szablonów, rozdz. 13.9).
+OCENA TRUDNOŚCI (0-100) - zawsze dla AKTUALNEGO profilu, z jego rekordów, nie z XP (E2):
+  * zdolność referencyjna ćwiczenia: najlepszy wiarygodny wynik z ostatnich 180 dni (bez wpisów do weryfikacji);
+    brak danych = ostrożny wzorzec (wzorzec ćwiczenia x 1,5, etap „szacowany”) - brak rekordu nigdy nie znaczy, że
+    ćwiczenie jest łatwe;
+  * seria: obciążenie = min(1, ilość / zdolność) (ćwiczenia z ciężarem: powtórzenia względem tego, ile zrobisz przy
+    70% swojego 1RM); etap = suma serii z malejącymi wagami 1 / 0,65 / 0,45 / 0,30 / 0,20;
+  * kolejne etapy na tę samą partię mięśni: x 1 / 0,85 / 0,70 / 0,60;
+  * wynik = 0,55 x objętość + 0,30 x intensywność + 0,15 x czas (czas z katalogu ćwiczeń, serii i przerw - nie z pola
+    twórcy), potem x (1 - 0,25 x udział etapów szacowanych). Bez mnożnika za liczbę etapów.
+RANGA (E3): progi 20/35/50/78/88 i twarde bramki: Platyna (>= 35 min, >= 4 etapy, >= 3 ćwiczenia, <= 25% szacowanych,
+>= 2 partie), Elita (>= 50 min, >= 5 etapów, >= 4 ćwiczenia, <= 10% szacowanych, >= 3 partie, żadna partia > 50%
+objętości); < 20 min maks. Złoto, 20-34 min maks. Diament, 35-49 min maks. Platyna; > 25% etapów szacowanych maks.
+Złoto; etap szacowany nie podnosi rangi ponad Diament.
+NAGRODY (E4, rdzeń dungeon_finish): pełna nagroda za 1 własny dziennie (i razem z wbudowanymi maks. 2), łup wg czasu
+przejścia, premia XP x min(1, czas / 35 min) - nigdy wyższa niż za wbudowany dungeon tej rangi.
 """
 import base64
 import copy
@@ -25,7 +31,7 @@ import hashlib
 import json
 import math
 import secrets
-import statistics
+from datetime import date, timedelta
 
 import fitrpg_core as C
 import fitrpg_rpg_balans as B
@@ -51,7 +57,7 @@ def unit(ex):
 
 
 def fixed_sets(ex):
-    """Cardio minutowe i dystans - zawsze jedna seria (jak we wbudowanych dungeonach)."""
+    """Cardio minutowe i dystans - zawsze jeden odcinek (dystans i czas), jak we wbudowanych dungeonach."""
     return ex.mode in ("C", "E")
 
 
@@ -76,9 +82,11 @@ def clean_stage(raw):
         sets = 1
     if not B.CDG_SETS[0] <= sets <= B.CDG_SETS[1]:
         raise TemplateError(f"{ex.name}: liczba serii {B.CDG_SETS[0]}-{B.CDG_SETS[1]}.")
-    if amt != amt or not lo <= amt <= hi:
+    if not math.isfinite(amt) or not lo <= amt <= hi:
         raise TemplateError(f"{ex.name}: ilość {C.fmt(lo)}-{C.fmt(hi)} {unit(ex)}.")
     amt = round(amt, 1) if _akey(ex) == "Ekm" else int(round(amt))
+    if amt <= 0:
+        raise TemplateError(f"{ex.name}: etap musi zawierać realną pracę.")
     return [ex.id, sets, amt]
 
 
@@ -87,7 +95,7 @@ def stage_dict(s):
 
 
 def stage_seconds(s):
-    """Szacowany czas etapu w sekundach (z przerwami) - do limitu 8-90 min i podglądu."""
+    """Szacowany czas etapu w sekundach z katalogu ćwiczeń (serie, powtórzenia, przerwy, dystans) - nie z pola twórcy."""
     ex, st = C.EX_BY_ID[int(s[0])], stage_dict(s)
     n, a = st["sets"], float(st["amt"])
     if ex.mode == "R":
@@ -118,7 +126,7 @@ def content_hash(n, d, c, s):
 
 
 def clean(t):
-    """Szablon po walidacji: (dict n/d/c/s, lista błędów). Błędy zwykłe (do pokazania w kreatorze), bez wyjątków."""
+    """Szablon po walidacji (E1): (dict n/d/c/s, lista błędów). Błędy do pokazania w kreatorze, bez wyjątków."""
     errs = []
     if not isinstance(t, dict):
         return None, ["Nieprawidłowy szablon."]
@@ -138,13 +146,9 @@ def clean(t):
         errs.append(f"Dodaj co najmniej {B.CDG_STAGES[0]} etapy.")
     if len(raw) > B.CDG_STAGES[1]:
         errs.append(f"Najwyżej {B.CDG_STAGES[1]} etapów.")
-    for ex_id in {s[0] for s in stages}:
+    for ex_id in sorted({s[0] for s in stages}):
         if sum(1 for s in stages if s[0] == ex_id) > B.CDG_SAME_EX:
             errs.append(f"{C.EX_BY_ID[ex_id].name}: najwyżej {B.CDG_SAME_EX} etapy z tym samym ćwiczeniem.")
-    if stages and not errs:
-        m = minutes(stages)
-        if not B.CDG_MINUTES[0] <= m <= B.CDG_MINUTES[1]:
-            errs.append(f"Szacowany czas {m} min - dungeon musi trwać {B.CDG_MINUTES[0]}-{B.CDG_MINUTES[1]} min.")
     return dict(n=n, d=d, c=c, s=stages), errs
 
 
@@ -161,7 +165,13 @@ def new_id():
     return "cd" + secrets.token_hex(5)
 
 
-def save(rpg, raw, tid=None, now=None, src="own", owner="", new_tid=None):
+def edits_today(rpg, today=None):
+    """Szablony utworzone albo zmienione dziś (limit E4: 3 dziennie)."""
+    day = (today or date.today()).isoformat()
+    return sum(1 for t in active(rpg).values() if str(t.get("at", ""))[:10] == day and t.get("src") == "own")
+
+
+def save(rpg, raw, tid=None, now=None, src="own", owner="", new_tid=None, today=None):
     """Nowy szablon (tid=None; new_tid - id z importu) albo zmiana istniejącego. Zwraca (True, id) albo (False, komunikat)."""
     t, errs = clean(raw)
     if errs:
@@ -173,6 +183,11 @@ def save(rpg, raw, tid=None, now=None, src="own", owner="", new_tid=None):
         return False, "Tego dungeonu już nie ma (usunięty, także na drugim telefonie)."
     if old is None and len(active(rpg)) >= B.CDG_MAX:
         return False, f"Masz już {B.CDG_MAX} własnych dungeonów - usuń któryś, żeby dodać nowy."
+    day = (today or date.today()).isoformat()
+    if src == "own" and not (old and str(old.get("at", ""))[:10] == day and old.get("src") == "own") \
+            and edits_today(rpg, today) >= B.CDG_EDITS_PER_DAY:
+        return False, (f"Dziś utworzono albo zmieniono już {B.CDG_EDITS_PER_DAY} własne dungeony - kolejne zmiany "
+                       f"jutro.")
     tid = tid or new_tid or new_id()
     rec = dict(id=tid, n=t["n"], d=t["d"], c=t["c"], s=t["s"], src=(old or {}).get("src", src),
                cr=(old or {}).get("cr", at), at=at, h=content_hash(t["n"], t["d"], t["c"], t["s"]), v=B.CDG_VERSION)
@@ -202,7 +217,24 @@ def duplicate(rpg, tid, now=None):
 
 def broken(t):
     """Etapy, których nie da się odtworzyć w tej wersji (ćwiczenie usunięte z bazy) - numery od 1."""
-    return [k + 1 for k, s in enumerate(t.get("s") or []) if C.EX_BY_ID.get(int(s[0])) is None]
+    out = []
+    for k, s in enumerate(t.get("s") or []):
+        try:
+            ok = C.EX_BY_ID.get(int(s[0])) is not None
+        except (TypeError, ValueError, IndexError):
+            ok = False
+        if not ok:
+            out.append(k + 1)
+    return out
+
+
+def problems(t):
+    """Szablon zapisany wg starszych zasad (np. z Bety 1.11: 8 serii, 3 etapy z tym samym ćwiczeniem) - lista błędów
+    (pusta = można wejść). Takiego dungeonu nie da się rozpocząć do czasu poprawienia."""
+    miss = broken(t)
+    if miss:
+        return [f"Etap {', '.join(map(str, miss))}: ćwiczenia nie ma w bazie tej wersji aplikacji."]
+    return clean(t)[1]
 
 
 # ------------------------------------------------------------------------------------------------
@@ -249,9 +281,9 @@ def decode(text):
 
 
 def import_text(rpg, text, now=None):
-    """Import szablonu (kod QR albo plik). Zwraca dict(ok, id, dup, renamed, error). Wartości XP, nagród, poziomu
-    itp. z pliku są pomijane - liczy je zawsze ten telefon. Ten sam szablon (ta sama treść) nie jest dublowany;
-    szablon o zajętym id i innej treści dostaje nowe id (nic nie jest nadpisywane)."""
+    """Import szablonu (kod QR albo plik). Zwraca dict(ok, id, dup, renamed, error). Tylko definicja: poziom, ocena,
+    XP, szanse i nagrody z pliku są pomijane (E1, E4) - ocenę liczy zawsze ten telefon dla swojego profilu. Ten sam
+    szablon nie jest dublowany; szablon o zajętym id i innej treści dostaje nowe id (nic nie jest nadpisywane)."""
     try:
         p = decode(text)
     except TemplateError as e:
@@ -260,7 +292,7 @@ def import_text(rpg, text, now=None):
     if miss:
         return dict(ok=False, error=f"Szablon wymaga aktualizacji - etap {', '.join(map(str, miss))}: ćwiczenia nie ma "
                                     f"w bazie tej wersji aplikacji.")
-    t, errs = clean(p)
+    t, errs = clean({k: p.get(k) for k in ("n", "d", "c", "s")})
     if errs:
         return dict(ok=False, error="Szablon jest nieprawidłowy: " + errs[0])
     if p.get("h") and p["h"] != content_hash(t["n"], t["d"], t["c"], t["s"]):
@@ -280,50 +312,179 @@ def import_text(rpg, text, now=None):
 
 
 # ------------------------------------------------------------------------------------------------
-#  OSOBISTY POZIOM (rozdz. 13.5-13.8)
+#  OCENA WZGLĘDEM PROFILU (E2, E3)
 # ------------------------------------------------------------------------------------------------
-def _score(base, n):
-    return float(base) * math.sqrt(B.CDG_STAGE_NORM / max(1, n))
+def _reliable_hist(data):
+    """Wpisy z ostatnich 180 dni bez wpisów do weryfikacji (review / invalid)."""
+    import fitrpg_rzetelnosc as REL
+    st = REL.analyze(data).get("status", {})
+    lim = (date.today() - timedelta(days=B.CDG_RECORD_DAYS)).isoformat()
+    return [h for i, h in enumerate(data.get("history", []))
+            if h.get("ex") and str(h.get("date", "")) >= lim and st.get(i) not in ("review", "invalid")]
 
 
-def anchors(est):
-    """Kotwice poziomów 0-5 dla profilu: mediana znormalizowanej oceny wbudowanych dungeonów każdego poziomu.
-    est(dg) - szacunek XP etapów wbudowanego dungeonu (C.dg_max_base, w aplikacji z pamięci podręcznej)."""
-    per = {t: [] for t in range(6)}
-    for dg in C.DUNGEONS:
-        per[dg["tier"]].append(_score(est(dg), len(dg["stages"])))
-    a = [statistics.median(per[t]) if per[t] else 0.0 for t in range(6)]
-    for t in range(1, 6):                                # progi zawsze rosnące
-        a[t] = max(a[t], a[t - 1] * 1.05, 1e-6)
-    return a
+def capacities(data):
+    """{id ćwiczenia: zdolność} z wiarygodnej historii: R bez ciężaru - najwięcej powtórzeń w serii; R z ciężarem -
+    szacowany 1RM (Epley, serie 1-10 powt.); H - najdłuższe utrzymanie (s); C - najdłuższa sesja (min); E / D - najdłuższy
+    odcinek (m)."""
+    cap = {}
+    for h in _reliable_hist(data):
+        ex = C.EX_BY_ID.get(h.get("ex"))
+        if ex is None:
+            continue
+        for s in h.get("sets") or []:
+            try:
+                reps, kg, t, d = int(s.get("reps", 0) or 0), float(s.get("kg", 0) or 0), float(s.get("t", 0) or 0), \
+                    float(s.get("d", 0) or 0)
+            except (TypeError, ValueError, AttributeError):
+                continue
+            if ex.mode == "R":
+                if ex.f > 0 and kg <= 0:
+                    v, key = float(reps), (ex.id, "bw")
+                elif kg > 0 and 1 <= reps <= 10:
+                    v, key = kg * (1 + reps / 30.0), (ex.id, "1rm")
+                else:
+                    continue
+            elif ex.mode == "H":
+                v, key = t, (ex.id, "t")
+            elif ex.mode == "C":
+                v, key = t / 60.0, (ex.id, "min")
+            else:
+                v, key = d, (ex.id, "d")
+            if v > cap.get(key, 0.0):
+                cap[key] = v
+    return cap
 
 
-def tier_for(score, a):
-    return sum(1 for t in range(1, 6) if score >= math.sqrt(max(1e-9, a[t - 1] * a[t])))
+def _est_ref(ex):
+    """Ostrożny wzorzec przy braku danych (x CDG_EST_CAPACITY) - ćwiczenie wygląda na łatwiejsze, nie trudniejsze."""
+    k = B.CDG_EST_CAPACITY
+    if ex.mode == "R":
+        return k * max(5.0, float(ex.r_ref or 10))
+    if ex.mode == "H":
+        return k * max(20.0, float(ex.tref or 60))
+    if ex.mode == "C":
+        return k * 30.0
+    if ex.mode == "E":
+        return k * max(1000.0, (ex.vref or 2.5) * 1800.0)
+    return k * max(20.0, float(ex.dref or 40))
 
 
-def personal(data, engine, stages, est):
-    """Ocena szablonu dla aktualnego profilu: poziom, szacunek XP etapów, ocena znormalizowana, czas, czy wstępna
-    (ćwiczenie bez historii - szacunek z profilu, jak przy pierwszym wpisie)."""
-    dg = {"stages": [stage_dict(s) for s in stages]}
-    base = C.dg_max_base(data, engine, dg)
-    a = anchors(est)
-    sc = _score(base, len(stages))
-    tier = tier_for(sc, a)
-    done = {h.get("ex") for h in data.get("history", [])}
-    prelim = any(int(s[0]) not in done for s in stages)
-    return dict(tier=tier, tname=C.TIER_NAMES[tier], base=int(base), xp=int(round(base * C.DG_MULT[tier])),
-                score=round(sc, 1), minutes=minutes(stages), prelim=prelim,
-                pv=f"{len(data.get('history', []))}:{int(round(data.get('total_xp', 0)))}")
+def stage_eval(st, cap):
+    """Ocena etapu: (obciążenie etapu, obciążenie pierwszej serii, szacowany?)."""
+    ex = C.EX_BY_ID[int(st[0])]
+    sets, amt = int(st[1]), float(st[2])
+    est = False
+    if ex.mode == "R":
+        if ex.f > 0:
+            ref = cap.get((ex.id, "bw"))
+        else:
+            ref = C.reps_at(B.CDG_WORK_LOAD) if cap.get((ex.id, "1rm")) else None
+        if ref is None:
+            ref, est = (_est_ref(ex) if ex.f > 0 else C.reps_at(B.CDG_WORK_LOAD) * B.CDG_EST_CAPACITY), True
+        set_load = min(1.0, amt / max(1.0, ref))
+    elif ex.mode == "H":
+        ref = cap.get((ex.id, "t"))
+        ref, est = (ref, False) if ref else (_est_ref(ex), True)
+        set_load = min(1.0, amt / max(1.0, ref))
+    elif ex.mode == "C":
+        ref = cap.get((ex.id, "min"))
+        ref, est = (ref, False) if ref else (_est_ref(ex), True)
+        set_load = min(1.0, amt / max(1.0, ref))
+    else:
+        dist = amt * 1000.0 if _akey(ex) == "Ekm" else amt
+        ref = cap.get((ex.id, "d"))
+        ref, est = (ref, False) if ref else (_est_ref(ex), True)
+        set_load = min(1.0, dist / max(1.0, ref))
+    w = B.CDG_SET_W
+    load = sum(set_load * w[min(i, len(w) - 1)] for i in range(max(1, sets)))
+    return load, set_load, est
+
+
+def evaluate(data, stages):
+    """Pełna ocena szablonu dla profilu: wynik 0-100, składniki, czas, udział etapów szacowanych, partie, ranga
+    z bramkami i jej uzasadnienie. Nic nie zapisuje."""
+    cap = capacities(data)
+    seen_g = {}
+    vols, firsts, ests, groups = [], [], [], {}
+    for s in stages:
+        ex = C.EX_BY_ID[int(s[0])]
+        load, first, est = stage_eval(s, cap)
+        g = ex.primary or max(ex.gw, key=ex.gw.get)
+        k = seen_g.get(g, 0)
+        seen_g[g] = k + 1
+        f = B.CDG_GROUP_FATIGUE[min(k, len(B.CDG_GROUP_FATIGUE) - 1)]
+        vols.append(load * f)
+        firsts.append(first)
+        ests.append(est)
+        groups[g] = groups.get(g, 0.0) + load * f
+    n = len(stages)
+    exp_min = sum(stage_seconds(s) for s in stages) / 60.0
+    est_share = sum(ests) / n if n else 1.0
+
+    def score_of(mask):
+        v = sum(x for x, m in zip(vols, mask) if m)
+        fs = [x for x, m in zip(firsts, mask) if m]
+        vol = 100.0 * min(1.0, v / B.CDG_VOLUME_REF)
+        inten = 100.0 * (sum(fs) / len(fs)) if fs else 0.0
+        dur = 100.0 * min(1.0, exp_min / B.CDG_DURATION_REF_MIN)
+        raw = B.CDG_W[0] * vol + B.CDG_W[1] * inten + B.CDG_W[2] * dur
+        return raw, vol, inten, dur
+
+    raw, vol, inten, dur = score_of([True] * n)
+    final = raw * (1 - B.CDG_EST_PENALTY * est_share)
+    tot_v = sum(groups.values()) or 1.0
+    share = max(groups.values()) / tot_v if groups else 1.0
+    n_ex = len({int(s[0]) for s in stages})
+    tier = sum(1 for t in range(1, 6) if final >= B.CDG_TIER_MIN[t])
+    why = []
+    for t in (5, 4):                                         # twarde bramki Elity i Platyny
+        if tier >= t:
+            g = B.CDG_GATE[t]
+            miss = [x for x, ok in (("min. %d min" % g["min"], exp_min >= g["min"]), ("min. %d etapów" % g["stages"], n >= g["stages"]),
+                                     ("min. %d różnych ćwiczeń" % g["ex"], n_ex >= g["ex"]),
+                                     ("maks. %d%% etapów szacowanych" % round(g["est"] * 100), est_share <= g["est"] + 1e-9),
+                                     ("min. %d partie mięśni" % g["groups"], len(groups) >= g["groups"]),
+                                     ("żadna partia ponad %d%% objętości" % round(g["share"] * 100), share <= g["share"] + 1e-9))
+                    if not ok]
+            if miss:
+                why.append(f"{C.TIER_NAMES[t]}: brakuje - " + ", ".join(miss))
+                tier = t - 1
+    for lim, mx in B.CDG_CAP_BY_MIN:                         # czas z katalogu ogranicza rangę
+        if exp_min < lim and tier > mx:
+            why.append(f"czas {int(round(exp_min))} min - maks. {C.TIER_NAMES[mx]}")
+            tier = mx
+    if est_share > 0.25 + 1e-9 and tier > 2:
+        why.append("ponad 25% etapów bez Twoich wyników - maks. Złoto")
+        tier = 2
+    if any(ests) and tier > 3:                               # etap szacowany nie podnosi rangi ponad Diament
+        raw2 = score_of([not e for e in ests])[0] * (1 - B.CDG_EST_PENALTY * est_share)
+        t2 = sum(1 for t in range(1, 6) if raw2 >= B.CDG_TIER_MIN[t])
+        if t2 < tier:
+            tier = max(3, t2)
+            why.append("etapy szacowane nie podnoszą rangi ponad Diament")
+    return dict(score=round(final, 1), raw=round(raw, 1), volume=round(vol, 1), intensity=round(inten, 1),
+                duration=round(dur, 1), minutes=int(round(exp_min)), exp_min=round(exp_min, 1), est_share=round(est_share, 3),
+                est=[i + 1 for i, e in enumerate(ests) if e], groups=len(groups), top_share=round(share, 3), n_ex=n_ex,
+                tier=tier, tname=C.TIER_NAMES[tier], why=why, xp_k=round(min(1.0, exp_min / B.CDG_XP_FULL_MIN), 3))
+
+
+def personal(data, engine, stages, est=None):
+    """Ocena szablonu dla aktualnego profilu + szacunek XP etapów (tylko do pokazania - XP nie wpływa na rangę)."""
+    ev = evaluate(data, stages)
+    base = C.dg_max_base(data, engine, {"stages": [stage_dict(s) for s in stages]})
+    ev.update(base=int(base), xp=int(round(base + base * (C.DG_MULT[ev["tier"]] - 1) * ev["xp_k"])),
+              pv=f"{len(data.get('history', []))}:{int(round(data.get('total_xp', 0)))}")
+    return ev
 
 
 def run_def(t, ev):
-    """Niezmienna kopia szablonu do przejścia (run["cdg"]) - z poziomem ze snapshotu oceny na starcie."""
+    """Niezmienna kopia szablonu do wyprawy (snapshot w rdzeniu) - ranga, wynik i skala premii z oceny na starcie."""
     return dict(id="cu:" + t["id"], tid=t["id"], name=t["n"], base=t["n"], cat=t["c"], gear="własny dungeon",
-                tier=int(ev["tier"]), stages=[stage_dict(s) for s in t["s"]], est=ev["base"], dur=ev["minutes"],
-                bal=B.BALANCE_VERSION, pv=ev["pv"], v=B.CDG_VERSION, custom=True)
+                tier=int(ev["tier"]), stages=[stage_dict(s) for s in t["s"]], score=ev["score"],
+                expected_min=ev["exp_min"], est_share=ev["est_share"], xp_k=ev["xp_k"])
 
 
 def reward_used(data, day):
-    """Czy dziś odebrano już nagrodę za własny dungeon (wspólny limit dla wszystkich szablonów)."""
+    """Czy dziś odebrano już pełną nagrodę za własny dungeon (wspólny limit dla wszystkich szablonów)."""
     return C.custom_reward_used(data, day)

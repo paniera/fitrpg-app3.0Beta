@@ -5,12 +5,12 @@
    (animowany kod QR - fitrpg_przekaz.py, odczyt aparatem: BarcodeDetector albo jsqr.js). Trwający dungeon jest
    zapamiętany osobno (można go dokończyć po zamknięciu aplikacji). */
 "use strict";
-const APP_VERSION = "3.0-beta-1.12-mobile-20261207-079c2b19";            // podmieniane przez zbuduj_mobile.py
+const APP_VERSION = "3.0-beta-1.13-mobile-20261207-ba35be72";            // podmieniane przez zbuduj_mobile.py
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/";
 const PY_FILES = ["fitrpg_core.py", "fitrpg_sync.py", "fitrpg_qrkod.py", "fitrpg_przekaz.py", "fitrpg_rpg_balans.py",
                   "fitrpg_rpg_katalog.py", "fitrpg_rpg_items.py", "fitrpg_rpg_grafika.py", "fitrpg_rpg_storage.py",
                   "fitrpg_rpg_economy.py", "fitrpg_rpg_blacksmith.py", "fitrpg_rpg_enchanting.py", "fitrpg_rpg_chests.py",
-                  "fitrpg_rpg_dev.py", "fitrpg_rpg_pets.py", "fitrpg_rpg_skills.py", "fitrpg_rpg_duel.py", "fitrpg_rpg_builds.py", "fitrpg_rpg_style.py", "fitrpg_rpg_craft.py", "fitrpg_rzetelnosc.py", "fitrpg_web.py"];
+                  "fitrpg_rpg_dev.py", "fitrpg_rpg_dungeons.py", "fitrpg_rpg_pets.py", "fitrpg_rpg_skills.py", "fitrpg_rpg_duel.py", "fitrpg_rpg_builds.py", "fitrpg_rpg_style.py", "fitrpg_rpg_craft.py", "fitrpg_rzetelnosc.py", "fitrpg_web.py"];
 /* v3.0 Beta: OSOBNA PRZESTRZEŃ DANYCH. Beta działa pod tym samym adresem co stabilna 2.3.3 (paniera.github.io), a
    przeglądarka dzieli pamięć (IndexedDB, localStorage, Cache) w obrębie adresu - dlatego beta ma własną bazę, własny
    magazyn, prefiks wszystkich kluczy i własny kanał między kartami. Nigdy nie czyta ani nie zmienia danych 2.3.3. */
@@ -148,8 +148,8 @@ async function switchProfile(id) {
     Object.assign(S, { link: null, ex: null, dg: null, calSel: "", calMonth: "", bodySel: null });
     call("switch", json);
     refreshHeader(); updateNavRun();
-    const h = call("header");                      // v3.0 Beta 1.12: informacja o nierzetelnych wpisach profilu
-    if (h.unrel) setTimeout(() => infoSheet("Profil z nierzetelnymi wpisami", `Profil „${h.name}” ma wpisy oznaczone jako nierzetelne (${h.unrel_n}, dni: ${h.unrel_days}) - wyniki ponad ludzkie możliwości albo dungeony przechodzone szybciej, niż da się je wykonać.\n\nCzerwone dni i wpisy znajdziesz w Historii. Oznaczenie zniknie po cofnięciu wszystkich podejrzanych wpisów.`), 300);
+    const h = call("header");                      // informacja o wpisach wymagających weryfikacji (Beta 1.12/1.13)
+    if (h.unrel) setTimeout(() => infoSheet("Profil zawiera wpisy wymagające weryfikacji", `Profil „${h.name}” ma wpisy wymagające weryfikacji (${h.unrel_n}, dni: ${h.unrel_days}) - wartości znacznie poza wzorcem referencyjnym albo dungeony przechodzone szybciej, niż da się wykonać ich etapy.\n\nCzerwone dni i wpisy znajdziesz w Historii. Oznaczenie zniknie po cofnięciu tych wpisów.\n\n${NOTE_REL}`), 300);
     return;
   }
   refreshHeader(); updateNavRun();
@@ -288,9 +288,9 @@ function refreshHeader() {
   if (S.lastTotal != null && h.total > S.lastTotal && S.lastProfile === P.active)   // v2.3: przybyło XP - błysk paska i pierścienia
     ["#hbar", "#ring"].forEach(s => { const el = s === "#hbar" ? $(s).parentElement : $(s); el.classList.remove("gain"); void el.offsetWidth; el.classList.add("gain"); });
   S.lastTotal = h.total; S.lastProfile = P.active;
-  // v3.0 Beta 1.12: profil z nierzetelnymi wpisami - numer poziomu mocno czerwony (ukryta ocena, z historii)
+  // profil z wpisami wymagającymi weryfikacji - numer poziomu mocno czerwony (ukryta ocena, z historii)
   $("#ring").classList.toggle("unrel", !!h.unrel);
-  $("#ring").title = h.unrel ? `Nierzetelne wpisy: ${h.unrel_n} (dni: ${h.unrel_days}) - zobacz czerwone dni w Historii` : "";
+  $("#ring").title = h.unrel ? `Wpisy wymagające weryfikacji: ${h.unrel_n} (dni: ${h.unrel_days}) - zobacz czerwone dni w Historii` : "";
   const me = activeProfile();                       // spis profili: nazwa i podsumowanie aktywnego profilu
   if (me && (me.name !== h.name || me.n !== h.entries || me.xp !== h.total || me.last !== h.last || !!me.unrel !== !!h.unrel)) {
     Object.assign(me, { name: h.name, n: h.entries, xp: h.total, last: h.last, unrel: !!h.unrel });
@@ -315,6 +315,8 @@ function navArm() { if (!NAV.armed) { NAV.armed = true; history.pushState({ fitr
 function goBack() {
   if (!$("#modal").hidden) { closeSheet(); return true; }
   if (S.tab === "train" && S.ex) { S.ex = null; render(); return true; }
+  if (S.tab === "rpg" && S.rsub === "dungeons" && S.cdgEdit && !getRun()) { cdgEdClose(); return true; }   // Beta 1.13
+  if (S.tab === "rpg" && S.rsub === "dungeons" && S.cdg && !getRun()) { S.cdg = null; render(); return true; }
   if (S.tab === "rpg" && S.rsub === "dungeons" && S.dg && !getRun()) { S.dg = null; render(); return true; }
   if (S.tab === "rpg" && S.rsub && S.rsub !== "char" && !getRun()) { S.rsub = "char"; render(); window.scrollTo(0, 0); return true; }
   if (S.tab === "more" && S.sub) { S.sub = SUB_PARENT[S.sub] || null; render(); window.scrollTo(0, 0); return true; }
@@ -633,9 +635,9 @@ const HIST_LINES = 5;
 function histItem(x) {
   const ls = x.lines || [], more = ls.length > HIST_LINES ? ls.length - (HIST_LINES - 1) : 0;
   const shown = more ? ls.slice(0, HIST_LINES - 1) : ls;
-  const sus = x.sus && x.sus.length;                // v3.0 Beta 1.12: wpis nierzetelny - czerwony
+  const sus = x.sus && x.sus.length;                // wpis wymagający weryfikacji - czerwony (Beta 1.13: nazewnictwo B5)
   return `<div class="item tap hitem${sus ? " sus" : ""}" data-i="${x.i}"><span class="muted small" style="flex:none;width:38px">${x.time || ""}</span>
-    <div class="nm"><b>${x.dungeon ? ic("swords", 15) + " " : ""}${esc(x.name)}</b>${sus ? `<span class="small susTag">nierzetelny wpis</span>` : ""}
+    <div class="nm"><b>${x.dungeon ? ic("swords", 15) + " " : ""}${esc(x.name)}</b>${sus ? `<span class="small susTag">${x.st === "invalid" ? "wpis niemożliwy" : "do weryfikacji"}</span>` : x.st === "unverified" ? `<span class="small unvTag">czas niezweryfikowany</span>` : ""}
     ${shown.length ? `<div class="sets-lines">${shown.map(l => `<span>${esc(l)}</span>`).join("")}${more ? `<span class="muted">+ jeszcze ${more} (dotknij)</span>` : ""}</div>` : ""}
     ${x.recs.length ? `<span class="small gold">${ic("star", 13)} ${esc(x.recs.join(", "))}</span>` : ""}</div>
     <div style="flex:none;text-align:right"><b class="green">+${x.xp + x.bonus}</b>${x.bonus ? `<div class="muted small">bonus ${x.bonus}</div>` : ""}${x.nsets > 1 ? `<div class="muted small">${x.nsets} serii</div>` : ""}</div></div>`;
@@ -644,8 +646,9 @@ function entrySheet(i, after) {
   const e = call("entry", i);
   if (!e.ok) return infoSheet("Wpis", e.error);
   sheet(`<h2${e.sus && e.sus.length ? ' class="neg"' : ""}>${e.dungeon ? ic("swords", 20) : ""}${esc(e.name)}</h2><div class="muted small">${esc(e.date)}${e.time ? ", godz. " + esc(e.time) : ""}</div>
-    ${e.sus && e.sus.length ? `<div class="susbox small"><b>Wpis oznaczony jako nierzetelny</b>${e.sus.map(s => `<div>• ${esc(s)}</div>`).join("")}<div class="muted">Oznaczenie (czerwony dzień i czerwony numer poziomu) zniknie po cofnięciu wszystkich podejrzanych wpisów. Jeśli to pomyłka we wpisie - cofnij go i wpisz ponownie.</div></div>` : ""}
-    ${e.soft && e.soft.length ? `<div class="small softbox">${ic("info", 14)}Sprawdź, czy nie ma tu pomyłki: ${esc(e.soft.join(", "))}. To tylko podpowiedź - sama nie oznacza wpisu jako nierzetelnego.</div>` : ""}
+    ${e.sus && e.sus.length ? `<div class="susbox small"><b>${e.st === "invalid" ? "Wpis technicznie niemożliwy (invalid)" : "Wpis wymaga weryfikacji (review)"}</b>${e.sus.map(s => `<div>• ${esc(s)}</div>`).join("")}<div class="muted">Oznaczenie (czerwony dzień i czerwony numer poziomu) zniknie po cofnięciu tych wpisów. Jeśli to pomyłka we wpisie - cofnij go i wpisz ponownie. XP wpisu się nie zmienia.</div><div class="muted">${NOTE_REL}</div></div>` : ""}
+    ${e.unv && e.unv.length ? `<div class="small softbox">${ic("info", 14)}${esc(e.unv.join(", "))} - premia ukończenia dungeonu i rzadki łup były wstrzymane, XP etapów zostaje. To nie jest zarzut.</div>` : ""}
+    ${e.soft && e.soft.length ? `<div class="small softbox">${ic("info", 14)}Sprawdź, czy nie ma tu pomyłki: ${esc(e.soft.join(", "))}. To tylko podpowiedź (info) - nie oznacza wpisu na czerwono.</div>` : ""}
     ${e.sets.length ? `<div class="list sets" style="margin-top:10px">${e.sets.map((s, k) => `<div class="item"><span class="muted" style="flex:none;width:26px">${k + 1}.</span><div class="nm">${esc(s)}</div></div>`).join("")}</div>` : ""}
     ${e.summary.map(s => `<div class="small" style="margin-top:6px">${esc(s)}</div>`).join("")}
     <div class="card" style="margin-top:10px"><div class="row"><b class="grow">XP z tego wpisu</b><b class="green" style="flex:none">+${e.xp}</b></div>
@@ -700,7 +703,7 @@ function renderCalendar(seg) {
     <div class="cal">${["Pn", "Wt", "Śr", "Cz", "Pt", "So", "Nd"].map((w, i) => `<span class="${i > 4 ? "we" : ""}">${w}</span>`).join("")}<span>Tydz.</span>${cells.join("")}</div>
     <div class="legend small"><span><i class="k-train l0"></i><i class="k-train l1"></i><i class="k-train l2"></i><i class="k-train l3"></i> trening (jaśniej = więcej XP)</span>
       <span><i class="k-light"></i> lekka aktywność</span><span><i class="k-rest"></i> regeneracja</span><span><i class="k-off"></i> przerwa</span>
-      <span class="gold">${ic("star", 13)} rekord · ${ic("swords", 13)} dungeon · złota ramka = dziś</span>${c.days.some(x => x.sus) ? `<span class="neg"><i class="sus"></i> czerwony dzień = nierzetelne wpisy</span>` : ""}</div></div>
+      <span class="gold">${ic("star", 13)} rekord · ${ic("swords", 13)} dungeon · złota ramka = dziś</span>${c.days.some(x => x.sus) ? `<span class="neg"><i class="sus"></i> czerwony dzień = wpisy do weryfikacji</span>` : ""}</div></div>
     <div id="cday"></div>`;
   showCalDay();
   main().onclick = e => {
@@ -717,16 +720,34 @@ function showCalDay() {
   $("#cday").innerHTML = `<div class="card${d.sus && d.sus.length ? " susday" : ""}"><h2>${esc(d.title)}</h2>
     <div style="color:${CAL_KIND_FG[d.kind]};font-weight:700">${esc(d.kind_text)}</div>
     <pre class="txt muted small" style="margin-top:4px">${esc(d.text)}</pre>
-    ${d.sus && d.sus.length ? `<div class="susbox small"><b>Dzień z nierzetelnymi wpisami</b>${d.sus.map(s => `<div>• ${esc(s)}</div>`).join("")}<div class="muted">Czerwone wpisy poniżej - oznaczenie zniknie po ich cofnięciu.</div></div>` : ""}</div>` +
+    ${d.sus && d.sus.length ? `<div class="susbox small"><b>Dzień z wpisami wymagającymi weryfikacji</b>${d.sus.map(s => `<div>• ${esc(s)}</div>`).join("")}<div class="muted">Czerwone wpisy poniżej - oznaczenie zniknie po ich cofnięciu. ${NOTE_REL}</div></div>` : ""}</div>` +
     (d.items.length ? `<div class="list">${d.items.map(histItem).join("")}</div><div class="muted small" style="padding:6px 4px">Dotknij wpisu, aby zobaczyć wszystkie serie albo go cofnąć.</div>` : "") +
     (d.recs.length ? `<div class="card gold small" style="margin-top:10px"><b>${ic("star", 14)} Rekordy tego dnia:</b>${d.recs.map(r => `<div>${esc(r)}</div>`).join("")}</div>` : "");
 }
 
 /* ---------------- DUNGEONY ---------------- */
+const NOTE_REL = "Kontrola wykrywa anomalie w danych i nie potwierdza samodzielnie, czy trening został wykonany. Nietypowy wynik nie jest automatycznie dowodem oszustwa.";   // Beta 1.13 (B5)
 function getRun() { try { return JSON.parse(localStorage.getItem(pk(KEY_RUN)) || "null"); } catch (e) { return null; } }
 function setRun(o) { if (o) localStorage.setItem(pk(KEY_RUN), JSON.stringify(o)); else localStorage.removeItem(pk(KEY_RUN)); updateNavRun(); }
 function updateNavRun() { const i = $("#ndg"); if (i) i.innerHTML = getRun() ? ic("stopwatch", 13) : ""; }
-function renderDungeons() { const R = getRun(); if (R) return renderRun(R); S.dg ? renderDgPreview() : renderDgList(); }
+/* Beta 1.13: stan wyprawy trzyma profil (Python) - widok w localStorage tylko go pokazuje. Po odświeżeniu, na innym
+   ekranie albo gdy wyprawę zamknięto gdzie indziej, widok jest uzgadniany z profilem. */
+function runFromServer(a) { return a && a.run ? { run: a.run, xps: a.xps || [], kg: {}, stages: a.stages, name: a.name, color: a.color, tier: a.tier, cdg: a.custom } : null; }
+function syncRun() {
+  const a = call("dungeon_active"), R = getRun();
+  if (!a.run) { if (R) setRun(null); return null; }
+  if (!R || !R.run || R.run.rid !== a.run.rid) { const n = runFromServer(a); setRun(n); return n; }
+  R.run = a.run; R.xps = a.xps || R.xps; return R;
+}
+let dgLock = null;
+async function keepAwake(on) {                       /* Beta 1.13: ekran nie gaśnie w trakcie dungeonu (czas mierzy aplikacja) */
+  try {
+    if (on && !dgLock && document.visibilityState === "visible") { dgLock = await wakeLock(); if (dgLock) dgLock.addEventListener("release", () => { dgLock = null; }); }
+    if (!on && dgLock) { const w = dgLock; dgLock = null; await w.release(); }
+  } catch (e) { dgLock = null; }
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && getRun()) keepAwake(true); });
+function renderDungeons() { const R = syncRun(); if (R) return renderRun(R); keepAwake(false); S.dg ? renderDgPreview() : renderDgList(); }
 const DG_KEYS = (ci) => ({ "Kategoria": x => [ci(x), x.base, x.tier], "Trudność ↑": x => [x.tier, ci(x), x.base], "Trudność ↓": x => [-x.tier, ci(x), x.base],
   "Maks. XP ↓": x => [-x.est], "Rekord czasu": x => [x.rect ?? 1e12, x.name], "Nazwa": x => [x.name] });
 function renderDgList() {
@@ -761,6 +782,7 @@ function renderDgList() {
 }
 function renderDgPreview() {
   const p = call("dungeon", S.dg);
+  if (!p.ok) { S.dg = null; return renderDgList(); }
   main().innerHTML = `<button class="ghost back" id="dback">‹ Dungeony</button>
   <div class="card"><div class="row"><h2 class="grow"><span class="${pl(p.tier)}" style="color:${p.color}">${esc(p.name)}</span></h2>
     <button class="ghost icbtn" id="dstar" aria-label="Ulubione">${ic(p.fav ? "fav" : "fav0", 26)}</button></div>
@@ -775,8 +797,11 @@ function renderDgPreview() {
     if (p.used) return;
     confirmSheet("Wejść do dungeonu?", `${p.name}\n\nPodejście liczy się od startu (1 dziennie). Czas będzie mierzony. Zaczynamy?`, "Wchodzę!", () => {
       const r = call("dungeon_start", p.id, devId());
-      if (!r.ok) return toast(r.error, 4000);
-      setRun({ run: r.run, xps: [], kg: {}, stages: p.stages, name: p.name, color: p.color, tier: p.tier });
+      if (!r.ok) {
+        if (r.active) { setRun(runFromServer(r.active)); S.dg = null; render(); window.scrollTo(0, 0); }
+        return toast(r.error, 5000);
+      }
+      setRun(runFromServer(r));
       refreshHeader(); render(); window.scrollTo(0, 0);
     }, false);
   };
@@ -795,20 +820,25 @@ function renderRun(R) {
           ${s.needs.includes("t") ? `<div><label for="dt">Czas (m:ss)${s.req_t ? " *" : " – opcj."}</label><input id="dt" inputmode="text" placeholder="np. 25:30"></div>` : ""}</div>` : ""}
         <button class="primary" id="dstage" style="margin-top:8px">${ic("tick", 16)}Zrobione</button></div></div>`;
     }).join("")}</div>
-    ${run.done >= n ? `<button class="primary wide" id="dfin" style="margin-top:10px">ZAKOŃCZ – ODBIERZ PREMIĘ</button>` : ""}
+    ${run.done >= n ? `<button class="primary wide" id="dfin" style="margin-top:10px">ZAKOŃCZ – ODBIERZ PREMIĘ</button><div class="muted small" style="padding:4px">Dotknij po wykonaniu ostatniego etapu - czas przejścia liczy się do tej chwili.</div>` : ""}
     <button class="danger wide" id="dgive" style="margin-top:10px">Poddaj się</button>
-    <div class="muted small" style="padding:8px 4px">Możesz przełączać zakładki, a nawet zamknąć aplikację - stoper liczy od startu, a dungeon poczeka na dokończenie.</div>`;
+    <div class="muted small" style="padding:8px 4px">Zaznaczaj etapy na bieżąco - czas mierzy aplikacja (ekran nie gaśnie w trakcie dungeonu). Możesz przełączać zakładki, a nawet zamknąć aplikację - wyprawa poczeka w profilu, ale czasu po zamknięciu nie da się potwierdzić.</div>`;
+  keepAwake(true);
   every(500, () => { const sw = $("#sw"); if (sw) sw.textContent = fmtTime(Date.now() / 1000 - run.start); });
   main().onclick = e => { const it = e.target.closest("[data-sx]"); if (it) exInfoSheet(+it.dataset.sx); };
   if ($("#dkg")) $("#dkg").oninput = e => { R.kg = R.kg || {}; R.kg[run.done] = e.target.value; setRun(R); };
   if ($("#dstage")) $("#dstage").onclick = () => {
+    if (Date.now() - (renderRun.lastStage || 0) < 1200) return;   // Beta 1.13: podwójne dotknięcie nie zalicza kolejnego etapu
     const vals = {};
     if ($("#dkg")) vals.kg = $("#dkg").value;
     if ($("#dt")) vals.t = $("#dt").value;
-    const r = call("dungeon_stage", JSON.stringify(run), run.done, JSON.stringify(vals));
-    if (!r.ok) return toast(r.error, 4000);
+    const r = call("dungeon_stage", JSON.stringify({ rid: run.rid }), run.done, JSON.stringify(vals));
+    if (!r.ok) { if (r.gone) { syncRun(); render(); } return toast(r.error, 4000); }
+    renderRun.lastStage = Date.now();
     R.run = r.run; R.xps.push(r.xp); setRun(R); refreshHeader();
-    if (r.last) finishRun(true); else { toast(`Etap ukończony: +${r.xp} XP`); FX.play("stage"); FX.vibrate(25); render(); }
+    // Beta 1.13: ostatni etap też jest kontrolowany - wyprawa nie kończy się sama (można go zaznaczyć na zapas i zakończyć po wykonaniu)
+    toast(r.last ? `Ostatni etap zapisany: +${r.xp} XP - dotknij „Zakończ”, gdy go wykonasz.` : `Etap ukończony: +${r.xp} XP`, r.last ? 4500 : 2500);
+    FX.play("stage"); FX.vibrate(25); render();
   };
   if ($("#dfin")) $("#dfin").onclick = () => finishRun(true);
   $("#dgive").onclick = () => {
@@ -829,9 +859,10 @@ function exInfoSheet(id) {
 }
 function finishRun(cleared) {
   const R = getRun(); if (!R) return;
-  const r = call("dungeon_finish", JSON.stringify(R.run), cleared);
-  setRun(null); refreshHeader();
-  S.dg = R.cdg ? null : R.run.dg;                   // przejście własnego dungeonu z Bety 1.11 - wraca do listy
+  const r = call("dungeon_finish", JSON.stringify({ rid: R.run.rid }), cleared);
+  if (!r.ok) { toast(r.error, 5000); if (!syncRun()) { keepAwake(false); refreshHeader(); } if (S.tab === "rpg") render(); return; }
+  setRun(null); refreshHeader(); keepAwake(false);
+  if (R.cdg) { S.dg = null; S.cdg = typeof R.cdg === "string" ? R.cdg : String(R.run.dg || "").replace(/^cu:/, ""); } else S.dg = R.run.dg;   // własny dungeon - jego podgląd
   if (S.tab === "rpg") render();
   if (r.empty) infoSheet("Dungeon", "Brak ukończonych etapów - brak XP.");
   else {
@@ -1660,7 +1691,7 @@ function renderAbout() {
    Profile są niezależne (np. podopieczni trenera personalnego): każdy ma własne dane, kopie, serie w toku, dungeon
    i wymianę z komputerem. Przekazanie i wymiana z komputerem dotyczą zawsze tylko AKTYWNEGO profilu.
    Przełączanie i zarządzanie: Więcej → Profile (v2.3: przycisk w nagłówku otwiera Ustawienia). */
-const profStats = p => `${p.n ?? "?"} wpisów · ${p.xp ?? 0} XP${p.last ? " · ostatni trening " + p.last : ""}${p.unrel ? ` · <b class="neg">nierzetelne wpisy</b>` : ""}`;
+const profStats = p => `${p.n ?? "?"} wpisów · ${p.xp ?? 0} XP${p.last ? " · ostatni trening " + p.last : ""}${p.unrel ? ` · <b class="neg">wpisy do weryfikacji</b>` : ""}`;
 const profRows = (me, attr) => P.list.map(p => `<div class="item tap" ${attr}="${p.id}"><span class="mic">${ic(p.id === me.id ? "check" : "ring", 20)}</span>
   <div class="nm"><b>${esc(p.name)}${p.id === me.id ? ` <span class="pill on">aktywny</span>` : ""}</b><span class="muted small">${profStats(p)}</span></div><span class="muted">›</span></div>`).join("");
 function renderProfiles() {

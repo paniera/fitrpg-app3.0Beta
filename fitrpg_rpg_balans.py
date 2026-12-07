@@ -10,7 +10,9 @@ punkty procentowe ("pp", np. szansa krytyczna), mnożnik procentowy ("pct", np. 
 czy mnożnik krytyka ("mult"). Warstwa RPG NIE wpływa na XP, poziomy, rekordy, progres ani odznaki.
 """
 
-BALANCE_VERSION = "3.0-beta-1.12"   # zapisywana w każdej nowej nagrodzie (pole "bal"); sprawdzana przed pojedynkiem
+BALANCE_VERSION = "3.0-beta-1.13"   # zapisywana w każdej nowej nagrodzie (pole "bal"); sprawdzana przed pojedynkiem
+# v3.0 Beta 1.13 (specyfikacja naprawcza): dzienne limity surowców i nagród za dungeony, schematy kowala, walidacja
+# zestawu i drzewka w pojedynku (protokół 3) - telefony z 1.12 nie zaczną walki z 1.13.
 # v3.0 Beta 1.9: zmiana tylko wzorów pojedynku (16 rund, ograniczenie burstu Q5-Q6) - telefony z 1.6-1.8 nie zaczną
 # walki z 1.9. Łup, ceny i koszty bez zmian.
 # v3.0 Beta 1.10: tarcza w pojedynku (DUEL_SHIELD_BLOCK) - telefony z 1.9 nie zaczną walki z 1.10. Reszta bez zmian.
@@ -19,10 +21,10 @@ BALANCE_VERSION = "3.0-beta-1.12"   # zapisywana w każdej nowej nagrodzie (pole
 # v3.0 Beta 1.12: dane do pojedynku mają znacznik nierzetelnego profilu (u) - telefony z 1.11 nie zaczną walki z 1.12.
 # v3.0 Beta 1.6 (rebalans po audycie kodu, 03.12.2026): nowe losowania tylko dla NOWYCH nagród - zapisane nagrody,
 # skrzynie i zakupy zostają bez zmian (dziennik ich nie przelicza).
-REWARD_SYSTEM_VERSION = 2           # część klucza idempotencji i ziarna łupu (rozdz. 22.9); 2 = Beta 1.6
+REWARD_SYSTEM_VERSION = 3           # część klucza idempotencji i ziarna łupu (rozdz. 22.9); 2 = Beta 1.6, 3 = Beta 1.13
 CATALOG_VERSION = 2                 # 2 = aktywny katalog (32 surowce, 12 zestawów, 36 broni, 8 lewych rąk) + archiwum
 MERCHANT_VERSION = 2
-SCHEMA_VERSION = 1                  # wersja struktury data["rpg"] (nowe pola wish / target są opcjonalne - bez migracji)
+SCHEMA_VERSION = 2                  # wersja struktury data["rpg"]; 2 = Beta 1.13 (dailyMatsFrom, schematy w nagrodach)
 
 # ------------------------------------------------------------------------------------------------
 #  JAKOŚCI I POZIOMY (rozdz. 3)
@@ -186,9 +188,28 @@ QUEST_REWARDS = {                   # (monety, (min, max) surowców, rozkład ja
 # część całkowita + rzut na resztę (np. 100 XP -> 40% na 1 szt.), maks. 3 z jednego wpisu - liczba zależy od pracy,
 # nie od liczby zapisanych wpisów. Jakość Q1 82% / Q2 16% / Q3 2%, nigdy Q4-Q6.
 EXERCISE_MAT_XP = 250.0
-EXERCISE_MAT_MAX = 3
+EXERCISE_MAT_MAX = 3                # (nagrody sprzed Bety 1.13: limit na wpis)
 EXERCISE_MAT_QUALITY = [0.82, 0.16, 0.02]
+# v3.0 Beta 1.13 (specyfikacja naprawcza, C1): surowce z treningów liczone z SUMY XP serii dnia - 1 szt. za każde
+# 250 XP, maks. 3 dziennie, bez losowania liczby (podział sesji na wiele wpisów nic nie zmienia). Każda sztuka to
+# osobna nagroda dnia ("mats:RRRR-MM-DD:k"), cofana, gdy po cofnięciu wpisu dzień przestaje na nią zasługiwać.
+EXERCISE_MAT_DAILY_MAX = 3
+QUEST_MAT_DAILY_MAX = 3             # surowce z zadań: osobna pula, maks. 3 dziennie (dzienne i tygodniowe razem)
 QUEST_MAX_QUALITY = 3
+# v3.0 Beta 1.13 (A2, B4, C2, E4): nagrody za dungeony. Pełna nagroda (premia ukończenia + łup) maks. 2 razy dziennie
+# łącznie (wbudowane + własne), z tego maks. 1 własny. Przejście „do sprawdzenia” albo z niezweryfikowanym czasem -
+# bez premii ukończenia, tylko podstawowe surowce (25% zwykłej liczby), bez wyposażenia, jajek, zaklęć, esencji,
+# Uranitu i skarbów. Własny dungeon: część łupu wg czasu przejścia (< 10 min 25%, < 20 min 50%, < 35 min 75%).
+DG_DAILY_FULL_REWARD_CAP = 2
+CUSTOM_DG_DAILY_FULL_REWARD_CAP = 1
+DG_REVIEW_LOOT = 0.25
+CUSTOM_DG_LOOT_BY_TIME = ((10 * 60, 0.25), (20 * 60, 0.50), (35 * 60, 0.75))
+# v3.0 Beta 1.13 (F3): schematy kowala - zestaw startowy 6 schematów, cel 5-7 aktywnych dni (komplet najpóźniej 7.)
+SCH_CHANCE = 0.35                   # szansa przy kwalifikującym działaniu
+SCH_TRIES_PER_DAY = 3               # maks. prób dziennie (licząc też cofnięte wpisy)
+SCH_PITY_DAYS = 2                   # po tylu aktywnych dniach z rzędu bez schematu - pewny przy pierwszej próbie
+SCH_TARGET_DAYS = 7                 # komplet startowy najpóźniej w tylu aktywnych dniach (dodatkowa gwarancja)
+SCH_LATE_CHANCE = 0.05              # po komplecie: inny schemat Q1 (pierwsza próba dnia, bez gwarancji)
 DUNGEON_COINS = [50, 90, 150, 240, 380, 550]        # Brąz ... Elita
 DUNGEON_COIN_JITTER = (0.90, 1.10)
 
@@ -312,7 +333,7 @@ TREE_WEEK_GOAL = 3                  # „cel tygodniowy” = min. 3 dni treningo
 # ------------------------------------------------------------------------------------------------
 #  POJEDYNKI (rozdz. 4.6-4.8, 19) - od Bety 1.5. Silnik: fitrpg_rpg_duel.py
 # ------------------------------------------------------------------------------------------------
-DUEL_PROTOCOL = 2                   # 2 = Beta 1.6 (Skupienie i 4 nowe akcje) - klient protokołu 1 nie rozpocznie walki
+DUEL_PROTOCOL = 3                   # 2 = Beta 1.6 (Skupienie i 4 nowe akcje); 3 = Beta 1.13 (drzewko jako lista węzłów)
 DUEL_ROUNDS = 16                    # Beta 1.9 (było 8): limit, nie obowiązkowa długość - śmierć kończy walkę od razu
 DUEL_ACTION_SECONDS = 20            # potem automatycznie „Obrona”
 DUEL_SESSION_SECONDS = 90           # tylko zestawienie połączenia Wi-Fi (nie przerywa trwającej walki)
@@ -548,4 +569,31 @@ ACCENTS = ["#c0392b", "#2e86de", "#27ae60", "#8e44ad", "#d68910", "#16a085", "#7
 COSMETIC_DEFAULT = dict(skin=2, hairColor=2, hair=0, outfit=0, accent=0)
 COSMETIC_EXTRA = dict(bg=0, frame=0)     # Beta 1.9: tło i ramka podglądu postaci (nie są częścią danych pojedynku)
 
-# v3.0 Beta 1.12: własne dungeony (Beta 1.11, stałe CDG_*) wycofane do dopracowania oceny - raport na Pulpicie.
+# v3.0 Beta 1.13 (specyfikacja naprawcza, rozdz. E): WŁASNE DUNGEONY - nowa ocena trudności względem profilu
+# (fitrpg_rpg_dungeons.py). Stary wzór z Bety 1.11 (XP x sqrt(5 / etapy)) nie jest używany.
+CDG_VERSION = 2                     # 2 = Beta 1.13 (walidacja E1, ocena E2/E3); szablony v1 - „wymagają ponownej oceny”
+CDG_MAX = 100                       # aktywnych szablonów na profil (usunięte = tombstone do synchronizacji)
+CDG_EDITS_PER_DAY = 3               # nowych albo zmienionych szablonów dziennie
+CDG_STAGES = (2, 8)                 # etapów w szablonie
+CDG_SETS = (1, 5)                   # serii na etap (cardio minutowe i dystans - zawsze 1 odcinek)
+CDG_SAME_EX = 2                     # maks. etapów z tym samym ćwiczeniem
+CDG_NAME_MAX, CDG_DESC_MAX = 40, 160
+CDG_CATS = ["Siła", "Góra", "Nogi", "Core", "Cardio", "Całe ciało", "Mieszany"]
+CDG_AMOUNT = {"R": (1, 200, 10, 3), "H": (5, 600, 30, 3), "C": (1, 180, 20, 1), "Ekm": (0.1, 100.0, 3.0, 1),
+              "Em": (50, 50000, 1000, 1), "D": (5, 2000, 20, 3)}
+CDG_IMPORT_MAX = 8000               # maks. długość kodu / pliku importu (znaki)
+# ocena (wartości startowe do kalibracji - nie obniżać bramek bez raportu)
+CDG_RECORD_DAYS = 180               # rekordy z tylu ostatnich dni (bez wpisów do weryfikacji)
+CDG_SET_W = [1.0, 0.65, 0.45, 0.30, 0.20]        # malejące korzyści kolejnych serii
+CDG_GROUP_FATIGUE = [1.0, 0.85, 0.70, 0.60]      # kolejne etapy na tę samą partię (dalej 0,60)
+CDG_W = (0.55, 0.30, 0.15)          # objętość, intensywność, czas
+CDG_VOLUME_REF = 10.0               # suma obciążeń etapów = 100 pkt objętości
+CDG_DURATION_REF_MIN = 60.0         # czas = 100 pkt przy 60 min (z katalogu ćwiczeń, nie z pola twórcy)
+CDG_EST_PENALTY = 0.25              # final = raw x (1 - 0,25 x udział etapów szacowanych)
+CDG_EST_CAPACITY = 1.5              # brak danych: wzorzec profilu x 1,5 (ostrożnie - dungeon wygląda na łatwiejszy)
+CDG_WORK_LOAD = 0.70                # ćwiczenia z ciężarem: założone obciążenie robocze = 70% szacowanego 1RM
+CDG_TIER_MIN = [0, 20, 35, 50, 78, 88]          # Brąz, Srebro, Złoto, Diament, Platyna, Elita
+CDG_GATE = {4: dict(min=35, stages=4, ex=3, est=0.25, groups=2, share=1.0),
+            5: dict(min=50, stages=5, ex=4, est=0.10, groups=3, share=0.50)}
+CDG_CAP_BY_MIN = ((20, 2), (35, 3), (50, 4))    # < 20 min maks. Złoto, < 35 Diament, < 50 Platyna
+CDG_XP_FULL_MIN = 35.0              # premia XP x min(1, czas / 35 min)

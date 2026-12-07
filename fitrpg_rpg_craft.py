@@ -3,9 +3,11 @@
 FitRPG v3.0 - WYTWARZANIE I ROZKŁADANIE U KOWALA (v3.0 Beta 1.9, etap P2 specyfikacji wybranych funkcji, rozdz. 5,
 10, 16). Wzory: fitrpg_rpg_items.craft_base / dismantle_out, stałe: fitrpg_rpg_balans.CRAFT_* / DISMANTLE_*.
 
-Wytwarzanie: receptura definicji jest odblokowana, gdy tę definicję odkryto choć raz (dowolna jakość, rpg „discovered”
-- sprzedaż nie zamyka receptury). Tylko aktywne wyposażenie z recepturą. Wynik: jakość I, poziom 0, bez zaklęć - nic
-nie jest losowane. Koszt: surowce jakości I (archiwalne odpowiedniki też się liczą) i monety.
+Wytwarzanie: receptura definicji jest odblokowana, gdy znasz jej SCHEMAT (Beta 1.13: wiedza zdobywana treningami,
+zadaniami i dungeonami - fitrpg_rpg_economy.schematic_roll; nie wymaga wcześniejszego egzemplarza) albo gdy tę
+definicję odkryto choć raz (dowolna jakość - zgodność ze starszymi profilami). Tylko aktywne wyposażenie z recepturą.
+Wynik: jakość I, poziom 0, bez zaklęć - nic nie jest losowane. Koszt: surowce jakości I (archiwalne odpowiedniki też
+się liczą) i monety. Posiadany egzemplarz nie przeszkadza (ostrzeżenie o duplikacie w podglądzie).
 Rozkładanie: egzemplarz wyposażenia w ekwipunku, niezałożony, bez kłódki -> 30% materiałów głównych i 20%
 pomocniczego z kosztu wytworzenia, w jakości przedmiotu (zaokrąglenie w dół, bez losowania; poziom i zaklęcia nic nie
 dodają, bez monet, kryształów, Uranitu i esencji).
@@ -21,15 +23,24 @@ import secrets
 
 import fitrpg_rpg_balans as B
 import fitrpg_rpg_blacksmith as BK
+import fitrpg_rpg_economy as E
 import fitrpg_rpg_items as I
 import fitrpg_rpg_storage as R
 
 
-def recipe_unlocked(d, disc):
+def recipe_unlocked(d, st):
+    """Beta 1.13 (F5): schemat poznany (nagroda) albo przedmiot kiedyś odkryty. st - stan RPG (R.state); dla zgodności
+    przyjmuje też sam zbiór odkryć."""
+    if isinstance(st, dict):
+        if d["id"] in (st.get("schematics") or {}):
+            return True
+        disc = st.get("discovered") or set()
+    else:
+        disc = st
     return any((d["id"], q) in disc for q in d["qualities"])
 
 
-def craftable(d, disc):
+def craftable(d, st):
     """(True, None) albo (False, powód) - czy definicję można wytworzyć (bez sprawdzania składników)."""
     if not d or not I.is_equipment(d):
         return False, "Wytwarzać można tylko wyposażenie: broń, zbroje, tarcze, katalizatory i biżuterię."
@@ -37,8 +48,8 @@ def craftable(d, disc):
         return False, "To archiwalny przedmiot - nie da się go już wytworzyć."
     if d.get("nosell") or not d.get("recipe") or B.CRAFT_MAT_Q not in d["qualities"]:
         return False, "Ten przedmiot nie ma receptury."
-    if not recipe_unlocked(d, disc):
-        return False, "Receptura nieodkryta - zdobądź ten przedmiot choć raz (w dowolnej jakości)."
+    if not recipe_unlocked(d, st):
+        return False, "Nie znasz jeszcze schematu. Wykonuj treningi, zadania i dungeony, aby zdobywać wiedzę."
     return True, None
 
 
@@ -53,15 +64,25 @@ def craft_plan(rpg, def_id, stk=None, st=None):
     """Podgląd wytworzenia: składniki (masz / potrzeba), monety, czy można. stk - stosy policzone raz (lista)."""
     st = st or R.state(rpg)
     d = I.DEFS.get(def_id)
-    ok, why = craftable(d, st["discovered"])
+    ok, why = craftable(d, st)
     if not ok:
         return dict(ok=False, can=False, def_id=def_id, why=why)
+    dup = sum(1 for it in st["items"].values() if it["def"] == def_id and it.get("state") in ("inventory", "equipped"))
     b = I.craft_base(def_id)
     lines = BK._lines(st, _need(b), stk)
     coins_ok = st["coins"] >= b["coins"]
     can = coins_ok and all(x["ok"] for x in lines)
     return dict(ok=True, can=can, def_id=def_id, q=b["q"], lines=lines, coins=b["coins"], coins_have=st["coins"],
-                coins_ok=coins_ok, why=None if can else "Brakuje składników - brakujące są zaznaczone na czerwono.")
+                coins_ok=coins_ok, dup=dup, why=None if can else "Brakuje składników - brakujące są zaznaczone na czerwono.")
+
+
+def schematics_view(rpg, st=None):
+    """Beta 1.13 (F7): poznane i nieznane schematy, postęp zestawu startowego (X/6)."""
+    st = st or R.state(rpg)
+    known = E.known_schematics(st)
+    pool = E.schematic_pool(rpg, st)
+    return dict(known=sorted(known), pool=pool, pool_known=sum(1 for d in pool if d in known), pool_n=len(pool),
+                all=E.recipe_defs())
 
 
 def craft(rpg, def_id, token=None, now=None):

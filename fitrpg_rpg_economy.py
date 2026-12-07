@@ -416,6 +416,198 @@ def _quest_diff(data, h):
     return 1
 
 
+# ------------------------------------------------------------------------------------------------
+#  v3.0 Beta 1.13 (specyfikacja naprawcza, C1): DZIENNA PULA SUROWCÓW Z TRENINGU
+#  1 szt. za każde 250 XP serii dnia (suma wpisów ćwiczeń zapisanych od wersji 1.13), maks. 3 dziennie. Każda sztuka
+#  to osobna nagroda "mats:RRRR-MM-DD:k" z własnym ziarnem (ta sama sztuka przy ponownym zdobyciu - bez losowania od
+#  nowa). Cofnięcie wpisu przelicza dzień: sztuki, na które dzień już nie zasługuje, są cofane (cofnięcie wpisu jest
+#  zablokowane, jeśli taka sztuka została już zużyta albo sprzedana). Bez nagród wstecz: liczą się tylko wpisy zapisane
+#  od chwili pierwszego uruchomienia 1.13 (rpg["dailyMatsFrom"]).
+# ------------------------------------------------------------------------------------------------
+def mat_budget(data, rpg):
+    """{dzień: liczba należnych sztuk} z sumy XP serii wpisów ćwiczeń (od rpg["dailyMatsFrom"])."""
+    since = max(rpg.get("dailyMatsFrom") or "", rpg.get("activatedAt") or "")
+    xp = {}
+    for h in data.get("history", []):
+        if _kind(h) == "exercise" and R.after(h.get("ts"), since):
+            d = h.get("date", "")
+            xp[d] = xp.get(d, 0.0) + max(0.0, float(h.get("xp", 0) or 0))
+    return {d: min(B.EXERCISE_MAT_DAILY_MAX, int(math.floor(x / B.EXERCISE_MAT_XP + 1e-9))) for d, x in xp.items()}
+
+
+def mat_srcs(data, rpg):
+    return {f"mats:{d}:{k}" for d, n in mat_budget(data, rpg).items() for k in range(1, n + 1)}
+
+
+def make_mats_reward(data, rpg, src, st, gen=1, now=None):
+    """Jedna sztuka dziennej puli surowców (src = "mats:RRRR-MM-DD:k")."""
+    _, day, k = src.split(":")
+    rng = random.Random(R.seed_for(rpg["uid"], src))
+    rid = "rw:" + src + ("" if gen <= 1 else f":{gen}")
+    ents = [h for h in data.get("history", []) if h.get("date") == day and _kind(h) == "exercise"]
+    return dict(t="reward", id=rid, src=src, stype="training_mats", at=now or R.now_iso(), day=day, k=int(k),
+                ts=max((h.get("ts") or "" for h in ents), default=""), coins=0, crystals=0,
+                mats=_mats(rng, src, 1, B.EXERCISE_MAT_QUALITY, 3, mat_weights(st, rpg, 3)), items=[], hatch=[],
+                bal=B.BALANCE_VERSION, rs=B.REWARD_SYSTEM_VERSION)
+
+
+# ------------------------------------------------------------------------------------------------
+#  v3.0 Beta 1.13 (specyfikacja naprawcza, F): SCHEMATY KOWALA - wiedza zapisana w profilu, nie przedmiot.
+#  Zestaw startowy: 6 schematów (broń zgodna z klasą broni postaci + 5 części jednego aktywnego zestawu zbroi - tego,
+#  który nosisz najczęściej). Próba przy kwalifikującym działaniu dnia (trening od 12 XP serii, zadanie, poprawnie
+#  rozliczony dungeon): 35%, maks. 3 próby dziennie (licząc też cofnięte), maks. 1 nowy schemat dziennie. Pity: po
+#  2 aktywnych dniach z rzędu bez schematu - pewny przy pierwszej próbie dnia; dodatkowo pewny, gdy inaczej komplet nie
+#  zmieściłby się w 7 aktywnych dniach. Po komplecie: 5% przy pierwszej próbie dnia na inny schemat jakości Q1.
+#  Schemat jest częścią nagrody wpisu (pole "sch") - cofnięcie wpisu zabiera schemat, jeśli nie ma innego źródła.
+# ------------------------------------------------------------------------------------------------
+_RECIPE_DEFS = None
+
+
+def recipe_defs():
+    """Definicje, które da się wytworzyć (aktywne wyposażenie z recepturą w jakości Q1)."""
+    global _RECIPE_DEFS
+    if _RECIPE_DEFS is None:
+        _RECIPE_DEFS = sorted(d["id"] for d in I.DEFS.values() if I.is_equipment(d) and d.get("active", True)
+                              and not d.get("legacy") and not d.get("nosell") and d.get("recipe")
+                              and B.CRAFT_MAT_Q in d["qualities"])
+    return _RECIPE_DEFS
+
+
+def starter_pool(rpg, st):
+    """6 schematów zestawu startowego zgodnych z wyposażeniem postaci (broń + 5 części zbroi jednego zestawu)."""
+    rec = set(recipe_defs())
+    eq = {slot: st["items"].get(iid) for slot, iid in (st.get("equipment") or {}).items()}
+    main = eq.get("mainHand")
+    md = I.DEFS.get(main["def"]) if main else None
+    cls = md["cls"] if md and md["category"] == "weapon" else "miecz"
+    weapons = [w for w in sorted(rec) if I.DEFS[w]["category"] == "weapon" and I.DEFS[w]["cls"] == cls]
+    weapon = md["id"] if md and md["id"] in rec else (weapons[0] if weapons else
+                                                      next(w for w in sorted(rec) if I.DEFS[w]["category"] == "weapon"))
+    sets = {}
+    for it in eq.values():
+        d = I.DEFS.get(it["def"]) if it else None
+        if d and d["category"] == "armor" and f"armor_{d['set']}_helm" in rec:
+            sets[d["set"]] = sets.get(d["set"], 0) + 1
+    if sets:
+        sid = sorted(sets, key=lambda s: (-sets[s], s))[0]
+    else:
+        act = sorted({I.DEFS[a]["set"] for a in rec if I.DEFS[a]["category"] == "armor"})
+        sid = act[int(R.h12("starter", rpg.get("uid", "")), 16) % len(act)]
+    return [weapon] + [f"armor_{sid}_{slot}" for slot in B.ARMOR_SLOTS]
+
+
+def known_schematics(st):
+    """Poznane schematy: z nagród (niecofniętych) i z odkrytych przedmiotów (zgodność - dawne odkrycia też uczą)."""
+    out = dict(st.get("schematics") or {})
+    for did, q in st.get("discovered", ()):
+        d = I.DEFS.get(did)
+        if d and I.is_equipment(d) and did not in out:
+            out[did] = {"src": "discovered", "at": ""}
+    return out
+
+
+def schematic_pool(rpg, st):
+    """Pula startowa - ustalona przy pierwszej próbie (zapisana w zdarzeniu), dalej stała."""
+    for e in rpg.get("events", []):
+        if e.get("t") == "reward" and (e.get("sch") or {}).get("pool"):
+            return list(e["sch"]["pool"])
+    return starter_pool(rpg, st)
+
+
+def _sch_tries(rpg):
+    """{dzień: [próby]} - ze wszystkich zdarzeń nagród (także cofniętych), żeby cofanie nie dawało nowych prób."""
+    out = {}
+    for e in rpg.get("events", []):
+        if e.get("t") == "reward" and e.get("sch") and e.get("day"):
+            out.setdefault(e["day"], []).append(e["sch"])
+    return out
+
+
+def _entry_invalid(data, h):
+    """Wpis technicznie niemożliwy (Beta 1.13, F3: nie liczy się do dni aktywnych): wartości ponad próg „niemożliwe”
+    albo etap wyprawy rozliczonej jako invalid / unieważnionej."""
+    import fitrpg_rzetelnosc as REL
+    ex = C.EX_BY_ID.get(h.get("ex"))
+    if ex is not None:
+        ref, bw = REL._ref_engine(data.get("profile") or {})
+        if REL.impossible(ex, REL._sets(h), ref, bw, REL.P["e_hard_x"]):
+            return True
+    rid = h.get("run")
+    if rid:
+        arch = ((data.get("dungeons") or {}).get("settled") or {}).get(rid) or {}
+        if arch.get("status") == "invalid":
+            return True
+        return any(x.get("run") == rid and C.Engine.is_dungeon_bonus(x) and x.get("dg_status") == "invalid"
+                   for x in data.get("history", []))
+    return False
+
+
+def _sch_qualifies(data, h, kind):
+    if kind == "quest":
+        return True
+    if kind == "dungeon":
+        return h.get("dg_status", "ok") in ("ok", "info")
+    if kind == "exercise":
+        return float(h.get("xp", 0) or 0) >= B.COIN_XP_PER_COIN and not _entry_invalid(data, h)
+    return False
+
+
+def schematic_pity_due(rpg, st, day, missing):
+    """Czy pierwsza próba dnia `day` jest pewna: 2 poprzednie aktywne dni bez schematu albo termin 7 aktywnych dni."""
+    tries = _sch_tries(rpg)
+    got = {d for d, xs in tries.items() if any(x.get("def") for x in xs)}
+    got_now = {e.get("day") for e in st["rewards"].values() if (e.get("sch") or {}).get("def")}
+    days = sorted(d for d in tries if d < day and any(not x.get("late") for x in tries[d]))
+    if len(days) >= B.SCH_PITY_DAYS and not any(d in got and d in got_now for d in days[-B.SCH_PITY_DAYS:]):
+        return True
+    n = len(days) + 1                                        # numer aktywnego dnia programu startowego
+    return missing >= B.SCH_TARGET_DAYS - n + 1
+
+
+def schematic_roll(data, rpg, h, kind, st):
+    """Próba schematu dla nagrody wpisu h (albo None). Osobne ziarno - nie zmienia reszty łupu."""
+    if not _sch_qualifies(data, h, kind):
+        return None
+    day = h.get("date", "")
+    tries = _sch_tries(rpg).get(day, [])
+    if any(e.get("day") == day and (e.get("sch") or {}).get("def") for e in st["rewards"].values()):
+        return None                                          # maks. 1 nowy schemat dziennie
+    if len(tries) >= B.SCH_TRIES_PER_DAY:
+        return None
+    known = known_schematics(st)
+    pool = schematic_pool(rpg, st)
+    missing = [d for d in pool if d not in known]
+    rng = random.Random(R.seed_for(rpg["uid"], "sch|" + str(h.get("eid", ""))))
+    first_ever = not any(e.get("t") == "reward" and (e.get("sch") or {}).get("pool") for e in rpg.get("events", []))
+    if missing:
+        sure = not tries and schematic_pity_due(rpg, st, day, len(missing))
+        out = {"n": len(tries) + 1}
+        if first_ever:
+            out["pool"] = pool
+        if sure or rng.random() < B.SCH_CHANCE:
+            owned = {I.DEFS[it["def"]].get("slot") for it in st["items"].values()
+                     if it.get("state") in ("inventory", "equipped") and it["def"] in I.DEFS}
+            w = [2.0 if I.DEFS[d].get("slot") not in owned else 1.0 for d in missing]
+            x, acc = rng.random() * sum(w), 0.0
+            pick = missing[-1]
+            for d, wt in zip(missing, w):
+                acc += wt
+                if x < acc:
+                    pick = d
+                    break
+            out["def"] = pick
+            if sure:
+                out["pity"] = 1
+        return out
+    if tries:
+        return None
+    others = [d for d in recipe_defs() if d not in known]
+    out = {"n": 1, "late": 1}
+    if others and rng.random() < B.SCH_LATE_CHANCE:
+        out["def"] = rng.choice(others)
+    return out
+
+
 def make_reward(data, rpg, h, kind, st):
     """Nagroda za jedno zdarzenie (deterministycznie z ziarna). Zwraca zdarzenie "reward" (jeszcze niedopisane)."""
     src = h["eid"]
@@ -429,16 +621,18 @@ def make_reward(data, rpg, h, kind, st):
     if kind == "exercise":
         ev["xp"] = float(h.get("xp", 0) or 0)
         ev["coins"] = coins_for_xp(ev["xp"], rng)
-        n = exercise_mat_count(ev["xp"], rng)              # Beta 1.6: surowce z treningu (XP / 250, maks. 3, Q1-Q3)
-        if n:
-            ev["mats"] = _mats(rng, src, n, B.EXERCISE_MAT_QUALITY, 3, mat_weights(st, rpg, 3))
+        # Beta 1.13 (C1): surowce z treningu nie są już liczone z pojedynczego wpisu - dzienna pula z sumy XP dnia
+        # (make_mats_reward, nagrody "mats:RRRR-MM-DD:k"), więc podział sesji na wiele wpisów nic nie zmienia
     elif kind == "quest":
         period = (h.get("quest") or {}).get("period") or "daily"
         diff = max(1, min(3, _quest_diff(data, h)))
         coins, (lo, hi), table = B.QUEST_REWARDS["weekly" if period == "weekly" else "daily"][diff]
         ev.update(coins=coins, period=period, diff=diff)
-        ev["mats"] = _mats(rng, src, rng.randint(lo, hi), table, B.QUEST_MAX_QUALITY,
-                           mat_weights(st, rpg, B.QUEST_MAX_QUALITY))
+        n = rng.randint(lo, hi)
+        given = sum(int(m.get("n", 0)) for e in st["rewards"].values() if e.get("stype") == "quest" and e.get("day") == day
+                    and int(e.get("rs", 0) or 0) >= 3 for m in e.get("mats", []))
+        n = max(0, min(n, B.QUEST_MAT_DAILY_MAX - given))   # Beta 1.13 (C1): maks. 3 surowce z zadań dziennie
+        ev["mats"] = _mats(rng, src, n, table, B.QUEST_MAX_QUALITY, mat_weights(st, rpg, B.QUEST_MAX_QUALITY))
         rolled = any(e.get("stype") == "quest" and e.get("day") == day for e in st["rewards"].values())
         if not rolled:                                       # jeden rzut na jajko z zadań dziennie
             ev["eggRoll"] = True
@@ -451,45 +645,58 @@ def make_reward(data, rpg, h, kind, st):
         # Beta 1.11: własny dungeon - poziom obliczony dla profilu na starcie podejścia (zapisany we wpisie ukończenia)
         tier = dg["tier"] if dg else max(0, min(5, int(h.get("dg_tier", 0) or 0)))
         ev.update(tier=tier, dungeon=h.get("dungeon"))
-        ev["coins"] = int(round(B.DUNGEON_COINS[tier] * rng.uniform(*B.DUNGEON_COIN_JITTER)))
-        ev["mats"] = _mats(rng, src, rng.randint(*B.DG_MAT_COUNT[tier]), B.DG_MAT_QUALITY[tier], 6,
-                           mat_weights(st, rpg, _tier_max_q(tier)))
-        got_item = False
-        wish = wish_ids(rpg)
-        ev["wish"] = wish                                    # Beta 1.6: lista z chwili dungeonu (liczniki z dziennika)
-        if rng.random() < B.DG_EQUIP_CHANCE[tier]:
-            did, wp = _pick_drop(rng, st, wish)
-            table, qb = equip_quality(tier, st)
-            q = pick_q(rng, table)
-            ench = roll_enchants(rng, did, q, 1, True) if rng.random() < B.DG_ENCHANT_CHANCE[tier] else []
-            item = {"iid": "it-" + R.h12(src, "eq"), "def": did, "q": q, "lvl": 0, "ench": ench}
-            if did in wish:
-                item["wish"] = True
-            ev["items"].append(item)
-            ev["luck"] = {"w": round(wp, 4), "q": qb}         # użyte szanse (ukryte, do kontroli)
-            got_item = True
-        treasure = rng.random() < B.DG_TREASURE_CHANCE[tier]
-        if treasure or (B.DG_GUARANTEE_ITEM and not got_item):
-            tid = rng.choice(TREASURE_DEFS)
-            ev["mats"].append({"lot": "lt-" + R.h12(src, "tr"), "def": tid, "q": pick_q(rng, B.DG_MAT_QUALITY[tier]), "n": 1})
-        if rng.random() < B.DG_URANIT_CHANCE[tier]:
-            ev["mats"].append({"lot": "lt-" + R.h12(src, "ur"), "def": "mat_URANIT", "q": B.URANIT_QUALITY,
-                               "n": rng.randint(*B.DG_URANIT_COUNT)})
-        if rng.random() < B.DG_ESSENCE_CHANCE[tier]:
-            ev["mats"].append({"lot": "lt-" + R.h12(src, "es"), "def": "special_ESSENCE", "q": B.ESSENCE_QUALITY, "n": 1})
-        first = not any(e.get("firstEgg") for e in st["rewards"].values())
-        egg_roll = rng.random()
-        quest_egg_today = any(e.get("stype") == "quest" and e.get("day") == day and
-                              any(it.get("egg") for it in e.get("items", [])) for e in st["rewards"].values())
-        if first:                                            # rozdz. 11.8: pierwszy dungeon od aktywacji
-            ev["firstEgg"] = True
-            ev["items"].append({"iid": "it-" + R.h12(src, "egg"), "def": "special_EGG", "q": 1,
-                                "egg": _egg(rng, 1, src, h.get("ts", ""))})
-        elif egg_roll < B.DG_EGG_CHANCE[tier] and not quest_egg_today:
-            q = pick_q(rng, B.DG_EQUIP_QUALITY[tier])
-            ev["items"].append({"iid": "it-" + R.h12(src, "egg"), "def": "special_EGG", "q": q,
-                                "egg": _egg(rng, q, src, h.get("ts", ""))})
-        ev["mats"] += _gear_mats(rng, st, rpg, src, tier)  # Beta 1.2/1.6: surowiec dla celu albo wyposażenia
+        # Beta 1.13 (B4, C2, E4): część łupu (dg_rw) i rzadki łup (dg_rare) ustala rozliczenie wyprawy w rdzeniu.
+        # Wpisy sprzed 1.13: pełna nagroda jak dotąd.
+        rw = max(0.0, min(1.0, float(h.get("dg_rw", 1.0) or 0.0)))
+        rare = bool(h.get("dg_rare", 1))
+        ev["rw"], ev["rare"] = round(rw, 3), 1 if rare else 0
+        if rw > 0:
+            ev["coins"] = int(round(B.DUNGEON_COINS[tier] * rng.uniform(*B.DUNGEON_COIN_JITTER) * rw))
+            n_m = rng.randint(*B.DG_MAT_COUNT[tier])
+            n_m = n_m if rw >= 1 else max(1, int(round(n_m * rw)))
+            ev["mats"] = _mats(rng, src, n_m, B.DG_MAT_QUALITY[tier] if rare else B.EXERCISE_MAT_QUALITY,
+                               6 if rare else 3, mat_weights(st, rpg, _tier_max_q(tier) if rare else 3))
+        if rw > 0 and rare:
+            got_item = False
+            wish = wish_ids(rpg)
+            ev["wish"] = wish                                # Beta 1.6: lista z chwili dungeonu (liczniki z dziennika)
+            if rng.random() < B.DG_EQUIP_CHANCE[tier] * rw:
+                did, wp = _pick_drop(rng, st, wish)
+                table, qb = equip_quality(tier, st)
+                q = pick_q(rng, table)
+                ench = roll_enchants(rng, did, q, 1, True) if rng.random() < B.DG_ENCHANT_CHANCE[tier] else []
+                item = {"iid": "it-" + R.h12(src, "eq"), "def": did, "q": q, "lvl": 0, "ench": ench}
+                if did in wish:
+                    item["wish"] = True
+                ev["items"].append(item)
+                ev["luck"] = {"w": round(wp, 4), "q": qb}     # użyte szanse (ukryte, do kontroli)
+                got_item = True
+            treasure = rng.random() < B.DG_TREASURE_CHANCE[tier] * rw
+            if treasure or (B.DG_GUARANTEE_ITEM and not got_item and rw >= 1):
+                tid = rng.choice(TREASURE_DEFS)
+                ev["mats"].append({"lot": "lt-" + R.h12(src, "tr"), "def": tid, "q": pick_q(rng, B.DG_MAT_QUALITY[tier]), "n": 1})
+            if rng.random() < B.DG_URANIT_CHANCE[tier] * rw:
+                ev["mats"].append({"lot": "lt-" + R.h12(src, "ur"), "def": "mat_URANIT", "q": B.URANIT_QUALITY,
+                                   "n": rng.randint(*B.DG_URANIT_COUNT)})
+            if rng.random() < B.DG_ESSENCE_CHANCE[tier] * rw:
+                ev["mats"].append({"lot": "lt-" + R.h12(src, "es"), "def": "special_ESSENCE", "q": B.ESSENCE_QUALITY, "n": 1})
+            first = not any(e.get("firstEgg") for e in st["rewards"].values())
+            egg_roll = rng.random()
+            quest_egg_today = any(e.get("stype") == "quest" and e.get("day") == day and
+                                  any(it.get("egg") for it in e.get("items", [])) for e in st["rewards"].values())
+            if first and rw >= 1:                            # rozdz. 11.8: pierwszy dungeon od aktywacji
+                ev["firstEgg"] = True
+                ev["items"].append({"iid": "it-" + R.h12(src, "egg"), "def": "special_EGG", "q": 1,
+                                    "egg": _egg(rng, 1, src, h.get("ts", ""))})
+            elif egg_roll < B.DG_EGG_CHANCE[tier] * rw and not quest_egg_today:
+                q = pick_q(rng, B.DG_EQUIP_QUALITY[tier])
+                ev["items"].append({"iid": "it-" + R.h12(src, "egg"), "def": "special_EGG", "q": q,
+                                    "egg": _egg(rng, q, src, h.get("ts", ""))})
+            if rw >= 1:
+                ev["mats"] += _gear_mats(rng, st, rpg, src, tier)  # Beta 1.2/1.6: surowiec dla celu albo wyposażenia
+    sch = schematic_roll(data, rpg, h, kind, st)             # Beta 1.13 (F): próba poznania schematu kowala
+    if sch:
+        ev["sch"] = sch
     # wkład w wyklucie posiadanych jajek (zdobytych wcześniej niż to zdarzenie)
     for it in st["items"].values():
         egg = it.get("egg")
@@ -526,6 +733,10 @@ def undo_sources(data, i):
         if days:
             ok = set(crystal_days(eng.s.data, rpg.get("activatedAt")))
             out += [s for s in days if s[4:] not in ok]
+        mats = sorted(s for s in R.state(rpg)["rewards"] if s.startswith("mats:"))   # Beta 1.13: dzienne surowce,
+        if mats:                                                                     # których dzień już nie wypracuje
+            ok = mat_srcs(eng.s.data, rpg)
+            out += [s for s in mats if s not in ok]
     return out
 
 
@@ -601,11 +812,12 @@ def sync_rewards(data, now=None):
     hist = data.get("history", [])
     eids = {h.get("eid") for h in hist if h.get("eid")}
     cdays = crystal_days(data, act)
-    R.reverse_missing(rpg, eids | {"day:" + d for d in cdays}, now)
+    msrc = mat_srcs(data, rpg)                          # Beta 1.13: dzienne surowce z sumy XP dnia
+    R.reverse_missing(rpg, eids | {"day:" + d for d in cdays} | msrc, now)
     st = R.state(rpg)
     known = set(st["rewards"]) | {e["src"] for e in rpg["events"] if e.get("t") == "reward"}
     new = []
-    for h in sorted((h for h in hist if h.get("eid") and (h.get("ts") or "") >= act and h["eid"] not in known),
+    for h in sorted((h for h in hist if h.get("eid") and R.after(h.get("ts"), act) and h["eid"] not in known),
                     key=lambda h: (h.get("ts", ""), h["eid"])):
         k = _kind(h)
         if k is None:
@@ -619,6 +831,14 @@ def sync_rewards(data, now=None):
             continue
         gen = 1 + sum(1 for e in rpg["events"] if e.get("t") == "reward" and e.get("src") == "day:" + d)
         ev = make_crystal_reward(data, rpg, d, gen, now)
+        if R.add_event(rpg, ev):
+            new.append(ev)
+            st = R.state(rpg)
+    for src in sorted(msrc):                            # Beta 1.13: kolejne sztuki dziennej puli surowców
+        if src in st["rewards"]:
+            continue
+        gen = 1 + sum(1 for e in rpg["events"] if e.get("t") == "reward" and e.get("src") == src)
+        ev = make_mats_reward(data, rpg, src, st, gen, now)
         if R.add_event(rpg, ev):
             new.append(ev)
             st = R.state(rpg)
@@ -657,8 +877,10 @@ def egg_goal_text(goal, target):
 
 def merge_events(evs):
     """Kilka nagród naraz (np. dungeon + zadanie) jako jedna - do okna nagrody: monety razem, surowce zsumowane."""
-    out, mats = {"coins": 0, "crystals": 0, "items": [], "mats": []}, {}
+    out, mats = {"coins": 0, "crystals": 0, "items": [], "mats": [], "schs": []}, {}
     for e in evs:
+        if (e.get("sch") or {}).get("def"):
+            out["schs"].append(e["sch"]["def"])
         out["coins"] += int(e.get("coins", 0) or 0)
         out["crystals"] += int(e.get("crystals", 0) or 0)
         out["items"] += e.get("items", [])
@@ -672,13 +894,24 @@ def merge_events(evs):
     return out
 
 
+def schematic_text(did):
+    return (f"Poznajesz schemat: {I.DEFS[did]['name']}. Od teraz możesz wytworzyć ten przedmiot w jakości pospolitej "
+            f"(Q1).")
+
+
 def reward_lines(ev):
     """Linie nagrody RPG: [tekst, kolor]."""
     out = []
     if ev.get("coins"):
         out.append([f"+{monet(ev['coins'])}", "#f2c230"])
+    for did in list(ev.get("schs") or []) + ([ev["sch"]["def"]] if (ev.get("sch") or {}).get("def") else []):
+        if did in I.DEFS:                                    # Beta 1.13: schemat kowala (wiedza, nie przedmiot)
+            out.append([schematic_text(did), "#7fe0a0"])
     if ev.get("crystals"):                               # v3.0 Beta 1.3
         out.append([f"+{krysztalow(ev['crystals'])} za regularny trening (premia ×1.20)", "#5ccfee"])
+    if ev.get("stype") == "training_mats" and ev.get("mats"):  # Beta 1.13
+        out.append([f"Dzienna pula surowców z treningu: {ev.get('k', 1)}/{B.EXERCISE_MAT_DAILY_MAX} (1 szt. za każde "
+                    f"{int(B.EXERCISE_MAT_XP)} XP dnia)", "#c9d1dc"])
     for it in ev.get("items", []):
         d = I.DEFS[it["def"]]
         if it.get("egg"):

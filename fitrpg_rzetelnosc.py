@@ -31,7 +31,7 @@ from datetime import date, datetime, timedelta
 
 import fitrpg_core as C
 
-VERSION = 1
+VERSION = 2                    # 2 = Beta 1.13 (statusy wpisu, kontrola każdego etapu)
 LEVELS = {"very_weak": .05, "weak": .15, "moderate": .35, "strong": .65, "very_strong": 1.0}
 P = dict(                     # wszystkie progi i wagi w jednym miejscu (specyfikacja: nie na sztywno w funkcjach)
     red_risk=.60,
@@ -51,19 +51,32 @@ P = dict(                     # wszystkie progi i wagi w jednym miejscu (specyfi
     e_burst_n=5, e_burst_s=900, e_repeat_days=3, e_future_days=1,
     # T - minimalny łączny czas pracy dnia
     t_day_h=22.0, t_strength_h=8.0,
+    # Beta 1.13: wartości technicznie niemożliwe (= progi „poza wzorcem” x e_hard_x) i etap wykonany w < 1 s
+    e_hard_x=2.0, tiny_s=1.0, tiny_need=5.0,
 )
 SOLO = {"A": {"strong", "very_strong"}, "C": {"strong", "very_strong"}, "D": {"strong", "very_strong"},
-        "T": {"strong", "very_strong"}, "B": {"very_strong"}, "E": set()}
+        "T": {"strong", "very_strong"}, "B": {"very_strong"}, "E": set(), "X": {"very_strong"}, "Em": {"strong"}}
+# Beta 1.13 (specyfikacja naprawcza, B2/B5): statusy wpisu zamiast jednego werdyktu. Dotyczą WPISU, nie osoby;
+# nie zmieniają XP. invalid i review = czerwone (wymagają weryfikacji), unverified = brak wiarygodnego pomiaru,
+# info = pojedyncza miękka anomalia (podpowiedź „sprawdź, czy nie ma pomyłki”).
+STATUSES = ("ok", "info", "unverified", "review", "invalid")
+NOTE = ("Kontrola wykrywa anomalie w danych i nie potwierdza samodzielnie, czy trening został wykonany. Nietypowy wynik "
+        "nie jest automatycznie dowodem oszustwa.")
 REASONS = {
-    "A": "dungeon ukończony szybciej, niż fizycznie da się wykonać jego etapy",
-    "B": "nierealna liczba dungeonów jednego dnia",
-    "C": "nierealna ilość XP z ćwiczeń jednego dnia",
+    "A": "czas przejścia dungeonu krótszy niż minimalny czas wykonania etapów",
+    "B": "bardzo duża liczba dungeonów jednego dnia",
+    "C": "bardzo duża ilość XP z ćwiczeń jednego dnia",
     "Cad": "dzień wielokrotnie ponad Twoją zwykłą aktywność",
     "D": "przejścia dungeonów nakładające się w czasie",
-    "T": "nierealny łączny czas wysiłku jednego dnia",
-    "ciezar": "ciężar ponad rekordy świata", "powt": "liczba powtórzeń w jednej serii ponad ludzkie możliwości",
-    "izo": "czas utrzymania pozycji ponad rekordy świata", "cardio": "czas albo dystans cardio ponad ludzkie możliwości",
-    "tempo": "tempo szybsze niż rekordy świata", "data": "data wpisu późniejsza niż chwila zapisu",
+    "T": "łączny minimalny czas wysiłku dnia dłuższy niż doba",
+    "X": "wartość technicznie niemożliwa",
+    "Xd": "wartości etapów dungeonu poza wzorcem referencyjnym albo technicznie niemożliwe",
+    "Em": "kilka niezależnych wartości znacznie poza wzorcem referencyjnym jednego dnia",
+    "zegar": "pomiar czasu dungeonu niezweryfikowany (zmiana zegara, uśpienie telefonu albo ponowne uruchomienie)",
+    "ciezar": "ciężar znacznie poza wzorcem referencyjnym", "powt": "liczba powtórzeń znacznie poza wzorcem referencyjnym",
+    "izo": "czas utrzymania znacznie poza wzorcem referencyjnym",
+    "cardio": "czas albo dystans znacznie poza wzorcem referencyjnym",
+    "tempo": "tempo wymagające sprawdzenia", "data": "data wpisu późniejsza niż chwila zapisu",
     "seria": "wiele skrajnych wpisów w krótkim czasie", "powtorka": "ten sam skrajny wpis w wielu dniach",
     "dg_dubel": "ten sam dungeon ukończony kilka razy jednego dnia",
 }
@@ -133,13 +146,15 @@ def min_seconds(ex, sets):
     return t
 
 
-def impossible(ex, sets, ref, bw):
-    """Kody wartości ponad ludzkie możliwości w jednym wpisie (sygnał E - tylko pomocniczy)."""
+def impossible(ex, sets, ref, bw, x=1.0):
+    """Kody wartości znacznie poza wzorcem referencyjnym w jednym wpisie (sygnał E - pomocniczy). x - mnożnik progów:
+    x = P["e_hard_x"] daje wartości technicznie niemożliwe (Beta 1.13: status invalid wpisu). Progi tempa zależą od
+    ćwiczenia (prędkość wzorcowa vref) i rodzaju (dystans / dystans z obciążeniem) - nie jeden wspólny próg."""
     out = set()
     if ex.mode == "R":
         for reps, kg, _, _ in sets:
             if ex.f > 0 and kg <= 0:
-                if reps > max(P["reps_bw_x"] * (ex.r_ref or 10), P["reps_bw_min"]):
+                if reps > x * max(P["reps_bw_x"] * (ex.r_ref or 10), P["reps_bw_min"]):
                     out.add("powt")
                 continue
             if kg <= 0 or ex.load_semantics == "band":
@@ -148,26 +163,105 @@ def impossible(ex, sets, ref, bw):
             if r1 <= 0:
                 continue
             load = ex.f * bw + kg if ex.f > 0 else kg
-            w = r1 * (P["lift_x_machine"] if ex.load_semantics == "machine_stack" else P["lift_x"])
+            w = x * r1 * (P["lift_x_machine"] if ex.load_semantics == "machine_stack" else P["lift_x"])
             if load > w or (ex.f == 0 and load >= .3 * w and reps > 2 * 30 * (w / load - 1) + 10):
                 out.add("ciezar")
     elif ex.mode == "H":
-        if any(tt > P["hold_max"] for _, _, tt, _ in sets):
+        if any(tt > x * P["hold_max"] for _, _, tt, _ in sets):
             out.add("izo")
     elif ex.mode == "C":
-        if sum(tt for _, _, tt, _ in sets) > P["cardio_max"]:
+        if sum(tt for _, _, tt, _ in sets) > x * P["cardio_max"]:
             out.add("cardio")
     else:
-        if sum(d for _, _, _, d in sets) > P["dist_max"] or sum(tt for _, _, tt, _ in sets) > P["cardio_max"]:
+        if sum(d for _, _, _, d in sets) > x * P["dist_max"] or sum(tt for _, _, tt, _ in sets) > x * P["cardio_max"]:
             out.add("cardio")
         for _, kg, tt, d in sets:
             if ex.vref and tt > 0 and d >= (P["speed_min_dist"] if ex.mode == "E" else 500):
                 k = P["speed_d_x"] if ex.mode == "D" else P["speed_run_x"] if ex.vref < 4 else P["speed_x"]
-                if d / tt > k * ex.vref:
+                if d / tt > x * k * ex.vref:
                     out.add("tempo")
-            if ex.mode == "D" and ex.wref and kg > P["carry_x"] * ex.wref * bw:
+            if ex.mode == "D" and ex.wref and kg > x * P["carry_x"] * ex.wref * bw:
                 out.add("ciezar")
     return out
+
+
+def _worse(a, b):
+    return a if STATUSES.index(a) >= STATUSES.index(b) else b
+
+
+def time_status(needs, hi, lo, back=False):
+    """Kontrola czasu przejścia (Beta 1.13, B1/B3): KAŻDY etap i każdy ciąg etapów, także ostatni i jedyny.
+    needs - minimalny czas etapów (w kolejności); hi / lo - czas od startu (ścienny / potwierdzony) w punktach: start,
+    etap 0, etap 1, … (i koniec przejścia, jeśli było rozliczone). Ciąg etapów i+1..k musi się zmieścić między
+    zapisaniem etapu i a następnym punktem po etapie k - dopuszcza zaznaczenie etapu o jeden krok wcześniej (na zapas).
+    Zwraca (status, najgorszy stosunek czasu do minimum): ok / info / unverified / review / invalid."""
+    if back:
+        return "unverified", None
+    n, npts = len(needs), len(hi)
+    worst_hi = worst_lo = float("inf")
+    tiny = False
+    for i in range(-1, n):
+        for k in range(i + 1, n):
+            if k + 2 >= npts:
+                break
+            need = sum(needs[i + 1:k + 1])
+            a_hi, a_lo = hi[k + 2] - hi[i + 1], lo[k + 2] - lo[i + 1]
+            if k == i + 1 and a_hi < P["tiny_s"] and needs[k] >= P["tiny_need"]:
+                tiny = True                              # etap z realną pracą „wykonany” w mniej niż sekundę
+            if need < P["a_min_need"]:
+                continue
+            worst_hi, worst_lo = min(worst_hi, a_hi / need), min(worst_lo, a_lo / need)
+    if tiny:
+        return "invalid", 0.0
+    if worst_hi == float("inf"):
+        return "ok", None
+    if worst_lo >= 1.0:
+        return "ok", worst_lo
+    if worst_hi >= 1.0:
+        return "unverified", worst_hi                    # przejście tłumaczy tylko czas, którego nie da się potwierdzić
+    return ("info" if worst_hi >= .8 else "review" if worst_hi >= .6 else "invalid"), worst_hi
+
+
+def _stage_needs(ents):
+    out = []
+    for h in ents:
+        ex = C.EX_BY_ID.get(h.get("ex"))
+        out.append((min_seconds(ex, _sets(h)) if ex else 0.0) + P["stage_s"])
+    return out
+
+
+def values_status(ents, ref, bw):
+    """Wartości etapów: znacznie poza wzorcem -> review, technicznie niemożliwe -> invalid. (status, kody)."""
+    status, codes = "ok", set()
+    for h in ents:
+        ex = C.EX_BY_ID.get(h.get("ex"))
+        if ex is None:
+            continue
+        sets = _sets(h)
+        hard = impossible(ex, sets, ref, bw, P["e_hard_x"])
+        soft = impossible(ex, sets, ref, bw)
+        if hard:
+            status, codes = _worse(status, "invalid"), codes | hard | {"X"}
+        elif soft:
+            status, codes = _worse(status, "review"), codes | soft
+    return status, codes
+
+
+def run_check(data, ents, meas, took):
+    """Ocena rozliczanej wyprawy (wywołuje rdzeń przy dungeon_finish): czas każdego etapu i wartości etapów.
+    ents - wpisy etapów (kolejność etapów), meas - pomiar z rdzenia (dg_st, dg_lo, dg_unc), took - czas całkowity.
+    Zwraca {"status", "ratio", "codes"}."""
+    ref, bw = _ref_engine(data.get("profile") or {})
+    hi = [0.0] + [_f(x) for x in meas.get("dg_st", [])] + [_f(took)]
+    lo_pts = [_f(x) for x in meas.get("dg_lo", [])]
+    lo = [0.0] + lo_pts if len(lo_pts) == len(hi) - 1 else list(hi)
+    ts, ratio = time_status(_stage_needs(ents), hi, lo, bool(meas.get("dg_unc")))
+    vs, codes = values_status(ents, ref, bw)
+    if ts in ("info", "review", "invalid"):
+        codes.add("A")
+    if ts == "unverified":
+        codes.add("zegar")
+    return dict(status=_worse(ts, vs), ratio=ratio, codes=codes)
 
 
 def _dg_tier(h):
@@ -199,7 +293,8 @@ def analyze(data):
         "soft": {indeks: [kody]} (pomocnicze - do sprawdzenia, nie czerwone), "incidents": [...], "n_entries", "n_days"}."""
     hist = data.get("history") or []
     prof = data.get("profile") or {}
-    key = (id(hist), len(hist), hist[-1].get("ts", "") if hist else "", round(_f(data.get("total_xp")), 2),
+    key = (id(hist), len(hist), hist[-1].get("ts", "") if hist else "", hist[-1].get("eid", "") if hist else "",
+           hist[0].get("eid", "") if hist else "", round(_f(data.get("total_xp")), 2),
            prof.get("sex"), prof.get("weight"), prof.get("height"))
     if _MEMO["key"] == key:
         return _MEMO["res"]
@@ -229,12 +324,12 @@ def analyze(data):
     for i, h in enumerate(hist):
         if h.get("ex") and h.get("dungeon") and h.get("run"):
             runs.setdefault(h["run"], []).append(i)
-    # --- A: czas przejścia (przejścia z run_id i pewnym pomiarem, co najmniej 2 etapy). Ukończone - czasy etapów z wpisu
-    # ukończenia; poddane albo z cofniętym wpisem ukończenia - z czasów zapisanych we wpisach etapów (dg_at). Ostatni etap
-    # nie jest liczony (można go wpisać zawczasu / na zapas). ---
+    # --- A: czas przejścia (Beta 1.13): każda wyprawa z run_id - ukończona albo poddana - każdy etap i każdy ciąg
+    # etapów (time_status), czasy z wpisów etapów (dg_at / dg_alo) i z wpisu ukończenia (dg_time, dg_lo) ---
     a_day = {}
     dg_need, dg_real = {}, {}
     comp_of = {}
+    unver = {}
     for i, h in enumerate(hist):
         if C.Engine.is_dungeon_bonus(h) and h.get("run") and h.get("dg_time") is not None:
             comp_of[h["run"]] = i
@@ -246,24 +341,34 @@ def analyze(data):
         st = sorted(st, key=lambda j: (_f(hist[j].get("stage")), hist[j].get("ts", "")))
         ci = comp_of.get(rid)
         hc = hist[ci] if ci is not None else None
-        if len(st) < 2 or (hc is not None and hc.get("dg_unc")) or any(hist[j].get("dg_unc") for j in st):
-            continue
-        need = sum(secs.get(j, 0.0) for j in st[:-1]) + P["stage_s"] * (len(st) - 1)
-        if need < P["a_min_need"]:
-            continue
         marks = hc.get("dg_st") if hc is not None and isinstance(hc.get("dg_st"), list) else []
-        if len(marks) >= len(st) - 1:
-            took = _f(marks[len(st) - 2])
-        elif hist[st[-2]].get("dg_at") is not None:
-            took = _f(hist[st[-2]].get("dg_at"))
-        elif hc is not None:
-            took = _f(hc.get("dg_time"))
-        else:
-            continue                                     # brak pomiaru - nic nie wiadomo
-        ratio = took / need
-        level = next(lv for lim, lv in P["a_bands"] if ratio >= lim)
+        hi, lo = [0.0], [0.0]
+        for k, j in enumerate(st):
+            at = hist[j].get("dg_at")
+            if at is None:
+                at = marks[k] if k < len(marks) else None
+            if at is None:
+                break
+            hi.append(_f(at))
+            lo.append(_f(hist[j].get("dg_alo", at)))
+        if len(hi) - 1 < len(st):
+            continue                                     # brak pomiaru (przejście sprzed Bety 1.12) - nic nie wiadomo
+        if hc is not None:
+            lo_c = hc.get("dg_lo") if isinstance(hc.get("dg_lo"), list) else None
+            hi.append(_f(hc.get("dg_time")))
+            lo.append(_f(lo_c[-1]) if lo_c else hi[-1])
+        back = bool((hc or {}).get("dg_unc")) or any(hist[j].get("dg_unc") for j in st)
+        ts, ratio = time_status([secs.get(j, 0.0) + P["stage_s"] for j in st], hi, lo, back)
+        vs, _ = values_status([hist[j] for j in st], ref, bw)   # wartości etapów - cała wyprawa (jak przy rozliczeniu)
         d = (hc if hc is not None else hist[st[-1]]).get("date", "")
-        add("A", level, d, st + ([ci] if ci is not None else []), "A", rid)
+        members = st + ([ci] if ci is not None else [])
+        comb = _worse(ts, vs)
+        if comb == "unverified":
+            for j in members:
+                unver.setdefault(j, set()).add("zegar")
+            continue
+        level = {"info": "moderate", "review": "strong", "invalid": "very_strong"}.get(comb)
+        add("A", level, d, members, "A" if ts == comb else "Xd", rid)
         if level and _rank(level) > _rank(a_day.get(d)):
             a_day[d] = level
     # --- D: nakładanie się przejść (znaczniki czasu; tylko pewne pomiary z tego samego urządzenia) ---
@@ -337,10 +442,21 @@ def analyze(data):
         for dg_id, js in seen.items():
             if len(js) > 1:
                 add("E", "weak", d, js, "dg_dubel", f"{d}:{dg_id}")
-    # E - wartości ponad rekordy świata, sprzeczna data, seria skrajnych wpisów, powtarzane skrajne wpisy
+    # E - wartości znacznie poza wzorcem, sprzeczna data, seria skrajnych wpisów, powtarzane skrajne wpisy.
+    # Beta 1.13: wartość technicznie niemożliwa (progi x e_hard_x) = X (wpis invalid); kilka niezależnych anomalii jednego
+    # dnia (różne ćwiczenia) = Em (review). Pojedyncza anomalia nadal tylko podpowiedź (info).
+    day_imp = {}
     for i, why in imp.items():
         for w in sorted(why):
             add("E", "moderate", hist[i].get("date", ""), [i], w, f"{i}:{w}")
+        ex = C.EX_BY_ID.get(hist[i].get("ex"))
+        hard = impossible(ex, _sets(hist[i]), ref, bw, P["e_hard_x"]) if ex else set()
+        if hard:
+            add("X", "very_strong", hist[i].get("date", ""), [i], "X", f"{i}:X")
+        day_imp.setdefault(hist[i].get("date", ""), {}).setdefault(hist[i].get("ex"), []).append(i)
+    for d, by_ex in day_imp.items():
+        if len(by_ex) >= 2:
+            add("Em", "strong", d, [j for js in by_ex.values() for j in js], "Em", d)
     for i, h in enumerate(hist):
         t = _ts(h)
         try:
@@ -376,12 +492,25 @@ def analyze(data):
                 for j in x["entries"]:
                     red_entries.setdefault(j, set()).add(x["why"])
     for x in inc:
-        if x["sig"] == "E" and x["w"] >= LEVELS["moderate"]:
+        if (x["sig"] == "E" and x["w"] >= LEVELS["moderate"]) or (x["sig"] == "A" and x["level"] == "moderate"):
             for j in x["entries"]:
                 if j not in red_entries:
                     soft.setdefault(j, set()).add(x["why"])
-    res = dict(v=VERSION, unreliable=bool(red_days), days=red_days, entries={j: sorted(w) for j, w in red_entries.items()},
-               soft={j: sorted(w) for j, w in soft.items()}, n_entries=len(red_entries), n_days=len(red_days),
+    # Beta 1.13: status wpisu. Czerwone: invalid (wartość / czas technicznie niemożliwe, doba pracy) albo review.
+    status = {}
+    hard_entries = {j for x in inc if x["sig"] in ("X", "T") or (x["sig"] == "A" and x["level"] == "very_strong")
+                    for j in x["entries"]}
+    for j in red_entries:
+        status[j] = "invalid" if j in hard_entries else "review"
+    for j in unver:
+        status.setdefault(j, "unverified")
+    for j in soft:
+        status.setdefault(j, "info")
+    flagged = bool(red_days)
+    res = dict(v=VERSION, unreliable=flagged, profile="review" if flagged else ("info" if soft or unver else "ok"),
+               days=red_days, entries={j: sorted(w) for j, w in red_entries.items()},
+               soft={j: sorted(w) for j, w in soft.items()}, unverified={j: sorted(w) for j, w in unver.items()},
+               status=status, n_entries=len(red_entries), n_days=len(red_days),
                incidents=[{k: v for k, v in x.items() if k != "entries"} for x in inc])
     _MEMO.update(key=key, res=res)
     return res

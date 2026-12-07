@@ -668,47 +668,75 @@ def stat_label(key):
     return B.STAT_META.get(key, (key, "", ""))[0]
 
 
-STAT_INFO = {
-    "dps": "Średnie obrażenia na sekundę: obrażenia broni × szybkość ataku × (1 + premia ataku); broń dystansowa "
-           "doda premię dystansową, a obrażenia żywiołów - dodatkową część od ognia, lodu, trucizny i błyskawic. "
-           "Druga broń jednoręczna dodaje 45% swojego DPS.",
-    "hit": "Średnie obrażenia jednego trafienia (losowane w walce od 90% do 110%).",
-    "aps": "Ataki na sekundę: bazowa szybkość klasy broni × (1 + premie szybkości), premia maks. +50%.",
-    "crit": "Szansa na trafienie krytyczne: bazowo 5%, maks. 40%.",
-    "critDmg": "Mnożnik obrażeń krytycznych: bazowo 150% obrażeń, maks. 250%.",
-    "hp": "Punkty życia: 100 + HP z wyposażenia, razy (1 + premie % HP).",
-    "armor": "Pancerz z wyposażenia razy (1 + premie % pancerza). Redukcja obrażeń fizycznych z pancerza rośnie coraz "
-             "wolniej: 0,7 × P / (P + 180), maks. 70%.",
-    "block": "Szansa bloku (głównie z tarczy), maks. 45%. Losowana po uniku.",
-    "blockRed": "Jaką część obrażeń zatrzymuje udany blok, maks. 70%.",
-    "dodge": "Szansa uniknięcia ciosu, maks. 30%.",
-    "res": "Odporność na dany rodzaj obrażeń, maks. 60%. Łączna redukcja z pancerzem i odpornością maks. 80%.",
-    "lifesteal": "Część zadanych obrażeń, która wraca jako HP, maks. 10%.",
-    "cp": "Ocena mocy bojowej - orientacyjny wskaźnik do porównań (DPS, HP, pancerz, krytyk, unik, blok, odporności). "
-          "O wyniku pojedynku decyduje walka, nie ta liczba.",
-}
+def _pc(v):
+    return f"{fmt_num(v * 100, 0)}%"
 
 
-def panel_rows(final):
-    """Wiersze panelu statystyk (element 13 makiety)."""
+def _build_stat_info():
+    """v3.0 Beta 1.13 (specyfikacja naprawcza, H): opisy statystyk ze wspólnych stałych (B.CAPS, B.BASE_CHAR, pancerz,
+    pojedynek) - żadna liczba nie jest wpisana ręcznie. Statystyki bazowe (panel postaci) i efektywne w pojedynku są
+    opisane osobno."""
+    c, b = B.CAPS, B.BASE_CHAR
+    return {
+        "dps": (f"Bazowy DPS (orientacyjny): średnie obrażenia broni × szybkość ataku × (1 + premia ataku); broń "
+                f"dystansowa doda premię dystansową, obrażenia żywiołów - dodatkową część. Druga broń jednoręczna "
+                f"dodaje {_pc(B.OFFHAND_WEAPON_DPS)} swojego DPS. NIE uwzględnia: trafień krytycznych, obrony "
+                f"przeciwnika (pancerza, odporności, uniku, bloku), umiejętności ani modyfikatorów sytuacyjnych."),
+        "hit": "Średnie obrażenia jednego trafienia (losowane w walce od 90% do 110%), bez krytyka i obrony przeciwnika.",
+        "aps": f"Ataki na sekundę: bazowa szybkość klasy broni × (1 + premie szybkości), premia maks. +{_pc(c['apsBonus'])}.",
+        "crit": f"Szansa na trafienie krytyczne: bazowo {_pc(b['crit'])}, maks. {_pc(c['crit'])}.",
+        "critDmg": (f"Mnożnik obrażeń krytycznych: bazowo ×{fmt_num(b['critDmg'], 2)} (czyli {_pc(b['critDmg'])} "
+                    f"zwykłych obrażeń - nie dodatkowe +{_pc(b['critDmg'])}), maks. ×{fmt_num(c['critDmg'], 2)}."),
+        "hp": f"Punkty życia: {fmt_num(b['hp'], 0)} + HP z wyposażenia, razy (1 + premie % HP).",
+        "armor": (f"Pancerz z wyposażenia razy (1 + premie % pancerza). Fizyczna redukcja z pancerza rośnie coraz "
+                  f"wolniej: {fmt_num(B.ARMOR_RED_MAX, 2)} × P / (P + {fmt_num(B.ARMOR_RED_K, 0)}), maks. "
+                  f"{_pc(B.ARMOR_RED_MAX)}. Razem z odpornością fizyczną maks. {_pc(c['totalRed'])} - ten łączny limit "
+                  f"dotyczy tylko obrażeń fizycznych."),
+        "block": (f"Blok bazowy (panel postaci): szansa bloku, głównie z tarczy, maks. {_pc(c['block'])}; losowana po "
+                  f"uniku. W pojedynku tarcza dostaje premię zależną od jakości broni i tarczy - blok w pojedynku "
+                  f"z tarczą może sięgać {_pc(B.DUEL_BLOCK_MAX)}, a redukcja przy bloku {_pc(B.DUEL_BLOCK_RED_MAX)} "
+                  f"(osobny wiersz „Blok w pojedynku”)."),
+        "duelBlock": (f"Blok w pojedynku z tarczą: blok bazowy + premia tarczy w pojedynku (Q1-Q6: "
+                      f"{', '.join(_pc(x) for x in B.DUEL_SHIELD_BLOCK)} - wg średniej jakości broni i tarczy), maks. "
+                      f"{_pc(B.DUEL_BLOCK_MAX)}; redukcja przy bloku +{_pc(B.DUEL_SHIELD_BLOCK_RED)}, maks. "
+                      f"{_pc(B.DUEL_BLOCK_RED_MAX)}. Poza pojedynkiem obowiązuje blok bazowy."),
+        "blockRed": f"Jaką część obrażeń zatrzymuje udany blok (bez tarczy bazowo {_pc(B.NO_SHIELD_BLOCK_RED)}), maks. {_pc(c['blockRed'])}.",
+        "dodge": f"Szansa uniknięcia ciosu, maks. {_pc(c['dodge'])}.",
+        "res": (f"Odporność na dany rodzaj obrażeń, maks. {_pc(c['res'])} dla każdego żywiołu osobno. Obrażenia fizyczne: "
+                f"redukcja z pancerza i odporności fizycznej razem maks. {_pc(c['totalRed'])} (ten limit nie obejmuje "
+                f"żywiołów)."),
+        "lifesteal": f"Część zadanych obrażeń, która wraca jako HP, maks. {_pc(c['lifesteal'])}.",
+        "cp": ("Ocena mocy bojowej - orientacyjny wskaźnik do porównań (bazowy DPS, HP, pancerz, krytyk, unik, blok, "
+               "odporności). O wyniku pojedynku decyduje walka, nie ta liczba."),
+    }
+
+
+STAT_INFO = _build_stat_info()
+
+
+def panel_rows(final, duel=None):
+    """Wiersze panelu statystyk (element 13 makiety). Beta 1.13: bazowy DPS nazwany orientacyjnym, mnożnik krytyka
+    jako ×N, blok bazowy osobno od bloku w pojedynku z tarczą (duel = (blok, redukcja) z fitrpg_rpg_duel)."""
     f = final
     p = lambda v: f"{fmt_num(v * 100, 1)}%"   # noqa: E731
-    rows = [("dps", "Obrażenia na sekundę (DPS)", fmt_num(f["dps"], 1)),
+    rows = [("dps", "Bazowy DPS (orientacyjny)", fmt_num(f["dps"], 1)),
             ("hit", "Obrażenia trafienia", f"{fmt_num(f['hit'], 1)} ({fmt_num(f['hitMin'], 1)}–{fmt_num(f['hitMax'], 1)})"),
             ("aps", "Szybkość ataku", f"{f['aps']:.2f}/s"),
-            ("crit", "Szansa krytyczna", p(f["crit"])),
-            ("critDmg", "Obrażenia krytyczne", p(f["critDmg"])),
+            ("crit", "Szansa na krytyk", p(f["crit"])),
+            ("critDmg", "Mnożnik obrażeń krytycznych", f"×{fmt_num(f['critDmg'], 2)}"),
             ("hp", "Punkty życia", str(int(round(f["hp"])))),
-            ("armor", "Pancerz", f"{fmt_num(f['armor'], 1)} (redukcja {p(f['armorRed'])})"),
-            ("block", "Szansa bloku", p(f["block"])),
-            ("blockRed", "Redukcja przy bloku", p(f["blockRed"])),
-            ("dodge", "Unik", p(f["dodge"])),
-            ("res", "Odporność fizyczna", p(f["resPhys"])),
-            ("res", "Odporność na ogień", p(f["resFire"])),
-            ("res", "Odporność na lód", p(f["resIce"])),
-            ("res", "Odporność na truciznę", p(f["resPoison"])),
-            ("res", "Odporność na błyskawice", p(f["resLight"])),
-            ("res", "Odporność na magię", p(f["resMagic"]))]
+            ("armor", "Pancerz", f"{fmt_num(f['armor'], 1)} (redukcja fizyczna {p(f['armorRed'])})"),
+            ("block", "Blok bazowy", p(f["block"])),
+            ("blockRed", "Redukcja przy bloku", p(f["blockRed"]))]
+    if duel:
+        rows.append(("duelBlock", "Blok w pojedynku (z tarczą)", f"{p(duel[0])} · redukcja {p(duel[1])}"))
+    rows += [("dodge", "Unik", p(f["dodge"])),
+             ("res", "Odporność fizyczna", p(f["resPhys"])),
+             ("res", "Odporność na ogień", p(f["resFire"])),
+             ("res", "Odporność na lód", p(f["resIce"])),
+             ("res", "Odporność na truciznę", p(f["resPoison"])),
+             ("res", "Odporność na błyskawice", p(f["resLight"])),
+             ("res", "Odporność na magię", p(f["resMagic"]))]
     if f["lifesteal"] > 0:
         rows.append(("lifesteal", "Kradzież życia", p(f["lifesteal"])))
     rows.append(("cp", "Moc bojowa", str(int(round(f["cp"])))))

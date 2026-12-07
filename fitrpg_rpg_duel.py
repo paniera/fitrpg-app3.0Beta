@@ -17,6 +17,7 @@ pierwsza walka dnia z tym samym przeciwnikiem.
 import copy
 import hashlib
 import json
+import math
 import random
 import secrets
 
@@ -61,8 +62,8 @@ def snapshot(data, rpg, name):
     return dict(name=R.clean_name(name) or "Gracz", uid=R.h12("duel", rpg.get("uid", "")),
                 cos={k: int(cos.get(k, v)) for k, v in B.COSMETIC_DEFAULT.items()},
                 eq=eq, pet=[p["species"], int(p["q"]), int(p["lvl"]), p["name"]] if p else None,
-                tree=[[k, v] for k, v in SK.state(data, rpg)["bonus"]],
-                u=1 if REL.analyze(data)["unreliable"] else 0)   # Beta 1.12: profil z nierzetelnymi wpisami (ostrzeżenie)
+                tn=list(SK.state(data, rpg)["active"]),   # Beta 1.13: węzły drzewka (premie liczy przeciwnik sam)
+                u=1 if REL.analyze(data)["unreliable"] else 0)   # profil z wpisami wymagającymi weryfikacji
 
 
 def hello(snap, mode="rank"):
@@ -71,10 +72,49 @@ def hello(snap, mode="rank"):
 
 
 def _num(x, lo, hi, kind=float):
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
+        raise ValueError("to nie liczba")
+    if isinstance(x, float) and not math.isfinite(x):
+        raise ValueError("NaN / nieskończoność")
+    if kind is int and isinstance(x, float) and x != int(x):
+        raise ValueError("niecałkowita")
     v = kind(x)
     if not lo <= v <= hi:
         raise ValueError("liczba poza zakresem")
     return v
+
+
+def validate_loadout(eq):
+    """Beta 1.13 (specyfikacja naprawcza, G1): zestaw jako całość - broń dwuręczna wyklucza cokolwiek w lewej ręce
+    (broń, tarczę, katalizator); lewa ręka: broń jednoręczna, tarcza albo katalizator; prawa ręka: tylko broń; każdy
+    przedmiot w slocie zgodnym z definicją. Niezgodny zestaw = odrzucenie całych danych (bez cichych poprawek)."""
+    m, o = eq.get("mainHand"), eq.get("offHand")
+    md = I.DEFS[m[0]] if m else None
+    od = I.DEFS[o[0]] if o else None
+    if md and md["category"] != "weapon":
+        raise ValueError("prawa ręka")
+    if md and md.get("hands") == 2 and od:
+        raise ValueError("broń dwuręczna z drugim przedmiotem")
+    if od and not ((od["category"] == "weapon" and od.get("hands") == 1) or od["category"] == "offhand"):
+        raise ValueError("lewa ręka")
+    for slot, v in eq.items():
+        if slot not in I.slots_for(I.DEFS[v[0]]):
+            raise ValueError("slot")
+
+
+def validate_tree(nodes):
+    """Beta 1.13 (G2): węzły drzewka - znane, bez powtórzeń, z zależnościami spełnionymi wcześniej na liście
+    (kolejność aktywacji), nie więcej niż limit punktów. Premie liczone lokalnie (SK.bonus - te same limity co
+    w statystykach); przesłane premie nie są przyjmowane."""
+    if not isinstance(nodes, list) or len(nodes) > B.TREE_POINTS_MAX:
+        raise ValueError("drzewko: liczba węzłów")
+    seen = []
+    for nid in nodes:
+        n = SK.NODE.get(nid) if isinstance(nid, str) else None
+        if n is None or nid in seen or not SK.deps_ok(n, seen):
+            raise ValueError("drzewko: węzeł")
+        seen.append(nid)
+    return seen
 
 
 def validate_hello(h):
@@ -85,8 +125,10 @@ def validate_hello(h):
         if h.get("p") != B.DUEL_PROTOCOL or h.get("b") != B.BALANCE_VERSION or h.get("c") != catalog_hash():
             return False, "Wymagana ta sama wersja gry - zaktualizujcie oba telefony do tej samej wersji beta."
         s = h.get("s") or {}
+        if not isinstance(s, dict) or "tree" in s:      # Beta 1.13: premie drzewka nie są przyjmowane od przeciwnika
+            raise ValueError("drzewko")
         out = dict(name=R.clean_name(s.get("name")) or "Gracz", uid=str(s.get("uid", ""))[:16], cos={}, eq={}, pet=None, tree=[],
-                   u=1 if s.get("u") else 0)            # Beta 1.12: przeciwnik ma nierzetelne wpisy
+                   u=1 if s.get("u") else 0)            # przeciwnik ma wpisy wymagające weryfikacji
         lims = dict(skin=len(B.SKIN_TONES), hairColor=len(B.HAIR_COLORS), hair=len(B.HAIR_STYLES), outfit=len(B.OUTFITS),
                     accent=len(B.ACCENTS))
         for k, n in lims.items():
@@ -102,19 +144,18 @@ def validate_hello(h):
             if q not in d["qualities"]:
                 raise ValueError("jakość")
             lvl = _num(lvl, 0, B.LEVEL_MAX, int)
-            en = [dict(e=str(e), v=float(x)) for e, x in (ench or [])]
+            en = [dict(e=str(e), v=_num(x, -1e6, 1e6)) for e, x in (ench or [])]
             if en and not I.enchant_valid(en, d["id"], q):
                 raise ValueError("zaklęcia")
             out["eq"][slot] = [d["id"], q, lvl, [[x["e"], x["v"]] for x in en]]
+        validate_loadout(out["eq"])
         if s.get("pet"):
             sp, q, lvl, name = s["pet"]
             if sp not in B.PET_BONUS:
                 raise ValueError("pet")
             out["pet"] = [sp, _num(q, 1, 6, int), _num(lvl, 0, B.PET_LEVEL_MAX, int), R.clean_name(name) or sp]
-        for k, v in (s.get("tree") or []):
-            if k not in B.TREE_CAPS:
-                raise ValueError("drzewko")
-            out["tree"].append([k, _num(v, 0, B.TREE_CAPS[k])])
+        out["tn"] = validate_tree(s.get("tn") or [])
+        out["tree"] = [[k, v] for k, v in SK.bonus(out["tn"])]
         return True, dict(h, s=out, n=str(h.get("n", ""))[:32], m="friend" if h.get("m") == "friend" else "rank")
     except (ValueError, TypeError, KeyError):
         return False, "Dane przeciwnika są nieprawidłowe (uszkodzony kod albo inna wersja gry)."
@@ -129,7 +170,8 @@ def _stats(snap):
     if snap.get("pet"):
         sp, q, lvl, name = snap["pet"]
         pet = dict(name=name, species=sp, spname=P.INFO[sp]["name"], q=q, lvl=lvl, bonus=P.bonuses(sp, q, lvl))
-    return I.char_stats(eq, pet, [tuple(x) for x in snap.get("tree") or []])
+    tree = snap.get("tree") if "tree" in snap else SK.bonus([n for n in snap.get("tn") or [] if n in SK.NODE])
+    return I.char_stats(eq, pet, [tuple(x) for x in tree or []])
 
 
 _FCACHE = {}

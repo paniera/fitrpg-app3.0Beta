@@ -56,6 +56,16 @@ def h12(*parts):
     return hashlib.sha1("|".join(str(p) for p in parts).encode("utf-8")).hexdigest()[:12]
 
 
+def after(ts, since):
+    """Czy wpis o czasie ts jest od chwili since (aktywacja RPG, start dziennej puli). Ta sama granica wszędzie: wpis
+    w tej samej sekundzie co aktywacja liczy się jako nowy. Brak / błędny czas wpisu = wpis sprzed (bez nagród wstecz).
+    Porównanie po pierwszych 19 znakach (RRRR-MM-DDTGG:MM:SS)."""
+    a = str(ts or "")[:19]
+    if len(a) < 19 or a[4] != "-" or a[10] not in "T ":
+        return not since
+    return a.replace(" ", "T") >= str(since or "")[:19]
+
+
 def seed_for(uid, src):
     """Ziarno losowania nagrody (rozdz. 22.9): profil RPG + zdarzenie źródłowe + wersja systemu nagród."""
     return int(hashlib.sha256(f"{uid}|{src}|{B.REWARD_SYSTEM_VERSION}".encode("utf-8")).hexdigest()[:16], 16)
@@ -66,6 +76,7 @@ def seed_for(uid, src):
 # ------------------------------------------------------------------------------------------------
 def new_rpg(now=None):
     return dict(schema=B.SCHEMA_VERSION, uid=secrets.token_hex(6), activatedAt=now or now_iso(), balance=B.BALANCE_VERSION,
+                dailyMatsFrom=now or now_iso(),
                 events=[], equipment={}, cosmetics=dict(B.COSMETIC_DEFAULT, at=""), flags={}, merchant={"lastDate": ""},
                 conflicts=[], pet={"id": None, "at": ""}, wish={"ids": [], "at": ""}, target={"iid": None, "at": ""})
 
@@ -84,6 +95,12 @@ def ensure(data, now=None):
                  ("transmog", {}),                            # Beta 1.9: wygląd wyposażenia {slot: {"def", "at"}}
                  ("customDungeons", {})):                     # Beta 1.11: własne dungeony {id: szablon / tombstone}
         r.setdefault(k, copy.deepcopy(v))
+    # Beta 1.13 (migracja idempotentna): dzienna pula surowców liczy wpisy od pierwszego uruchomienia 1.13 (bez nagród
+    # wstecz); numer schematu danych RPG
+    if not r.get("dailyMatsFrom"):
+        r["dailyMatsFrom"] = now or now_iso()
+    if int(r.get("schema", 1) or 1) < B.SCHEMA_VERSION:
+        r["schema"] = B.SCHEMA_VERSION
     return r
 
 
@@ -313,8 +330,12 @@ def _rebuild(rpg):
             it["state"] = "equipped"
             eq[slot] = iid
     luck = new_luck()                                    # v3.0 Beta 1.6: liczniki z nagród, które nadal obowiązują
+    schematics = {}                                      # Beta 1.13: schematy kowala z nagród (niecofniętych)
     for e in rewards.values():
         luck_step(luck, e)
+        did = (e.get("sch") or {}).get("def")
+        if did and did not in schematics:
+            schematics[did] = {"src": e["src"], "at": e.get("at", "")}
     return dict(items=items, lots=lots, rewards=rewards, reversed=reversed_, discovered=discovered, coins=coins,
                 debt=debt, sales=sales, buys=buys, equipment=eq, upgrades=upgrades,
                 upgrade_conflicts=[u for u in upgrades if not u["ok"]], reverse_conflicts=rev_conf,
@@ -322,7 +343,7 @@ def _rebuild(rpg):
                 crystals=crystals, chests=chests, chest_conflicts=[x for x in chests if not x["ok"]], devs=devs,
                 pets=pets, pet_active=pet_active, pet_events=pet_evs, pet_conflicts=[x for x in pet_evs if not x["ok"]],
                 pets_found=pets_found, petxp_day=daypx, tree=tree, tree_events=tree_evs, duels=duels, luck=luck,
-                crafts=crafts, dismantles=dismantles,
+                crafts=crafts, dismantles=dismantles, schematics=schematics,
                 craft_conflicts=[x for x in crafts + dismantles if not x["ok"]])
 
 
@@ -984,6 +1005,9 @@ def reward_lock(st, src):
             if any(u.startswith("en:") for u in l["used"]):
                 return "Magiczna Esencja z tej nagrody została zużyta u zaklinacza"
             return "surowiec z tej nagrody został zużyty"
+    did = (e.get("sch") or {}).get("def")                # Beta 1.13: schemat z tej nagrody użyty do wytworzenia
+    if did and any(c.get("ok") and c.get("def") == did and c.get("at", "") >= e.get("at", "") for c in st.get("crafts", [])):
+        return "schemat z tej nagrody został już użyty do wytworzenia przedmiotu"
     for it in e.get("items", []):
         cur = st["items"].get(it["iid"])
         if not cur:
@@ -1036,7 +1060,7 @@ def reverse_missing(rpg, history_eids, now=None):
             continue
         # kryształy za dzień mogą zostać przyznane ponownie (np. wpis cofnięty i wpisany jeszcze raz) - cofnięcie
         # każdej z tych nagród ma własny identyfikator
-        rid = "rv:" + (e["id"] if src.startswith("day:") else src)
+        rid = "rv:" + (e["id"] if src.startswith(("day:", "mats:")) else src)
         add_event(rpg, dict(t="reverse", id=rid, ref=e["id"], at=now or now_iso()))
         done.append(src)
     if done:
@@ -1093,6 +1117,9 @@ def merge(local, remote):
     ensure({"rpg": out})
     out["activatedAt"] = min(x for x in (local.get("activatedAt"), remote.get("activatedAt")) if x) \
         if local.get("activatedAt") or remote.get("activatedAt") else now_iso()
+    dm = [x for x in (local.get("dailyMatsFrom"), remote.get("dailyMatsFrom")) if x]   # Beta 1.13: najwcześniejszy
+    if dm:
+        out["dailyMatsFrom"] = min(dm)
     seen = {e["id"]: k for k, e in enumerate(out["events"])}
     for e in local.get("events", []):
         k = seen.get(e.get("id"))

@@ -748,3 +748,24 @@ html.apause *, html.apause *::before, html.apause *::after { animation-play-stat
 .susbox b { color: #ff6b75; display: block; margin-bottom: 2px; }
 .softbox { margin: 8px 0; padding: 6px 10px; border-radius: 10px; border: 1px dashed #c99a3c; color: #e8cf98; }
 .card.susday { border-color: #ff2d3d; }
+
+/* ---------------- v3.0 Beta 1.13: własne dungeony (ekrany z Bety 1.11) - przełącznik źródła, kreator, ocena poziomu ---------------- */
+.seg.seg3 button { padding: 8px 4px; font-size: 13px; }
+.cdtier { margin-top: 10px; padding: 8px 10px; border-radius: 12px; background: #151923; border: 1px solid var(--line); }
+.cdstage { padding: 8px 0; border-bottom: 1px solid #20242f; }
+.cdstage:last-child { border-bottom: 0; }
+.cdstage .row { gap: 4px; align-items: center; }
+.cdstage .icbtn { padding: 4px; min-width: 30px; }
+.cdstage .icbtn:disabled { opacity: .3; }
+.cdctl { margin: 4px 0 2px 24px; }
+.cdctl .cdsets { min-width: 18px; text-align: center; }
+.cdamt { width: 76px; flex: none; text-align: right; padding: 6px 8px; }
+.cdunit { min-width: 30px; }
+#cdd { width: 100%; box-sizing: border-box; resize: vertical; }
+.cdscore { margin-top: 4px; color: #c9d1dc; }
+/* ---------------- v3.0 Beta 1.13: status niezweryfikowany, schematy kowala ---------------- */
+.unvTag { display: inline-block; margin-top: 2px; padding: 1px 7px; border-radius: 8px; background: #2a2f3d; color: #b9c3d6; font-weight: 700; }
+.schcard .bar { height: 8px; border-radius: 6px; background: #20242f; overflow: hidden; margin: 8px 0 6px; }
+.schcard .bar i { display: block; height: 100%; background: linear-gradient(90deg, #3fae6e, #7fe0a0); }
+.schcard .ltag { margin: 2px 2px 0 0; }
+.schline { color: #7fe0a0; align-items: center; gap: 6px; }

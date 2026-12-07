@@ -264,12 +264,25 @@ def metrics(data, act, today=None):
 # ------------------------------------------------------------------------------------------------
 #  STAN DRZEWKA
 # ------------------------------------------------------------------------------------------------
+def _num(x):
+    try:
+        v = float(x or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return v if v == v and abs(v) != float("inf") else 0.0
+
+
 def points(data, rpg):
     """Punkty: 1 startowy + 1 za każde 2 poziomy postaci zdobyte od aktywacji RPG (maks. 30) - bez punktów za stare
-    poziomy. Liczone z obecnego XP, więc ten sam poziom nigdy nie daje punktu dwa razy."""
+    poziomy. Liczone z obecnego XP, więc ten sam poziom nigdy nie daje punktu dwa razy.
+    Beta 1.13 (specyfikacja naprawcza, D): XP od aktywacji = XP serii + premie (rekordy, progres, zadania, ukończenia
+    dungeonów) wpisów od aktywacji - tak jak całkowite XP postaci. Granica czasu wspólna z nagrodami RPG (R.after:
+    wpis w tej samej sekundzie co aktywacja liczy się jako nowy; brak / błędny czas = wpis sprzed aktywacji).
+    Cofnięcie wpisu zmniejsza XP od aktywacji dokładnie o jego XP, więc punkty zawsze wynikają z aktualnego XP."""
     act = rpg.get("activatedAt") or ""
-    total = float(data.get("total_xp", 0) or 0)
-    new_xp = sum(float(h.get("xp", 0) or 0) for h in data.get("history", []) if (h.get("ts") or "") >= act)
+    total = _num(data.get("total_xp"))
+    new_xp = sum(_num(h.get("xp")) + _num(h.get("bonus")) for h in data.get("history", []) if R.after(h.get("ts"), act))
+    new_xp = min(max(0.0, new_xp), total)
     lvl_act, lvl_now = C.level_info(max(0.0, total - new_xp))[0], C.level_info(total)[0]
     earned = max(0, lvl_now - lvl_act) // B.TREE_LEVELS_PER_POINT
     return dict(total=min(B.TREE_POINTS_MAX, B.TREE_POINTS_START + earned), lvl_act=lvl_act, lvl_now=lvl_now,

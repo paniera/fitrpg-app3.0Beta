@@ -179,8 +179,8 @@ function rpgNav() {
    błędem, pasek zostawał bez obsługi i zakładki przestawały reagować. */
 function rpgNavGo(b) {
   if (getRun() && b.dataset.rs !== "dungeons") return toast("Trwa dungeon - dokończ go albo się poddaj.", 3000);
-  if (b.dataset.rs === S.rsub && !S.dg) return;
-  S.rsub = b.dataset.rs; if (S.rsub !== "dungeons") S.dg = null;
+  if (b.dataset.rs === S.rsub && !S.dg && !S.cdg) return;
+  S.rsub = b.dataset.rs; if (S.rsub !== "dungeons") { S.dg = null; S.cdg = null; }   // szkic kreatora (cdgEdit) zostaje
   render(); window.scrollTo(0, 0);
 }
 document.addEventListener("click", e => {
@@ -195,11 +195,17 @@ function renderRPG() {
     const sub = getRun() ? "dungeons" : (S.rsub || "char");
     S.rsub = sub;
     if (sub === "dungeons") {
-      // v3.0 Beta 1.12: własne dungeony (Beta 1.11) wycofane do dopracowania oceny - tylko wbudowane
+      const run = syncRun();                            // Beta 1.13: wyprawa w toku zawsze z profilu
+      // Beta 1.13: własne dungeony (nowa ocena względem profilu) - Moje / Zaimportowane, podgląd i kreator
+      if (!run && !S.dg && (S.cdgEdit || S.cdg || (S.dgsrc && S.dgsrc !== "builtin"))) {
+        if (S.cdgEdit) cdgEditor(); else if (S.cdg) cdgPreview(); else renderCdgList();   // każdy ekran z paskiem RPG
+        return;
+      }
       renderDungeons(); main().insertAdjacentHTML("afterbegin", rpgNav());
-      if (!getRun() && !S.dg) {                         // v3.0 Beta 1.6: poszukiwane i cel ulepszania nad listą dungeonów
-        $("#rnav").insertAdjacentHTML("afterend", huntCard());
+      if (!run && !S.dg) {                              // v3.0 Beta 1.6: poszukiwane i cel ulepszania nad listą dungeonów
+        $("#rnav").insertAdjacentHTML("afterend", dgSrcSeg() + huntCard());
         bindHunt($("#hunt"));
+        $("#dgsrc").onclick = e => { const b = e.target.closest("[data-ds]"); if (b) { S.dgsrc = b.dataset.ds; render(); } };
       }
       return;
     }
@@ -706,8 +712,10 @@ function lootHtml(L) {
   const spec = L.special.map(m => `<div class="row small">${itemIcon(m.def_id, m.q, { nosym: true, cls: "tiny" })}<span class="grow">${esc(m.name)} ×${m.n} <span style="color:${m.qcolor}">(${esc(m.qname)})</span></span></div>`).join("");
   const eggs = L.eggs.map(e => `<div class="row small tap" data-lk="${esc(e.key)}">${itemIcon(e.def_id, e.q, { cls: "tiny" })}<span class="grow">${esc(e.name)} (${esc(e.qname)}) - cel: ${esc(e.egg.goal)}</span></div>`).join("") +
     L.hatch.map(h => `<div class="row small"><span class="grow">${esc(h.name)} ${["", "I", "II", "III", "IV", "V", "VI"][h.q]}: +${h.n} → ${h.progress}/${h.target}${h.ready ? ` <b class="pos">gotowe do wyklucia!</b>` : ""}</span></div>`).join("");
+  const schs = (L.schs || []).map(x => `<div class="row small schline">${ic("book", 16)}<span class="grow">${esc(x.text)}</span></div>`).join("");   // Beta 1.13
   return `<div class="loot">
     ${L.coins || L.crystals ? `<div class="row lcur">${L.coins ? `<span class="coins">${ic("coin", 18)}<b>+${L.coins}</b></span>` : ""}${L.crystals ? `<span class="coins">${ic("crystal", 16)}<b>+${L.crystals}</b></span>` : ""}</div>` : ""}
+    ${schs ? `<div class="lsec"><b class="small">SCHEMATY KOWALA</b>${schs}</div>` : ""}
     ${items ? `<div class="lsec"><div class="row"><b class="grow small">WYPOSAŻENIE (${L.items.length})</b>${L.items.length > 3 ? `<button class="ghost small" id="lall">Pokaż wszystko</button>` : ""}</div>${items}</div>` : ""}
     ${mats ? `<div class="lsec"><b class="small">SUROWCE</b>${mats}</div>` : ""}
     ${spec ? `<div class="lsec"><b class="small">SPECJALNE</b>${spec}</div>` : ""}
@@ -1239,12 +1247,18 @@ function smithPanel(k) {
     betaInfo("rpg_craft", "Wytwarzanie i rozkładanie u kowala");
     const ch = () => CRAFT_C.map(([v, l]) => `<button class="chip ${f.ccat === v ? "on" : ""}" data-cc3="${v}">${l}</button>`).join("") +
       `<button class="chip ${f.cready ? "on" : ""}" data-cc3="!">Możesz wytworzyć</button>`;
-    box.innerHTML = `<input id="scq" type="search" placeholder="Szukaj receptury: nazwa albo typ (miecz, hełm…)" value="${esc(f.ctext)}">
+    const sv = call("rpg_schematics");                // Beta 1.13 (F7): schematy - wiedza, nie przedmiot
+    box.innerHTML = `<div class="card schcard"><div class="row"><b class="grow">${ic("book", 16)}Schematy zestawu startowego: ${sv.pool_known}/${sv.pool_n}</b><button class="ghost small" id="schall">Poznane schematy ›</button></div>
+      <div class="bar"><i style="width:${Math.round(100 * sv.pool_known / Math.max(1, sv.pool_n))}%"></i></div>
+      <div class="small">${sv.pool.map(x => `<span class="ltag ${x.known ? "pos" : ""}">${x.known ? "✓ " : ""}${esc(x.name)}</span>`).join(" ")}</div>
+      <div class="muted small" style="margin-top:4px">Schemat to wiedza zapisana w profilu, nie przedmiot - poznajesz go treningami, zadaniami i dungeonami (maks. 1 dziennie). Pozwala wytworzyć przedmiot w jakości pospolitej (I), poziom 0, bez zaklęć - bez wcześniejszego zdobycia egzemplarza.</div></div>
+    <input id="scq" type="search" placeholder="Szukaj receptury: nazwa albo typ (miecz, hełm…)" value="${esc(f.ctext)}">
     <div class="chips" id="scc">${ch()}</div>
     <div class="list vlist" id="scl"></div>
-    <div class="muted small" style="padding:6px">Receptura odblokowuje się, gdy zdobędziesz dany przedmiot choć raz (w dowolnej jakości) - sprzedaż ani rozłożenie jej nie zamyka. Wytworzony przedmiot ma zawsze jakość I, poziom 0 i nie ma zaklęć - rozwijasz go potem u kowala jak każdy inny. Koszt: surowce jakości I z receptury (archiwalne odpowiedniki też się liczą) i monety. Bez XP.</div>`;
+    <div class="muted small" style="padding:6px">Recepturę odblokowuje poznany schemat albo zdobycie przedmiotu choć raz (w dowolnej jakości) - sprzedaż ani rozłożenie jej nie zamyka. Wytworzony przedmiot ma zawsze jakość I, poziom 0 i nie ma zaklęć - rozwijasz go potem u kowala jak każdy inny. Koszt: surowce jakości I z receptury (archiwalne odpowiedniki też się liczą) i monety. Bez XP.</div>`;
+    $("#schall").onclick = () => schematicsSheet(sv);
     const L = vlist($("#scl"), { cols: 1, rowH: 66, cell: craftRow, icons: e => e.def_id,
-      empty: `<div class="item muted">Brak odblokowanych receptur dla tych filtrów. Zdobądź przedmiot w dungeonie, skrzyni albo u handlarza - jego receptura pojawi się tutaj.</div>` });
+      empty: `<div class="item muted">Brak odblokowanych receptur dla tych filtrów. Nie znasz jeszcze schematu - wykonuj treningi, zadania i dungeony, aby zdobywać wiedzę.</div>` });
     const load = reset => L.set(vPy("craft", { text: f.ctext, cat: f.ccat, f: f.cready ? "ready" : "" }), reset);
     load(false);
     let t = 0;
@@ -1357,6 +1371,26 @@ function matTargetSheet(def, tq, k = 1) {
 /* ---------------- v3.0 Beta 1.9 (P2): WYTWARZANIE I ROZKŁADANIE (specyfikacja wybranych funkcji, rozdz. 5, 10) ----------------
    Koszt, zwrot i wszystkie warunki liczy rdzeń (fitrpg_rpg_craft.py); tu podgląd → potwierdzenie → zapis → animacja kuźni.
    Nieudany zapis wycofuje czynność (smithRun → rpg_smith_rollback). */
+/* Beta 1.13 (F7): lista schematów - znane / nieznane / możliwe do wytworzenia */
+function schematicsSheet(sv) {
+  let flt = "known";
+  const draw = s => {
+    const rows = sv.rows.filter(r => flt === "known" ? r.known : flt === "unknown" ? !r.known : r.can);
+    $("#schl", s).innerHTML = rows.map(r => `<div class="item ${r.known ? "tap" : "muted"}" data-sd="${esc(r.def_id)}"><div class="nm"><b>${esc(r.name)}</b><span class="small muted">${esc(r.head)}${r.starter ? " · zestaw startowy" : ""}</span></div><span class="small ${r.can ? "pos" : ""}" style="flex:none">${r.can ? "możesz wytworzyć" : r.known ? "znany" : "nieznany"}</span></div>`).join("") ||
+      `<div class="item muted">${flt === "unknown" ? "Znasz już wszystkie schematy." : "Brak schematów dla tego filtra."}</div>`;
+    s.querySelectorAll("[data-sf2]").forEach(b => b.classList.toggle("on", b.dataset.sf2 === flt));
+  };
+  sheet(`<h2>${ic("book", 22)}Poznane schematy</h2>
+    <div class="chips">${[["known", "Znane"], ["unknown", "Nieznane"], ["can", "Możliwe do wytworzenia"]].map(([v, l]) => `<button class="chip" data-sf2="${v}">${l}</button>`).join("")}</div>
+    <div class="list" id="schl" style="max-height:52vh;overflow:auto"></div>
+    <div class="muted small" style="margin-top:6px">Przy przedmiocie bez schematu: „Nie znasz jeszcze schematu. Wykonuj treningi, zadania i dungeony, aby zdobywać wiedzę.” Schematów nie ma w ekwipunku - nie da się ich sprzedać ani wymienić.</div>
+    <div class="btns"><button class="primary" id="sch0">Zamknij</button></div>`, s => {
+    draw(s);
+    s.querySelectorAll("[data-sf2]").forEach(b => (b.onclick = () => { flt = b.dataset.sf2; draw(s); }));
+    $("#schl", s).onclick = e => { const it = e.target.closest("[data-sd]"); if (it && !it.classList.contains("muted")) { closeSheet(); craftSheet(it.dataset.sd); } };
+    $("#sch0", s).onclick = closeSheet;
+  });
+}
 function craftSheet(def) {
   const x = call("rpg_craft_plan", def);
   if (!x.ok) return toast(x.why || x.error, 4000);
@@ -1366,6 +1400,7 @@ function craftSheet(def) {
       <div class="small"><b style="color:${x.out.qcolor}">${x.out.qsym} · ${esc(x.out.qname)}</b> · poziom 0 · bez zaklęć</div><div class="muted small">${esc(x.head)}</div></div></div>
     <div class="card"><b>${ic("hammer", 16)}Wytwarzanie</b><div class="small muted" style="margin:6px 0 2px">Składniki (masz / potrzeba)</div>${smithLines(x.lines, x.coins, x.coins_have, x.coins_ok)}</div>
     ${x.rows.length ? `<details class="card"><summary class="small"><b>Statystyki wytworzonego przedmiotu</b></summary>${x.rows.map(l => `<div class="small ${l.t === "base" ? "" : l.neg ? "neg" : "pos"}">${esc(l.text)}</div>`).join("")}</details>` : ""}
+    ${x.dup ? `<div class="small gold">${ic("info", 14)} Masz już ${x.dup} ${x.dup === 1 ? "taki przedmiot" : "takie przedmioty"} - wytworzysz kolejny egzemplarz (np. do innego buildu).</div>` : ""}
     <div class="muted small">Wytwarzanie zużywa surowce i monety i blokuje cofnięcie wpisów, z których pochodzą. Nie daje XP.</div>
     ${!x.can ? `<div class="small neg" style="margin-top:6px">${esc(x.why)}</div>` : ""}
     <div class="btns"><button id="c0">Zamknij</button><button class="primary" id="c1" ${x.can ? "" : "disabled"}>${ic("hammer", 15)}Wytwórz</button></div>`, s => {
@@ -2136,6 +2171,226 @@ function treeReset() {
   });
 }
 
+/* ---------------- v3.0 Beta 1.13: WŁASNE DUNGEONY (specyfikacja naprawcza, rozdz. E; ekrany z Bety 1.11) ----------------
+   Walidacja, zapis, ocena poziomu dla profilu i import liczy Python (fitrpg_rpg_dungeons.py, rpg_cdg_*). Tu: lista
+   (wirtualizowana - szablonów może być bardzo dużo), podgląd, kreator, udostępnianie kodem QR / plikiem i import.
+   Przejście to ten sam ekran co we wbudowanych dungeonach (renderRun) - z kopią etapów i poziomem ustalonym na starcie. */
+const dgSrcSeg = () => `<div class="seg seg3" id="dgsrc">${[["builtin", "Wbudowane"], ["own", "Moje"], ["imp", "Zaimportowane"]]
+  .map(([k, l]) => `<button data-ds="${k}" class="${(S.dgsrc || "builtin") === k ? "on" : ""}">${l}</button>`).join("")}</div>`;
+const CDG_SORT = [["new", "Ostatnio zmienione"], ["name", "Nazwa"], ["min", "Czas"], ["n", "Liczba etapów"]];
+const cdgRow = (x, i, pos) => `<div class="item tap vrow${i % 2 ? " odd" : ""}" data-cd="${esc(x.id)}" style="${pos}">
+    <div class="nm"><b${x.color ? ` style="color:${x.color}"` : ""}>${esc(x.name)}</b><span class="muted small blk">${esc(x.cat)} · ${x.n} ${plW(x.n, "etap", "etapy", "etapów")}${x.broken ? ` · <span class="neg">wymaga aktualizacji</span>` : x.fix && x.fix.length ? ` · <span class="neg">do poprawy (zasady 1.13)</span>` : ` · ~${x.min} min`}${x.tname ? ` · <b style="color:${x.color}">${esc(x.tname)}</b> <span class="muted">${x.score}/100</span>` : ""}${x.reeval ? ` · <span class="gold">nowa ocena</span>` : ""}${x.rec ? ` · rekord ${esc(x.rec)}` : ""}</span></div>
+    ${x.used ? `<span class="green small" style="flex:none">${ic("check", 14)} dziś</span>` : `<span class="muted">›</span>`}</div>`;
+function renderCdgList() {
+  const info = call("rpg_cdg_info"), src = S.dgsrc, q = RPG.cdq = RPG.cdq || { text: "", cat: "", sort: "new" };
+  RPG.cdgCats = info.cats;
+  main().innerHTML = rpgNav() + dgSrcSeg() + `<div class="card">
+      <div class="row"><b class="grow">${src === "own" ? "MOJE DUNGEONY" : "ZAIMPORTOWANE DUNGEONY"}</b><span class="muted small">zapisane: ${info.total} / ${info.max}</span></div>
+      <div class="small ${info.reward && info.full < info.cap ? "pos" : "muted"}" style="margin-top:4px">${info.reward && info.full < info.cap ? "Dziś czeka pełna nagroda za własny dungeon (premia za ukończenie i łup) - za pierwszy ukończony dziś z własnych." : info.reward ? `Dzienny limit pełnych nagród za dungeony (${info.cap}) wykorzystany - dziś tylko XP za ćwiczenia.` : "Dzisiejszą pełną nagrodę za własny dungeon już odebrano - kolejne dziś dają zwykłe XP za ćwiczenia."}</div>
+      <div class="muted small">Nowe albo zmienione dziś: ${info.edits}/${info.edits_max}</div>
+      <div class="btns">${src === "own" ? `<button class="primary" id="cdnew">${ic("plus", 16)}Nowy dungeon</button>` : ""}<button id="cdimp">${ic("qr", 16)}Importuj</button></div></div>
+    <div class="card"><input id="cdq" type="search" placeholder="Szukaj: nazwa, opis albo ćwiczenie…" value="${esc(q.text)}">
+      <div class="row" style="margin-top:8px"><select id="cdcat">${opts(info.cats, q.cat, "Kategoria: wszystkie")}</select>
+        <select id="cdsort" aria-label="Sortowanie">${CDG_SORT.map(([k, l]) => `<option value="${k}" ${q.sort === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+      <div class="muted small" id="cdcnt" style="margin-top:6px"></div></div>
+    <div class="list vlist" id="cdlist"></div>
+    <div class="muted small" style="padding:8px 4px">Ranga (Brąz-Elita) każdego dungeonu jest obliczana dla Ciebie - z Twoich rekordów z ostatnich 180 dni, nie z XP - i zmienia się razem z Twoimi możliwościami. Platyna i Elita wymagają długiego, zróżnicowanego dungeonu (min. 35 / 50 min, kilka partii mięśni). Autor nie ustala rangi ani nagród.</div>`;
+  RPG.cdL = vlist($("#cdlist"), { cols: 1, rowH: 66, cell: cdgRow,
+    empty: `<div class="item muted">${q.text || q.cat ? "Brak dungeonów dla tych filtrów." : src === "own" ? "Nie masz jeszcze własnych dungeonów - dotknij „Nowy dungeon”." : "Brak zaimportowanych dungeonów - zaimportuj kod QR albo plik od znajomego."}</div>` });
+  const reload = reset => { RPG.cdL.set(RPG.cdSrc = vPy("cdg", { src, cat: q.cat, text: q.text, sort: q.sort }, 30), reset); $("#cdcnt").textContent = `Dungeonów: ${RPG.cdSrc.total}`; };
+  reload(false);
+  let tm = 0;
+  $("#cdq").oninput = e => { q.text = e.target.value; clearTimeout(tm); tm = setTimeout(() => reload(true), 150); };
+  $("#cdcat").onchange = e => { q.cat = e.target.value; reload(true); };
+  $("#cdsort").onchange = e => { q.sort = e.target.value; reload(true); };
+  main().onclick = e => {
+    const ds = e.target.closest("[data-ds]"); if (ds) { S.dgsrc = ds.dataset.ds; return render(); }
+    if (e.target.closest("#cdnew")) return cdgEdit(null);
+    if (e.target.closest("#cdimp")) return cdgImportSheet();
+    const it = e.target.closest("[data-cd]"); if (it) { S.cdg = it.dataset.cd; render(); window.scrollTo(0, 0); }
+  };
+  betaInfo("rpg_cdg", "Własne dungeony");
+}
+function cdgPreview() {
+  const p = call("rpg_cdg_get", S.cdg);
+  if (!p.ok) { S.cdg = null; toast(p.error, 3500); return renderCdgList(); }
+  const bad = p.broken.length > 0;
+  main().innerHTML = rpgNav() + `<button class="ghost back" id="cdback">‹ ${p.src === "imp" ? "Zaimportowane" : "Moje dungeony"}</button>
+  <div class="card"><h2${p.color ? ` style="color:${p.color}"` : ""}>${esc(p.name)}</h2>
+    ${p.desc ? `<div class="small">${esc(p.desc)}</div>` : ""}
+    <div class="small muted">${esc(p.cat)} · własny dungeon${p.src === "imp" ? " · zaimportowany" : ""}${p.owner ? ` · autor: ${esc(p.owner)}` : ""}</div>
+    ${bad ? `<div class="small lockwhy neg" style="margin-top:8px">${ic("info", 14)}Szablon wymaga aktualizacji - etap ${p.broken.join(", ")}: tego ćwiczenia nie ma w bazie tej wersji aplikacji. Edytuj dungeon i wybierz inne ćwiczenie.</div>`
+      : p.fix && p.fix.length ? `<div class="small lockwhy neg" style="margin-top:8px">${ic("info", 14)}Szablon zapisany wg starszych zasad - trzeba go poprawić (Edytuj): ${esc(p.fix[0])}</div>`
+      : `<div class="cdtier"><b>Ranga dla Ciebie: <span style="color:${p.color}">${esc(p.tname)}</span></b> <span class="muted small">wynik ${p.score}/100${p.prelim ? " · część etapów szacowana" : ""}</span>
+        ${p.reeval ? `<div class="small gold">Dungeon z wcześniejszej bety - oceniony od nowa (1.13). Stara ranga nie obowiązuje.</div>` : ""}
+        <div class="small cdscore">objętość ${p.volume} · intensywność ${p.intensity} · czas ${p.duration}${p.est.length ? ` · szacowane etapy: ${p.est.join(", ")}` : ""}</div>
+        ${p.why.length ? `<div class="small muted">${p.why.map(w => esc(w)).join("<br>")}</div>` : ""}
+        <div class="muted small">Ranga obliczona z Twoich rekordów z ostatnich 180 dni (nie z XP).${p.prelim ? " Ćwiczenia bez Twoich wyników liczone ostrożnie - jakby były łatwiejsze." : ""} Przy kolejnym podejściu może być inna, jeśli zmienią się Twoje możliwości.</div></div>`}</div>
+  <div class="list">${p.stages.map((s, i) => `<div class="item ${s.bad ? "" : "tap"}"${s.bad ? "" : ` data-sx="${s.ex}"`}><span class="muted" style="flex:none;width:22px">${i + 1}.</span><div class="nm">${esc(s.name)}${s.bad ? `<span class="neg small">usunięte z bazy ćwiczeń</span>` : `<span class="muted small exinfo">${ic("info", 13)} dotknij, aby zobaczyć opis</span>`}</div><b style="flex:none">${esc(s.text)}</b></div>`).join("")}</div>
+  ${bad || (p.fix && p.fix.length) ? "" : `<div class="card" style="margin-top:10px">
+    <div class="small" style="margin:2px 0">Maks. XP: ~${p.xp}  (etapy ~${p.base}, premia za ukończenie ×${p.mult.toFixed(2)}${p.xp_k < 1 ? ` × ${p.xp_k.toFixed(2)} - krótki dungeon` : ""})</div>
+    <div class="small" style="margin:2px 0">Szacowany czas (z katalogu ćwiczeń): ~${p.minutes} min · łup przy takim czasie: ${p.loot}%</div>
+    <div class="small" style="margin:2px 0">Rekord czasu: ${esc(p.rec || "brak")} · pokonano: ${p.clears}×</div>
+    <div class="small ${p.reward ? "pos" : "muted"}" style="margin:2px 0">${p.reward ? "Dzisiejsza nagroda za własny dungeon: dostępna" : "Dzisiejszą nagrodę za własny dungeon już odebrano - dziś tylko XP za ćwiczenia"}</div>
+    <div class="muted small" style="margin-top:4px">Zasady: ten dungeon - 1 podejście dziennie; pełna nagroda za 1 własny dungeon dziennie (i razem z wbudowanymi maks. 2). Łup zależy od czasu przejścia (< 10 min 25%, < 20 min 50%, < 35 min 75%). Czas mierzy aplikacja - zaznaczaj etapy na bieżąco. Poddanie się zachowuje XP za ukończone etapy, bez premii.</div></div>
+  <button class="primary wide" id="cdgo" ${p.used ? "disabled" : ""}>${p.used ? "PODEJŚCIE WYKORZYSTANE – RESET O PÓŁNOCY" : "WEJDŹ DO DUNGEONU"}</button>`}
+  <div class="btns"><button id="cded">${ic("pencil", 15)}Edytuj</button><button id="cdcp">Kopiuj</button><button id="cdsh">${ic("share", 15)}Udostępnij</button></div>
+  <div class="btns"><button class="danger" id="cddel">Usuń</button></div>`;
+  main().onclick = e => {
+    if (e.target.closest("#cdback")) { S.cdg = null; render(); return; }
+    const it = e.target.closest("[data-sx]"); if (it) return exInfoSheet(+it.dataset.sx);
+    if (e.target.closest("#cded")) return cdgEdit(p);
+    if (e.target.closest("#cdcp")) {
+      const r = call("rpg_cdg_copy", p.id); if (!r.ok) return toast(r.error, 3500);
+      toast("Utworzono kopię w „Moje”."); S.dgsrc = "own"; S.cdg = r.id; render(); return window.scrollTo(0, 0);
+    }
+    if (e.target.closest("#cdsh")) return cdgShare(p.id);
+    if (e.target.closest("#cddel")) return confirmSheet("Usunąć dungeon?", `„${p.name}” zniknie z listy (po połączeniu danych także z drugiego telefonu). Historia treningów i zdobyte nagrody zostają bez zmian.`, "Usuń", () => {
+      const r = call("rpg_cdg_delete", p.id); if (!r.ok) return toast(r.error, 3500);
+      S.cdg = null; toast("Dungeon usunięty."); render();
+    });
+    if (e.target.closest("#cdgo") && !p.used) confirmSheet("Wejść do dungeonu?", `${p.name}\n\nRanga dla Ciebie: ${p.tname} (${p.score}/100) - zostaje taka do końca tej wyprawy.\nPodejście liczy się od startu (1 dziennie na ten dungeon). Czas mierzy aplikacja.${p.reward ? "" : "\n\nDzisiejszą pełną nagrodę za własny dungeon już odebrano - tym razem tylko XP za ćwiczenia."}`, "Wchodzę!", () => {
+      const r = call("rpg_cdg_start", p.id, devId());
+      if (!r.ok) { if (r.active) { setRun(runFromServer(r.active)); S.cdg = null; render(); } return toast(r.error, 5000); }
+      const R = runFromServer(r); R.cdg = r.tid; setRun(R);
+      refreshHeader(); render(); window.scrollTo(0, 0);
+    }, false);
+  };
+}
+/* kreator: szkic w S.cdgEdit (zostaje przy przełączaniu zakładek); walidacja i ocena na bieżąco z Pythona */
+function cdgEdit(p) {
+  S.cdgEdit = p ? { id: p.id, n: p.name, d: p.desc || "", c: p.cat, s: p.s.map(x => x.slice()), dirty: false }
+                : { id: "", n: "", d: "", c: "Mieszany", s: [], dirty: false };
+  render(); window.scrollTo(0, 0);
+}
+const cdgStageRow = (s, i, v, n) => `<div class="cdstage" data-i="${i}">
+    <div class="row"><span class="muted" style="flex:none;width:20px">${i + 1}.</span><b class="grow exname" data-sx="${v.ex || ""}">${esc(v.name || "")} ${v.ex ? ic("info", 13) : ""}</b>
+      <button class="ghost icbtn" data-mv="-1" aria-label="Etap wyżej" ${i ? "" : "disabled"}>${ic("chevU", 16)}</button>
+      <button class="ghost icbtn" data-mv="1" aria-label="Etap niżej" ${i < n - 1 ? "" : "disabled"}>${ic("chevD", 16)}</button>
+      <button class="ghost icbtn" data-rm="1" aria-label="Usuń etap">${ic("close", 16)}</button></div>
+    <div class="row cdctl">${v.fixed ? `<span class="muted small">1 seria</span>` : `<span class="small">Serie</span><button class="ghost icbtn" data-st="-1" aria-label="Mniej serii">${ic("minus", 14)}</button><b class="cdsets">${s[1]}</b><button class="ghost icbtn" data-st="1" aria-label="Więcej serii">${ic("plus", 14)}</button>`}
+      <span class="grow"></span>${v.fixed ? "" : `<span class="small">×</span>`}<input class="cdamt" data-am="${i}" inputmode="decimal" value="${esc(String(s[2]))}" aria-label="Ilość"><span class="small cdunit">${esc(v.unit || "")}</span></div>
+    <div class="small ${v.error ? "neg" : "muted"} cdtxt">${esc(v.error || ((v.text || "") + ((v.needs || []).includes("kg") ? " · ciężar wpiszesz w trakcie" : "") + (v.req_t ? " · czas wpiszesz w trakcie" : "")))}</div></div>`;
+function cdgEditor() {
+  const E = S.cdgEdit, cats = RPG.cdgCats || (RPG.cdgCats = call("rpg_cdg_info").cats);
+  main().innerHTML = rpgNav() + `<button class="ghost back" id="cdeback">‹ Anuluj</button>
+    <div class="card"><h3>${E.id ? "EDYCJA DUNGEONU" : "NOWY DUNGEON"}</h3>
+      <label class="small" for="cdn">Nazwa (maks. 40 znaków)</label><input id="cdn" maxlength="40" value="${esc(E.n)}" autocomplete="off">
+      <label class="small" for="cdd" style="display:block;margin-top:8px">Krótki opis (opcjonalnie, maks. 160 znaków)</label><textarea id="cdd" maxlength="160" rows="2">${esc(E.d)}</textarea>
+      <label class="small" for="cdc" style="display:block;margin-top:8px">Kategoria</label><select id="cdc">${cats.map(c => `<option ${c === E.c ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></div>
+    <div class="card"><h3 id="cdsth"></h3><div id="cdst"></div>
+      <div class="btns"><button id="cdadd">${ic("plus", 15)}Dodaj etap</button></div>
+      <div class="muted small">2-8 etapów z bazy ćwiczeń (każdy to realna praca), najwyżej 2 z tym samym ćwiczeniem, 1-5 serii (cardio i dystans - 1 odcinek). Czas dungeonu liczy aplikacja z ćwiczeń - nie ma wpływu na rangę inaczej niż przez bramki czasu. Ciężar i czas biegu wpisujesz w trakcie przejścia. Maks. 3 nowe albo zmienione dungeony dziennie.</div></div>
+    <div class="card" id="cdpv"></div>
+    <div class="btns"><button id="cdx">Anuluj</button><button class="primary" id="cdok">${ic("check", 15)}Zapisz</button></div>`;
+  cdgEdRefresh(true);
+  let tm = 0;
+  const later = () => { clearTimeout(tm); tm = setTimeout(() => cdgEdRefresh(false), 250); };
+  $("#cdn").oninput = e => { E.n = e.target.value; E.dirty = true; later(); };
+  $("#cdd").oninput = e => { E.d = e.target.value; E.dirty = true; };
+  $("#cdc").onchange = e => { E.c = e.target.value; E.dirty = true; };
+  $("#cdst").oninput = e => { const a = e.target.closest("[data-am]"); if (!a) return; E.s[+a.dataset.am][2] = a.value.replace(",", "."); E.dirty = true; later(); };
+  $("#cdst").onchange = e => { if (e.target.closest("[data-am]")) cdgEdRefresh(true); };
+  main().onclick = e => {
+    if (e.target.closest("#cdeback") || e.target.closest("#cdx")) return cdgEdClose();
+    if (e.target.closest("#cdadd")) return cdgExPick();
+    if (e.target.closest("#cdok")) return cdgEdSave();
+    const x = e.target.closest("[data-sx]"); if (x && x.dataset.sx) return exInfoSheet(+x.dataset.sx);
+    const row = e.target.closest("[data-i]"); if (!row) return;
+    const i = +row.dataset.i, mv = e.target.closest("[data-mv]"), rm = e.target.closest("[data-rm]"), st = e.target.closest("[data-st]");
+    if (mv && !mv.disabled) { const j = i + +mv.dataset.mv; [E.s[i], E.s[j]] = [E.s[j], E.s[i]]; }
+    else if (rm) E.s.splice(i, 1);
+    else if (st) E.s[i][1] = Math.max(1, Math.min(5, +E.s[i][1] + +st.dataset.st));
+    else return;
+    E.dirty = true; FX.play("tap"); cdgEdRefresh(true);
+  };
+}
+function cdgEdRefresh(stages) {
+  const E = S.cdgEdit; if (!E || !$("#cdst")) return;
+  const pv = call("rpg_cdg_preview", JSON.stringify({ n: E.n, d: E.d, c: E.c, s: E.s }));
+  if (stages) $("#cdst").innerHTML = E.s.length ? E.s.map((s, i) => cdgStageRow(s, i, pv.stages[i] || {}, E.s.length)).join("") : `<div class="muted small" style="padding:6px 0">Brak etapów - dotknij „Dodaj etap”.</div>`;
+  $("#cdsth").textContent = `ETAPY (${E.s.length} / 8)`;
+  $("#cdadd").disabled = E.s.length >= 8;
+  $("#cdpv").innerHTML = pv.tname
+    ? `<b>Ranga dla Ciebie: <span style="color:${pv.color}">${esc(pv.tname)}</span></b> <span class="muted small">wynik ${pv.score}/100${pv.prelim ? " · część etapów szacowana" : ""}</span>
+       <div class="small">~${pv.minutes} min · maks. ~${pv.xp} XP · łup ${pv.loot}%</div>${pv.why.length ? `<div class="small muted">${pv.why.map(w => esc(w)).join("<br>")}</div>` : ""}<div class="muted small">Obliczona z Twoich rekordów - nie wybiera jej autor. U innej osoby ten sam dungeon może mieć inną rangę.</div>`
+    : `<b>Jeszcze nie można zapisać</b>${pv.errors.map(x => `<div class="small neg">${esc(x)}</div>`).join("")}${pv.minutes ? `<div class="muted small">Szacowany czas: ~${pv.minutes} min</div>` : ""}`;
+  $("#cdok").disabled = !pv.tname;
+}
+function cdgEdClose() {
+  const E = S.cdgEdit;
+  const go = () => { S.cdgEdit = null; render(); window.scrollTo(0, 0); };
+  if (E && E.dirty) return confirmSheet("Porzucić zmiany?", "Niezapisane zmiany w dungeonie przepadną.", "Porzuć", () => go());
+  go();
+}
+function cdgEdSave() {
+  const E = S.cdgEdit;
+  const r = call("rpg_cdg_save", JSON.stringify({ n: E.n, d: E.d, c: E.c, s: E.s }), E.id || "");
+  if (!r.ok) return toast(r.error, 4000);
+  FX.play("save"); toast(E.id ? "Zapisano zmiany." : "Dungeon zapisany w „Moje”.");
+  if (!E.id) S.dgsrc = "own";
+  S.cdgEdit = null; S.cdg = r.id; render(); window.scrollTo(0, 0);
+}
+function cdgExPick() {
+  let text = "";
+  sheet(`<h2>${ic("plus", 22)}Wybierz ćwiczenie</h2>
+    <input id="cxq" type="search" placeholder="Szukaj ćwiczenia (też: dips, bench, plank)…" autocomplete="off">
+    <div class="list" id="cxl" style="max-height:52vh;overflow:auto"></div>
+    <div class="btns"><button id="cx0">Zamknij</button></div>`, s => {
+    const fill = () => {
+      const r = call("rpg_cdg_ex", text, 0);
+      $("#cxl", s).innerHTML = r.rows.map(x => `<div class="item tap" data-ce="${x.id}"><div class="nm"><b>${esc(x.name)}</b><span class="muted small blk">${esc(x.group)} · ${x.fixed ? "" : `${x.default[1]} × `}${esc(String(x.default[2]))} ${esc(x.unit)}</span></div><span class="muted">›</span></div>`).join("")
+        + (r.total > r.rows.length ? `<div class="muted small" style="padding:8px">Pokazano ${r.rows.length} z ${r.total} - zawęź wyszukiwanie.</div>` : "")
+        || `<div class="item muted">Brak ćwiczeń dla tego wyszukiwania.</div>`;
+    };
+    fill();
+    let tm = 0;
+    $("#cxq", s).oninput = e => { text = e.target.value; clearTimeout(tm); tm = setTimeout(fill, 150); };
+    $("#cx0", s).onclick = closeSheet;
+    $("#cxl", s).onclick = e => {
+      const it = e.target.closest("[data-ce]"); if (!it) return;
+      const r = call("rpg_cdg_stage_new", +it.dataset.ce); if (!r.ok) return toast(r.error, 3000);
+      S.cdgEdit.s.push(r.s); S.cdgEdit.dirty = true; closeSheet(); FX.play("tap"); cdgEdRefresh(true);
+    };
+  });
+}
+function cdgShare(tid) {
+  const r = call("rpg_cdg_export", tid);
+  if (!r.ok) return toast(r.error, 3500);
+  sheet(`<h2>${ic("share", 22)}Udostępnij dungeon</h2>
+    <div class="small">Na drugim telefonie: RPG → Dungeony → Zaimportowane → Importuj → Skanuj kod. Kod zawiera tylko definicję dungeonu (nazwę, opis, kategorię i etapy) - bez Twojej historii, XP, poziomu, ekwipunku i danych profilu.</div>
+    <div class="qrbox"><canvas id="cdqr" width="592" height="592"></canvas></div>
+    <div class="btns"><button id="cdf">${ic("file", 15)}Zapisz plik</button><button class="primary" id="cdz">Gotowe</button></div>`, s => {
+    drawQR($("#cdqr", s), r.rows, 2);
+    $("#cdf", s).onclick = async () => { const how = await saveFile(r.fname, r.file); if (how === "download") toast("Plik zapisany w Pobranych.", 3000); };
+    $("#cdz", s).onclick = closeSheet;
+  });
+}
+function cdgImportSheet() {
+  sheet(`<h2>${ic("qr", 22)}Importuj dungeon</h2>
+    <div class="small">Zeskanuj kod QR z ekranu drugiego telefonu (Udostępnij) albo wczytaj plik dungeonu (.json). Import przenosi tylko etapy - poziom i nagrody liczy zawsze ten telefon.</div>
+    <div class="btns">${canCamera() ? `<button class="primary" id="ci1">${ic("camera", 16)}Skanuj kod</button>` : ""}<button id="ci2">${ic("file", 16)}Wczytaj plik</button></div>
+    <details class="small"><summary>Wklej kod tekstowy</summary><textarea id="ci3t" rows="3" placeholder="FDG1.…"></textarea><div class="btns"><button id="ci3">Importuj kod</button></div></details>
+    <div class="btns"><button id="ci0">Zamknij</button></div>`, s => {
+    $("#ci0", s).onclick = closeSheet;
+    if ($("#ci1", s)) $("#ci1", s).onclick = () => openScanner("Skanuj kod dungeonu", "Skieruj aparat na kod QR własnego dungeonu na ekranie drugiego telefonu.", t => {
+      if (!String(t).startsWith("FDG1.")) return false;
+      closeSheet(); cdgImportText(t); return true;
+    });
+    $("#ci2", s).onclick = async () => { const fs = await pickFiles(false); if (fs && fs[0]) cdgImportText(fs[0].text); };
+    $("#ci3", s).onclick = () => cdgImportText($("#ci3t", s).value);
+  });
+}
+function cdgImportText(text) {
+  const r = call("rpg_cdg_import", String(text || ""));
+  if (!r.ok) return infoSheet("Import dungeonu", r.error);
+  closeSheet(); FX.play("save");
+  if (!r.dup) S.dgsrc = "imp";
+  S.cdg = r.id; S.cdgEdit = null; S.dg = null; S.tab = "rpg"; S.rsub = "dungeons";
+  render(); window.scrollTo(0, 0);
+  toast(r.dup ? `Masz już ten dungeon: „${r.name}”.` : `Zaimportowano: „${r.name}”${r.renamed ? " (jako nowa kopia)" : ""}.`, 3500);
+}
+
 /* ---------------- POJEDYNKI (v3.0 Beta 1.5, rozdz. 4.6-4.8, 19) ----------------
    Walkę liczy rdzeń (fitrpg_rpg_duel.py) - oba telefony tym samym ziarnem i tymi samymi akcjami, więc wynik jest
    identyczny. Połączenie: (1) Wi-Fi - WebRTC bez serwera (iceServers: []), zestawiane kodami QR (oferta → odpowiedź),
@@ -2210,7 +2465,7 @@ function duelScan(title, hint, want) {
 function duelErr(msg) { closeSheet(); duelClose(); infoSheet("Pojedynek", msg); }
 function duelCard(c, warn = "", note = "") {
   return `<div class="card duelme">${c.character ? `<div class="dme">${charSvg(c.character)}${c.pet ? petSvg(c.pet.art, "dpet", c.pet.name) : ""}</div>` : ""}
-    <div class="grow"><b${c.unrel ? ' class="neg"' : ""}>${esc(c.name)}</b>${c.unrel ? ` <span class="small susTag">nierzetelny</span>` : ""}<div class="small">Moc bojowa <b class="cyan">${c.cp}</b> · HP ${c.hp}</div>
+    <div class="grow"><b${c.unrel ? ' class="neg"' : ""}>${esc(c.name)}</b>${c.unrel ? ` <span class="small susTag">do weryfikacji</span>` : ""}<div class="small">Moc bojowa <b class="cyan">${c.cp}</b> · HP ${c.hp}</div>
     <div class="muted small">${c.pet ? `Pet: ${esc(c.pet.name)} (${esc(c.pet.spname)}, poz. ${c.pet.lvl})` : "Bez peta"}</div>
     <div class="muted small">${esc(c.gear.slice(0, 5).join(", ") || "bez wyposażenia")}${c.gear.length > 5 ? "…" : ""}</div></div></div>
     ${warn ? `<div class="small ${c.unrel ? "susbox" : "lockwhy"}">${ic("info", 14)}${esc(warn)}</div>` : ""}${note ? `<div class="muted small">${note}</div>` : ""}`;
@@ -2392,7 +2647,7 @@ function duelArena() {
   const st = DU.st, me = DU.side, op = 1 - me, c = DU.cards, M = duelMeta();
   const all = DACT.filter(a => a !== "pet" || c[me].pet);
   if (!$("#dfield")) {
-    const side = (i, cls) => `<div class="dside ${cls}" id="ds${i}"><div class="dname${c[i].unrel ? " neg" : ""}" ${c[i].unrel ? 'title="Nierzetelne wpisy treningowe"' : ""}>${esc(c[i].name)}</div>
+    const side = (i, cls) => `<div class="dside ${cls}" id="ds${i}"><div class="dname${c[i].unrel ? " neg" : ""}" ${c[i].unrel ? 'title="Profil zawiera wpisy wymagające weryfikacji"' : ""}>${esc(c[i].name)}</div>
       <div class="hpbar"><b id="hg${i}"></b><i id="hp${i}"></i></div>
       <div class="small center dhpt"><span id="hpt${i}"></span><span class="dlast" id="dl${i}"></span></div>
       <div class="small center dfoc" id="dfo${i}"></div>
