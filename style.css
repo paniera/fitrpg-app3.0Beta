@@ -734,3 +734,16 @@ html.apause *, html.apause *::before, html.apause *::after { animation-play-stat
 .tmhead b { letter-spacing: .02em; color: var(--gold); }
 .cms .blk { display: block; }
 .pbar.thin.dround { margin: 2px 0 8px; }
+/* ---------------- v3.0 Beta 1.11 (P3): własne dungeony - przełącznik źródła, kreator, ocena poziomu ---------------- */
+.seg.seg3 button { padding: 8px 4px; font-size: 13px; }
+.cdtier { margin-top: 10px; padding: 8px 10px; border-radius: 12px; background: #151923; border: 1px solid var(--line); }
+.cdstage { padding: 8px 0; border-bottom: 1px solid #20242f; }
+.cdstage:last-child { border-bottom: 0; }
+.cdstage .row { gap: 4px; align-items: center; }
+.cdstage .icbtn { padding: 4px; min-width: 30px; }
+.cdstage .icbtn:disabled { opacity: .3; }
+.cdctl { margin: 4px 0 2px 24px; }
+.cdctl .cdsets { min-width: 18px; text-align: center; }
+.cdamt { width: 76px; flex: none; text-align: right; padding: 6px 8px; }
+.cdunit { min-width: 30px; }
+#cdd { width: 100%; box-sizing: border-box; resize: vertical; }

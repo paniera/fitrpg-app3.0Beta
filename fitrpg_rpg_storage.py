@@ -81,7 +81,8 @@ def ensure(data, now=None):
                  ("merchant", {"lastDate": ""}), ("conflicts", []), ("pet", {"id": None, "at": ""}),
                  ("wish", {"ids": [], "at": ""}), ("target", {"iid": None, "at": ""}),
                  ("itemMeta", {}), ("builds", {}),            # Beta 1.8: ulubione / blokady, buildy
-                 ("transmog", {})):                           # Beta 1.9: wygląd wyposażenia {slot: {"def", "at"}}
+                 ("transmog", {}),                            # Beta 1.9: wygląd wyposażenia {slot: {"def", "at"}}
+                 ("customDungeons", {})):                     # Beta 1.11: własne dungeony {id: szablon / tombstone}
         r.setdefault(k, copy.deepcopy(v))
     return r
 
@@ -1062,6 +1063,19 @@ def _merge_builds(lb, rb):
     return out
 
 
+def _merge_cdg(lc, rc):
+    """Łączenie własnych dungeonów (Beta 1.11): per szablon, nowsza zmiana wygrywa; przy tym samym czasie wygrywa
+    usunięcie (tombstone), więc usunięty szablon nie wraca z drugiego telefonu."""
+    out = copy.deepcopy(rc or {})
+    for tid, t in (lc or {}).items():
+        if not isinstance(t, dict):
+            continue
+        o = out.get(tid) if isinstance(out.get(tid), dict) else None
+        if o is None or t.get("at", "") > o.get("at", "") or (t.get("at", "") == o.get("at", "") and t.get("del") and not o.get("del")):
+            out[tid] = copy.deepcopy(t)
+    return out
+
+
 def _ev_pref(e):
     """Kolejność wyboru, gdy oba telefony mają zdarzenie o tym samym id i różnej treści: wcześniejsze, potem treść
     (bez numeru kolejnego - ten jest inny na każdym urządzeniu). Ten sam wynik na obu telefonach."""
@@ -1104,6 +1118,7 @@ def merge(local, remote):
     out["itemMeta"] = _merge_meta(local.get("itemMeta"), out.get("itemMeta"))     # Beta 1.8: per pole
     out["builds"] = _merge_builds(local.get("builds"), out.get("builds"))          # Beta 1.8: per build (z usunięciami)
     out["transmog"] = _merge_builds(local.get("transmog"), out.get("transmog"))    # Beta 1.9: per slot, nowszy wygrywa
+    out["customDungeons"] = _merge_cdg(local.get("customDungeons"), out.get("customDungeons"))     # Beta 1.11: per szablon
     out["flags"] = {**(local.get("flags") or {}), **{k: v for k, v in (out.get("flags") or {}).items() if v}}
     lm, rm = local.get("merchant") or {}, out["merchant"]
     if lm.get("day", "") > rm.get("day", ""):           # Beta 1.6: zapamiętane oferty dnia - nowszy dzień wygrywa

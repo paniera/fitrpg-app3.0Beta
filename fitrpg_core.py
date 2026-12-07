@@ -66,7 +66,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 APP_VERSION = "3.0"
-APP_VERSION_NAME = "3.0 Beta 1.10"   # nazwa wersji w tytule okna, panelu bocznym i w aplikacji na telefon
+APP_VERSION_NAME = "3.0 Beta 1.11"   # nazwa wersji w tytule okna, panelu bocznym i w aplikacji na telefon
 MAX_PROFILES = 3                   # v2.2: limit profili (telefon i komputer) - przygotowanie pod wersję Pro
 NOTES_MAX = 20000                  # v2.2: maks. długość notatnika profilu (znaki)
 GREEN = "#4fd88a"            # kolor komunikatu o wykonanym zadaniu (paleta interfejsu: fitrpg.py)
@@ -3356,10 +3356,13 @@ def convert_history(store, engine, old_version=4):
         extra = {"ts": h.get("ts") or datetime.now().isoformat(timespec="seconds")}
         if h.get("dungeon") and name.startswith("Dungeon:"):
             dg, a = DUNGEON_BY_ID.get(h["dungeon"]), acc.get((h["dungeon"], h["date"]))
-            if not dg or not a or a["old"] <= 0:
+            tier = dg["tier"] if dg else h.get("dg_tier")        # v3.0 Beta 1.11: własny dungeon - poziom z wpisu
+            if tier is None or not a or a["old"] <= 0:
                 dropped += 1
                 continue
-            mult = DG_MULT[dg["tier"]]
+            mult = DG_MULT[int(tier)]
+            if not dg:
+                extra["dg_tier"] = int(tier)
             tb_old = old_b - round(a["old"] * (mult - 1))        # część za rekord czasu (jeśli była)
             new = round(a["new"] * (mult - 1)) + (round(tb_old * a["new"] / a["old"]) if tb_old > max(2, .02 * old_b) else 0)
             extra["dungeon"] = h["dungeon"]
@@ -3529,6 +3532,20 @@ def stage_sets(ex, st, kg=0.0, t=0.0):
 DUNGEONS = build_dungeons()
 DUNGEON_BY_ID = {x["id"]: x for x in DUNGEONS}
 
+
+def dg_of(run):
+    """Definicja dungeonu przejścia: wbudowany (DUNGEON_BY_ID) albo własny - v3.0 Beta 1.11: niezmienna kopia etapów
+    i poziomu zapisana w samym przejściu (run["cdg"], id "cu:..."), więc zmiana albo usunięcie szablonu w trakcie nie
+    psuje podejścia. Wbudowane dungeony działają dokładnie jak dotąd."""
+    return run.get("cdg") or DUNGEON_BY_ID[run["dg"]]
+
+
+def custom_reward_used(data, day):
+    """v3.0 Beta 1.11: premia za ukończenie i łup RPG - 1 własny dungeon dziennie, wspólnie dla wszystkich szablonów
+    (wpis ukończenia własnego dungeonu z tego dnia już jest; cofnięcie go zwalnia limit)."""
+    return any(Engine.is_dungeon_bonus(h) and str(h.get("dungeon", "")).startswith("cu:") and h.get("date") == day
+               for h in data.get("history", []))
+
 # --------------------------------------------------------------------------------------
 #  DUNGEONY - PRZEBIEG (v1.3: przeniesione bez zmian z interfejsu komputera - wspólne dla komputera i telefonu)
 #  Stan przejścia (run) to zwykły słownik JSON, więc telefon może go zapamiętać i wznowić po zamknięciu aplikacji:
@@ -3600,10 +3617,28 @@ def dungeon_start(data, dg_id, now=None):
     return run, None
 
 
+def custom_dungeon_start(data, cdg, now=None):
+    """v3.0 Beta 1.11: wejście do WŁASNEGO dungeonu (cdg - kopia szablonu z poziomem obliczonym na starcie dla tego
+    profilu, fitrpg_rpg_dungeons.run_def). Ten sam szablon - 1 podejście dziennie (jak wbudowane); snapshot poziomu
+    zapisany też w danych podejścia (runs), więc premia nie zależy od stanu przechowywanego w interfejsie."""
+    if not data["profile"].get("configured"):
+        return None, "Najpierw zapisz swój profil (zakładka Postać)."
+    today = date.today().isoformat()
+    runs = data["dungeons"]["runs"].setdefault(cdg["id"], {"last": "", "clears": 0, "attempts": 0})
+    if runs["last"] == today:
+        return None, "Ten dungeon był już dziś rozpoczęty (reset o północy). Możesz wybrać inny własny dungeon."
+    runs["last"] = today
+    runs["attempts"] = runs.get("attempts", 0) + 1
+    runs["snap"] = {k: cdg.get(k) for k in ("tier", "est", "dur", "bal", "pv")}
+    run = dict(dg=cdg["id"], start=time.time() if now is None else float(now), done=0, base=0.0, total=0.0, lines=[],
+               groups={}, day=today, lvl0=level_info(data["total_xp"])[0], cdg=copy.deepcopy(cdg))
+    return run, None
+
+
 def dungeon_stage(engine, run, i, kg=0.0, t=0.0):
     """Ukończenie etapu i: wpis w historii (jak zwykły trening, z oznaczeniem dungeonu i etapu) i aktualizacja run.
     Zwraca wynik Engine.evaluate; przy złych danych rzuca InputError."""
-    dg = DUNGEON_BY_ID[run["dg"]]
+    dg = dg_of(run)
     if i != run["done"] or not 0 <= i < len(dg["stages"]):
         raise InputError("Najpierw ukończ poprzednie etapy.")
     st = dg["stages"][i]
@@ -3642,12 +3677,22 @@ def dungeon_finish(engine, run, cleared, elapsed):
     v2.0: rekord czasu jest tylko zapisywany i pokazywany - bez premii XP (żeby nie opłacało się ćwiczyć byle jak, na
     czas). Wpisy sprzed v2.0 z premią za czas zostają bez zmian (historia nie jest przeliczana)."""
     d = engine.s.data
-    dg = DUNGEON_BY_ID[run["dg"]]
+    dg = dg_of(run)
     day = date.fromisoformat(run["day"])
     lines, bonus = [list(x) for x in run["lines"]], 0
     dd = d["dungeons"]
+    tier, extra = dg["tier"], {}
+    if run.get("cdg"):                                    # v3.0 Beta 1.11: własny dungeon - poziom ze snapshotu startu
+        snap = (dd["runs"].get(dg["id"]) or {}).get("snap") or {}
+        tier = max(0, min(5, int(snap.get("tier", dg["tier"]))))
+        extra = {"dg_tier": tier}
+        if cleared and custom_reward_used(d, run["day"]):
+            lines.append(["Dzisiejszą nagrodę za własny dungeon już odebrano (1 dziennie dla wszystkich własnych dungeonów)"
+                          " - etapy zapisane jako zwykły trening, bez premii za ukończenie i bez łupu RPG.", DG_MUTED])
+            lines.append([f"Czas przejścia: {fmt_time(elapsed)}", DG_TEXT])
+            return lines, 0
     if cleared:
-        mult = DG_MULT[dg["tier"]]
+        mult = DG_MULT[tier]
         cb = int(round(run["base"] * (mult - 1)))
         bonus += cb
         lines.append([f"Ukończenie dungeonu ×{mult:.2f}: +{cb} XP", DG_GOLD])
@@ -3661,7 +3706,7 @@ def dungeon_finish(engine, run, cleared, elapsed):
         dd["runs"][dg["id"]]["clears"] = dd["runs"][dg["id"]].get("clears", 0) + 1
         # wpis ukończenia zawsze (także przy 0 XP) - z danymi do cofnięcia licznika i rekordu czasu
         engine.award_bonus(f"Dungeon: {dg['name']} (ukończenie)", bonus, day, run["groups"],
-                           extra={"dungeon": dg["id"], "dg_time": round(elapsed, 1)},
+                           extra={"dungeon": dg["id"], "dg_time": round(elapsed, 1), **extra},
                            undo_extra={"dungeon": dict(cleared=True, set_record=set_rec, prev_record=prev_rec)})
     else:
         lines.insert(0, [f"Poddano się - zachowano XP za {run['done']}/{len(dg['stages'])} etapów (bez mnożnika).",

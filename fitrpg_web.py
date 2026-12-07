@@ -28,6 +28,7 @@ import fitrpg_rpg_chests as RC
 import fitrpg_rpg_craft as RCR
 import fitrpg_rpg_dev as RD
 import fitrpg_rpg_duel as RV
+import fitrpg_rpg_dungeons as RDN
 import fitrpg_rpg_economy as RE
 import fitrpg_rpg_enchanting as RN
 import fitrpg_rpg_grafika as RG
@@ -962,7 +963,7 @@ def dungeon_stage(run_json, i, vals_json):
     run = json.loads(run_json)
     v = json.loads(vals_json or "{}")
     i = int(i)
-    dg = C.DUNGEON_BY_ID[run["dg"]]
+    dg = C.dg_of(run)                                     # Beta 1.11: także własny dungeon (kopia etapów w przejściu)
     if not 0 <= i < len(dg["stages"]):
         return _j(dict(ok=False, error="Brak takiego etapu."))
     needs = C.dg_stage_needs(C.EX_BY_ID[dg["stages"][i]["ex"]])
@@ -979,7 +980,7 @@ def dungeon_finish(run_json, cleared):
     """Koniec przejścia: premia za ukończenie / rekord czasu (rdzeń), potem odznaki i zadania - jak na komputerze."""
     d = _d()
     run = json.loads(run_json)
-    dg = C.DUNGEON_BY_ID[run["dg"]]
+    dg = C.dg_of(run)
     elapsed = time.time() - float(run["start"])
     lines, bonus = C.dungeon_finish(_en(), run, bool(cleared), elapsed)
     _LAST.update(new=[], disc0=set(), rl=[])
@@ -999,6 +1000,206 @@ def dungeon_finish(run_json, cleared):
                    head=("Dungeon ukończony!" if cleared else "Dungeon przerwany") + f" · {dg['name']}",
                    tier=dg["tier"], tname=C.TIER_NAMES[dg["tier"]], time=C.fmt_time(elapsed), bonus=round(bonus),
                    loot=loot))
+
+
+# --------------------------------------------------------------------------------------
+#  v3.0 Beta 1.11 (P3) - WŁASNE DUNGEONY (specyfikacja wybranych funkcji, rozdz. 13). Logika: fitrpg_rpg_dungeons.py,
+#  przejście: istniejące dungeon_stage / dungeon_finish (kopia etapów i poziomu w samym przejściu - run["cdg"]).
+#  Poziom liczony dla aktualnego profilu - pamięć podręczna w RAM do zmiany danych treningowych (jak szacunki XP).
+# --------------------------------------------------------------------------------------
+_CDG = {"key": None, "ev": {}}
+
+
+def _cdg_ev(t):
+    """Ocena szablonu dla profilu (poziom, XP, czas) - zapamiętana do zmiany danych treningowych."""
+    _dg_cache()
+    if _CDG["key"] != _DG["key"]:
+        _CDG.update(key=_DG["key"], ev={})
+    ev = _CDG["ev"].get(t["h"])
+    if ev is None:
+        ev = _CDG["ev"][t["h"]] = RDN.personal(_d(), _en(), t["s"], _dg_est)
+    return ev
+
+
+def _cdg_stage(s):
+    d, en = _d(), _en()
+    ex = C.EX_BY_ID[int(s[0])]
+    st = RDN.stage_dict(s)
+    needs = C.dg_stage_needs(ex)
+    return dict(ex=ex.id, name=ex.name, text=C.stage_text(st), needs=needs, req_t=ex.mode == "E", sets=st["sets"],
+                amt=st["amt"], unit=RDN.unit(ex), fixed=RDN.fixed_sets(ex),
+                kg=C.fmt(C.dg_guess_kg(d, en, ex)) if "kg" in needs else "")
+
+
+def _cdg_rows():
+    d, today = _d(), date.today().isoformat()
+    runs, recs = d["dungeons"]["runs"], d["dungeons"]["records"]
+    rows = []
+    for tid, t in RDN.active(_rpg()).items():
+        cid, bad = "cu:" + tid, RDN.broken(t)
+        r = recs.get(cid)
+        names = " ".join(C.EX_BY_ID[int(s[0])].name for s in t["s"] if C.EX_BY_ID.get(int(s[0])))
+        rows.append(dict(key=tid, id=tid, name=t["n"], desc=t.get("d", ""), cat=t["c"], src=t.get("src", "own"),
+                         n=len(t["s"]), min=0 if bad else RDN.minutes(t["s"]), broken=bool(bad), at=t.get("at", ""),
+                         rec=C.fmt_time(r["time"]) if r else "", used=(runs.get(cid) or {}).get("last") == today,
+                         clears=(runs.get(cid) or {}).get("clears", 0),
+                         _s=_norm(f"{t['n']} {t.get('d', '')} {t['c']} {names}")))
+    return rows
+
+
+_CDG_SORTS = {"new": lambda e: e["at"], "name": lambda e: e["_s"], "min": lambda e: e["min"], "n": lambda e: e["n"]}
+
+
+def rpg_cdg_list(query_json="", offset=0, limit=30):
+    """Lista własnych dungeonów porcjami (wirtualizacja): filtr {src: own/imp/"", cat, text, sort}. Poziom liczony
+    tylko dla widocznej porcji (reszta - gdy się pojawi na ekranie)."""
+    q = json.loads(query_json or "{}")
+    ws = tuple(_norm(q.get("text")).split())
+    rows = [e for e in _cdg_rows() if (not q.get("src") or e["src"] == q["src"]) and (not q.get("cat") or e["cat"] == q["cat"])
+            and all(w in e["_s"] for w in ws)]
+    sort = q.get("sort") or "new"
+    rows.sort(key=_CDG_SORTS.get(sort, _CDG_SORTS["new"]), reverse=sort == "new")
+    o, n = max(0, int(offset or 0)), max(1, min(200, int(limit or 30)))
+    page = rows[o:o + n]
+    r = _rpg()
+    for e in page:
+        e.pop("_s", None)
+        if not e["broken"]:
+            ev = _cdg_ev(RDN.get(r, e["id"]))
+            e.update(tier=ev["tier"], tname=ev["tname"], color=_tier_color(ev["tier"]), xp=ev["xp"], prelim=ev["prelim"])
+    return _j(dict(total=len(rows), offset=o, rows=page))
+
+
+def rpg_cdg_info():
+    """Nagłówek zakładki: liczba szablonów, limit, czy dzisiejsza nagroda za własny dungeon jest jeszcze dostępna."""
+    a = RDN.active(_rpg())
+    return _j(dict(own=sum(1 for t in a.values() if t.get("src", "own") == "own"), imp=sum(1 for t in a.values() if t.get("src") == "imp"),
+                   total=len(a), max=RB.CDG_MAX, reward=not C.custom_reward_used(_d(), date.today().isoformat()),
+                   cats=RB.CDG_CATS, tiers=C.TIER_NAMES))
+
+
+def rpg_cdg_get(tid):
+    """Podgląd szablonu: etapy, ocena dla aktualnego profilu, rekord i stan dzisiejszego podejścia."""
+    d, r = _d(), _rpg()
+    t = RDN.get(r, tid)
+    if t is None:
+        return _j(dict(ok=False, error="Tego dungeonu już nie ma (usunięty, także na drugim telefonie)."))
+    bad = RDN.broken(t)
+    cid = "cu:" + t["id"]
+    rec = d["dungeons"]["records"].get(cid)
+    run = d["dungeons"]["runs"].get(cid) or {}
+    out = dict(ok=True, id=t["id"], name=t["n"], desc=t.get("d", ""), cat=t["c"], src=t.get("src", "own"), owner=t.get("o", ""),
+               s=t["s"], broken=bad, used=run.get("last") == date.today().isoformat(), clears=run.get("clears", 0),
+               rec=f"{C.fmt_time(rec['time'])} ({rec['date']})" if rec else "",
+               reward=not C.custom_reward_used(d, date.today().isoformat()))
+    if bad:
+        nm = lambda s: C.EX_BY_ID[int(s[0])].name if C.EX_BY_ID.get(int(s[0])) else f"nieznane ćwiczenie nr {s[0]}"   # noqa: E731
+        out["stages"] = [dict(ex=int(s[0]), name=nm(s), text="", needs=[], bad=(k + 1) in bad) for k, s in enumerate(t["s"])]
+        return _j(out)
+    ev = _cdg_ev(t)
+    out.update(stages=[_cdg_stage(s) for s in t["s"]], tier=ev["tier"], tname=ev["tname"], color=_tier_color(ev["tier"]),
+               xp=ev["xp"], base=ev["base"], minutes=ev["minutes"], prelim=ev["prelim"], mult=C.DG_MULT[ev["tier"]])
+    return _j(out)
+
+
+def rpg_cdg_preview(tpl_json):
+    """Kreator: walidacja na bieżąco i ocena dla profilu (bez zapisu)."""
+    raw = json.loads(tpl_json or "{}")
+    t, errs = RDN.clean(raw)
+    out = dict(errors=errs, stages=[])
+    for s in (raw.get("s") if isinstance(raw.get("s"), list) else []):          # każdy wpisany etap osobno (też błędny)
+        try:
+            out["stages"].append(_cdg_stage(RDN.clean_stage(s)))
+        except RDN.TemplateError as e:
+            ex = C.EX_BY_ID.get(int(s[0])) if str(s[0]).isdigit() else None
+            out["stages"].append(dict(ex=ex.id if ex else 0, name=ex.name if ex else "nieznane ćwiczenie", text="",
+                                      needs=[], req_t=False, unit=RDN.unit(ex) if ex else "", fixed=bool(ex and RDN.fixed_sets(ex)),
+                                      error=str(e)))
+    if t and not errs:
+        ev = _cdg_ev(dict(t, h=RDN.content_hash(t["n"], t["d"], t["c"], t["s"])))
+        out.update(tier=ev["tier"], tname=ev["tname"], color=_tier_color(ev["tier"]), xp=ev["xp"], minutes=ev["minutes"],
+                   prelim=ev["prelim"])
+    elif t and t.get("s"):
+        out["minutes"] = RDN.minutes(t["s"])
+    return _j(out)
+
+
+def rpg_cdg_ex(text="", offset=0):
+    """Wybór ćwiczenia do etapu: istniejąca baza ćwiczeń (bez wpisywania własnych id) - porcja wyników wyszukiwania."""
+    ws = C.norm(text or "").split()
+    hits = [ex for ex in C.EXERCISES if all(w in ex.search for w in ws)]
+    o = max(0, int(offset or 0))
+    return _j(dict(total=len(hits), rows=[dict(id=ex.id, name=ex.name, group=(ex.groups or [""])[0], unit=RDN.unit(ex),
+                                               default=RDN.stage_default(ex), fixed=RDN.fixed_sets(ex))
+                                          for ex in hits[o:o + 40]]))
+
+
+def rpg_cdg_stage_new(ex_id):
+    """Nowy etap z domyślną ilością dla trybu ćwiczenia."""
+    ex = C.EX_BY_ID.get(int(ex_id))
+    if ex is None:
+        return _j(dict(ok=False, error="Nie ma takiego ćwiczenia."))
+    return _j(dict(ok=True, s=RDN.stage_default(ex)))
+
+
+def rpg_cdg_save(tpl_json, tid=""):
+    ok, res = RDN.save(_rpg(), json.loads(tpl_json or "{}"), tid or None)
+    if ok:
+        S["store"].save()
+    return _j(dict(ok=ok, id=res if ok else None, error=None if ok else res))
+
+
+def rpg_cdg_delete(tid):
+    ok, res = RDN.delete(_rpg(), tid)
+    if ok:
+        S["store"].save()
+    return _j(dict(ok=ok, error=None if ok else res))
+
+
+def rpg_cdg_copy(tid):
+    ok, res = RDN.duplicate(_rpg(), tid)
+    if ok:
+        S["store"].save()
+    return _j(dict(ok=ok, id=res if ok else None, error=None if ok else res))
+
+
+def rpg_cdg_export(tid):
+    """Udostępnienie: kod QR (tylko definicja szablonu) i treść pliku."""
+    t = RDN.get(_rpg(), tid)
+    if t is None:
+        return _j(dict(ok=False, error="Tego dungeonu już nie ma."))
+    code = RDN.export_qr(t)
+    safe = "".join(ch if ch.isalnum() else "_" for ch in _norm(t["n"]))[:30].strip("_") or "dungeon"
+    return _j(dict(ok=True, code=code, rows=QK.qr_rows(code, "L"), file=RDN.export_file(t), fname=f"fitrpg_dungeon_{safe}.json"))
+
+
+def rpg_cdg_import(text):
+    res = RDN.import_text(_rpg(), text)
+    if res.get("ok") and not res.get("dup"):
+        S["store"].save()
+    if res.get("ok"):
+        t = RDN.get(_rpg(), res["id"])
+        res["name"] = t["n"] if t else ""
+    return _j(res)
+
+
+def rpg_cdg_start(tid):
+    """Wejście do własnego dungeonu: ocena dla profilu w tej chwili = snapshot poziomu dla całego podejścia."""
+    t = RDN.get(_rpg(), tid)
+    if t is None:
+        return _j(dict(ok=False, error="Tego dungeonu już nie ma."))
+    if RDN.broken(t):
+        return _j(dict(ok=False, error="Szablon wymaga aktualizacji - któregoś ćwiczenia nie ma w bazie tej wersji."))
+    _, errs = RDN.clean(t)
+    if errs:
+        return _j(dict(ok=False, error=errs[0]))
+    ev = RDN.personal(_d(), _en(), t["s"], _dg_est)      # świeża ocena na starcie (bez pamięci podręcznej)
+    run, err = C.custom_dungeon_start(_d(), RDN.run_def(t, ev))
+    if err:
+        return _j(dict(ok=False, error=err))
+    S["store"].save()
+    return _j(dict(ok=True, run=run, stages=[_cdg_stage(s) for s in t["s"]], name=t["n"], tier=ev["tier"],
+                   tname=ev["tname"], color=_tier_color(ev["tier"]), tid=t["id"]))
 
 
 # --------------------------------------------------------------------------------------
@@ -1498,7 +1699,10 @@ def rpg_list(kind, query_json="", offset=0, limit=60):
     """Beta 1.7: lista porcjami (wirtualizacja w rpg.js) - filtr {cat, slot, text, f, sort}, wynik {total, offset,
     rows}. Filtrowanie, wyszukiwanie i sortowanie po stronie Pythona na zapamiętanej liście; do JavaScriptu trafia
     tylko widoczny fragment. Beta 1.8: cat "fav" (ulubione) i "equip" (wyposażenie), f = ready / eq / uneq (Kowal),
-    sort = name / q / value_desc / value_asc / n; filtr "keys" - tylko te klucze (podsumowanie zaznaczenia)."""
+    sort = name / q / value_desc / value_asc / n; filtr "keys" - tylko te klucze (podsumowanie zaznaczenia).
+    Beta 1.11: rodzaj "cdg" - własne dungeony (rpg_cdg_list)."""
+    if kind == "cdg":
+        return rpg_cdg_list(query_json, offset, limit)
     q = json.loads(query_json or "{}")
     r = _rpg()
     rows = _list_all(kind)
@@ -2949,6 +3153,10 @@ def _duel_card(snap):
     if f.get("shield") and f["block"] > f.get("block0", 0) + 1e-9:     # Beta 1.10: tarcza w pojedynku
         notes.append(f"tarcza blokuje w pojedynku {int(round(f['block'] * 100))}% ciosów (w statystykach "
                      f"{int(round(f['block0'] * 100))}%), blok zatrzymuje {int(round(f['blockRed'] * 100))}% obrażeń")
+    if f.get("wf", 1.0) > 1.0 + 1e-9:                                   # Beta 1.11: broń dwuręczna / katalizator
+        kind = "broń dwuręczna" if (snap["eq"].get("mainHand") and RI.DEFS[snap["eq"]["mainHand"][0]].get("hands") == 2) else "broń z katalizatorem"
+        notes.append(f"{kind} zadaje w pojedynku +{int(round((f['wf'] - 1) * 100))}% obrażeń (wyrównanie z dwiema "
+                     f"broniami i tarczą)")
     return dict(name=snap["name"], uid=snap.get("uid", ""), cp=int(round(f["cp"])), hp=int(round(f["hp"])),
                 dps=round(f["dps"], 1), duel_dps=round(f["duel_dps"], 1), duel_notes=notes,
                 character=RG.character(snap["cos"], eq), pet=pet,

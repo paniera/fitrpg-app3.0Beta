@@ -81,6 +81,9 @@ def flat(pts, color, out):
 # ------------------------------------------------------------------------------------------------
 #  IKONY BRONI
 # ------------------------------------------------------------------------------------------------
+_BOW = {"luk_dlugi": (28, 9), "luk_krotki": (22, 11), "luk": (25, 12)}     # Beta 1.11: (pół długości, wygięcie) łuku
+
+
 def _weapon(cls, pal, out, T=None, tilt=None):
     """Broń budowana pionowo (ostrze / głowica u góry, środek x = 32), potem obracana: ikona - ukośnie (domyślny kąt
     klasy), postać - prawie pionowo (tilt)."""
@@ -159,17 +162,33 @@ def _weapon(cls, pal, out, T=None, tilt=None):
                 F(rot([(32, 0), (35, 8), (29, 8)], a), metal)
             F(rot(circle(32, 18, 2.6, n=6), a), accent)
     elif cls.startswith("luk"):
+        # v3.0 Beta 1.11: ramiona łuku z krótkich WYPUKŁYCH odcinków (wcześniej jeden wklęsły półksiężyc - wypełnienie
+        # wachlarzem od środka dawało płaski biały klin zamiast łuku), cięciwa między końcami, strzała z lotkami.
         a = ang(-math.pi / 4)
-        arc = []
-        for i in range(11):
-            t = -1 + 2 * i / 10
-            arc.append((28 + 12 * (1 - t * t), 32 + 26 * t))
-        inner = [(x - 4, y) for x, y in arc[::-1]]
-        F(rot(arc + inner, a), second if second != metal else "#8a5a32", .3)
-        F(rot(rect(36.2, 6, 37.4, 58), a), "#e8e2d0", .05)              # cięciwa
-        F(rot(rect(36, 29, 41, 35), a), grip)
-        F(rot([(38, 30), (56, 22), (54, 26), (38, 34)], a), shade(metal, 1.1))  # strzała
-        F(rot([(56, 20), (61, 22), (57, 27)], a), accent)
+        wood = second if second != metal else "#8a5a32"
+        half, bend = _BOW.get(cls, _BOW["luk"])
+
+        def P(t, off=0.0):                                      # oś ramienia: końce x = 18, środek x = 18 + bend
+            return (18 + bend * (1 - t * t) + off, 32 + half * t)
+        n = 12
+        for i in range(n):
+            t0, t1 = -1 + 2 * i / n, -1 + 2 * (i + 1) / n
+            w0, w1 = 1.1 + 1.3 * (1 - abs(t0)), 1.1 + 1.3 * (1 - abs(t1))   # grubsze przy majdanie
+            F(rot([P(t0, -w0), P(t1, -w1), P(t1, w1), P(t0, w0)], a), shade(wood, .92 + .12 * (i % 2)), .18)
+        if cls == "luk_refleks":                                # odgięte końce łuku refleksyjnego
+            for sg in (-1, 1):
+                x, y = P(sg)
+                F(rot([(x - 1.2, y), (x + 1.2, y), (x + 4.5, y + sg * 4.5), (x + 2.8, y + sg * 5.5)], a), shade(wood, .8), .1)
+        tx0, ty0 = P(-1)
+        tx1, ty1 = P(1)
+        F(rot([(tx0 - .5, ty0), (tx0 + .5, ty0), (tx1 + .5, ty1), (tx1 - .5, ty1)], a), "#e8e2d0", .02)   # cięciwa
+        mx = 18 + bend
+        F(rot(rect(17.5, 31.3, mx + 16, 32.7), a), shade(metal, 1.05) if metal != second else "#d9cdb2", .05)   # strzała
+        F(rot(rect(mx - 2.6, 28.5, mx + 2.6, 35.5), a), grip, .12)                                     # majdan
+        F(rot(rect(mx - 2.6, 31, mx + 2.6, 33), a), accent, .05)
+        F(rot([(mx + 16, 28.8), (mx + 22, 32), (mx + 16, 35.2)], a), metal, .2)                         # grot
+        F(rot([(19, 31.6), (23.5, 28.4), (22.5, 31.6)], a), accent, .05)                                # lotki
+        F(rot([(19, 32.4), (23.5, 35.6), (22.5, 32.4)], a), shade(accent, .8), .05)
     elif cls.startswith("kusza"):
         a = ang(-math.pi / 6)
         F(rot(rect(29, 18, 35, 60), a), shade(second, .9) if second != metal else "#7a4e2c")
@@ -357,6 +376,31 @@ def _jewel(jid, kind, pal, out, T=None):
 # ------------------------------------------------------------------------------------------------
 #  IKONY SUROWCÓW, SKARBÓW I PRZEDMIOTÓW SPECJALNYCH
 # ------------------------------------------------------------------------------------------------
+def _feather(out, c, x0, y0, x1, y1, w=9.0, bow=4.0):
+    """v3.0 Beta 1.11: pióro po skosie od dutki (x0, y0) do czubka (x1, y1): lekko wygięta stosina, chorągiewki po obu
+    stronach z krótkich wypukłych odcinków (szersze w środku, z jednym rozszczepieniem) i jasna dutka. Wcześniej jeden
+    wąski wielokąt z prostokątem u dołu - wyglądał jak nóż."""
+    dx, dy = x1 - x0, y1 - y0
+    ln = math.hypot(dx, dy) or 1.0
+    nx, ny = -dy / ln, dx / ln                                   # prostopadła do osi
+
+    def P(t, off=0.0):
+        b = bow * math.sin(math.pi * t)                          # wygięcie stosiny
+        return (x0 + dx * t + nx * (b + off), y0 + dy * t + ny * (b + off))
+
+    def W(t):                                                    # szerokość chorągiewki
+        return w * (math.sin(math.pi * min(1.0, (t - .16) / .84)) ** .7 if t > .16 else 0.0)
+    ts = [.16 + .84 * i / 10 for i in range(11)]
+    for i in range(10):
+        t0, t1 = ts[i], ts[i + 1]
+        cut = .55 if i == 4 else 1.0                              # rozszczepienie chorągiewki
+        facet([P(t0), P(t1), P(t1, W(t1) * .8), P(t0, W(t0) * cut)], shade(c, 1.08 - .03 * (i % 2)), out, .12)
+        facet([P(t0), P(t1), P(t1, -W(t1)), P(t0, -W(t0) * (.6 if i == 6 else 1.0))], shade(c, .88 + .03 * (i % 2)), out, .12)
+    for i in range(10):                                          # stosina
+        t0, t1 = i / 10, (i + 1) / 10
+        facet([P(t0, -.6), P(t1, -.45), P(t1, .45), P(t0, .6)], shade(c, .55) if t0 >= .16 else "#efe6d2", out, .05)
+
+
 def _material(d, out):
     c, name, grp = d["color"], d["name"].lower(), d.get("group", "")
 
@@ -375,8 +419,7 @@ def _material(d, out):
         F([(14, 24), (50, 24), (42, 12), (22, 12)], shade(c, 1.25), .2)
     elif grp == "bio":
         if "pióro" in name:
-            F([(16, 56), (40, 14), (50, 8), (46, 22), (22, 54)], c, .3)
-            F(rect(17, 46, 20, 60), shade(c, .6))
+            _feather(out, c, 14, 58, 50, 6, 9.5, 3.5)
         elif "łusk" in name or "pancerz" in name:
             for i, (x, y) in enumerate(((22, 22), (42, 22), (32, 38), (20, 46), (44, 46))):
                 F(circle(x, y, 10, n=6, a0=.5), shade(c, 1 - .06 * i), .35)
@@ -489,9 +532,11 @@ def _treasure(d, out):
         else:
             F([(10, 50), (14, 30), (38, 12), (54, 14), (52, 24), (30, 40), (24, 56)], c, .3)
         F(rect(14, 52, 50, 58), shade(c, .7))
-    elif kind == "glass":
-        F(rect(16, 8, 48, 58), "#cfe4ef", .15)
-        F([(24, 52), (34, 22), (40, 14), (38, 26), (28, 52)], c, .3)
+    elif kind == "glass":                                               # Beta 1.11: pióro w szklanej oprawie
+        F(rect(14, 6, 50, 60), "#8a6a3c", .2)
+        F(rect(17, 9, 47, 57), "#cfe4ef", .12)
+        _feather(out, c, 22, 52, 42, 14, 6.5, 2.5)
+        F([(19, 11), (27, 11), (19, 26)], "#ffffff", .02)
     elif kind == "fang":
         F([(22, 6), (42, 6), (40, 20), (32, 58), (24, 20)], "#f2e6c8", .35)
         F(rect(20, 6, 44, 14), "#e7b53e", .3)
@@ -1031,10 +1076,16 @@ def _weapon_on_hand(d, out, hx, hy, mirror=False):
     v3.0 Beta 1.0.1: mniejsza skala - proporcjonalnie do mniejszej postaci."""
     k = 1.25 if d.get("hands") == 2 else 1.08
     sg = -1 if mirror else 1
+    tilt = -0.12 if d["cls"].startswith(("luk", "kusza")) else -0.05
+    gx, gy = 32.0, 50.0                                          # punkt chwytu (rękojeść) w polu ikony
+    if d["cls"].startswith("luk"):                               # Beta 1.11: majdan w dłoni, strzała od tułowia
+        half, bend = _BOW.get(d["cls"], _BOW["luk"])
+        gx, gy = rot([(18 + bend, 32.0)], tilt)[0]
+        sg = -sg
 
     def T(p):
-        return [(hx + sg * (x - 32) * k, hy + (y - 50) * k) for x, y in p]
-    _weapon(d["cls"], d["palette"], out, T, tilt=-0.12 if d["cls"].startswith(("luk", "kusza")) else -0.05)
+        return [(hx + sg * (x - gx) * k, hy + (y - gy) * k) for x, y in p]
+    _weapon(d["cls"], d["palette"], out, T, tilt=tilt)
 
 
 def character(cos, equipped, appearance=None):

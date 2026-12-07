@@ -10,10 +10,12 @@ punkty procentowe ("pp", np. szansa krytyczna), mnożnik procentowy ("pct", np. 
 czy mnożnik krytyka ("mult"). Warstwa RPG NIE wpływa na XP, poziomy, rekordy, progres ani odznaki.
 """
 
-BALANCE_VERSION = "3.0-beta-1.10"   # zapisywana w każdej nowej nagrodzie (pole "bal"); sprawdzana przed pojedynkiem
+BALANCE_VERSION = "3.0-beta-1.11"   # zapisywana w każdej nowej nagrodzie (pole "bal"); sprawdzana przed pojedynkiem
 # v3.0 Beta 1.9: zmiana tylko wzorów pojedynku (16 rund, ograniczenie burstu Q5-Q6) - telefony z 1.6-1.8 nie zaczną
 # walki z 1.9. Łup, ceny i koszty bez zmian.
 # v3.0 Beta 1.10: tarcza w pojedynku (DUEL_SHIELD_BLOCK) - telefony z 1.9 nie zaczną walki z 1.10. Reszta bez zmian.
+# v3.0 Beta 1.11: broń dwuręczna i katalizator w pojedynku (DUEL_2H_DMG, DUEL_CAT_DMG) - telefony z 1.10 nie zaczną
+# walki z 1.11. Łup, ceny i koszty bez zmian (własne dungeony korzystają z istniejących nagród dungeonów).
 # v3.0 Beta 1.6 (rebalans po audycie kodu, 03.12.2026): nowe losowania tylko dla NOWYCH nagród - zapisane nagrody,
 # skrzynie i zakupy zostają bez zmian (dziennik ich nie przelicza).
 REWARD_SYSTEM_VERSION = 2           # część klucza idempotencji i ziarna łupu (rozdz. 22.9); 2 = Beta 1.6
@@ -337,6 +339,16 @@ DUEL_NORM_FREE, DUEL_NORM_SLOPE, DUEL_NORM_MAX = 0.25, 0.40, 0.40
 DUEL_SHIELD_BLOCK = (0.58, 0.48, 0.42, 0.37, 0.14, 0.0)
 DUEL_SHIELD_BLOCK_RED = 0.15
 DUEL_BLOCK_MAX, DUEL_BLOCK_RED_MAX = 0.75, 0.70
+# v3.0 Beta 1.11 - BROŃ DWURĘCZNA I KATALIZATOR W POJEDYNKU (prośba użytkownika: każde zestawienie dwie bronie / broń
+# i tarcza / broń dwuręczna / broń i katalizator przy identycznym reszcie wyposażenia ok. 50/50). Tylko pojedynek -
+# statystyki postaci, Moc bojowa, dungeony i rekomendator bez zmian. Mnożnik obrażeń w pojedynku wg jakości (Q1-Q6,
+# płynnie pomiędzy): broń dwuręczna - wg jakości broni, katalizator - wg średniej jakości broni i katalizatora.
+# Kalibracja (bot kontra bot, 10 000 walk na zestawienie i jakość, losowe pary z identyczną zbroją, biżuterią, jakością
+# i poziomem 0/5/10; konfiguracje jednoręczne z tą samą bronią w prawej ręce): bez mnożnika broń dwuręczna przegrywała
+# z dwiema broniami 13/78 (Q1) ... 32/48 (Q6), katalizator 5/90 ... 33/47. Po kalibracji każde z 6 zestawień przy każdej
+# jakości: różnica wygranych i porażek najwyżej 3,7 pp (reszta to remisy - obaj padają w tej samej rundzie).
+DUEL_2H_DMG = (1.32, 1.32, 1.33, 1.37, 1.30, 1.33)
+DUEL_CAT_DMG = (1.51, 1.49, 1.48, 1.47, 1.37, 1.27)
 DUEL_MULT ={"atk": 1.00, "heavy": 1.45, "quick": 0.75, "feint": 0.55, "guard": 1.05}
 # v3.0 Beta 1.6 - Skupienie (Focus): start 2, maks. 4, +1 po każdej rundzie (= na początku następnej), koszt pobierany
 # przy rozstrzygnięciu; akcja za droga albo niedostępna = Obrona (saldo nigdy ujemne).
@@ -534,3 +546,24 @@ ACCENTS = ["#c0392b", "#2e86de", "#27ae60", "#8e44ad", "#d68910", "#16a085", "#7
            "#e7b53e", "#5ccfee"]                             # Beta 1.9: z Kolekcji (złoty, lodowy)
 COSMETIC_DEFAULT = dict(skin=2, hairColor=2, hair=0, outfit=0, accent=0)
 COSMETIC_EXTRA = dict(bg=0, frame=0)     # Beta 1.9: tło i ramka podglądu postaci (nie są częścią danych pojedynku)
+
+# ------------------------------------------------------------------------------------------------
+#  v3.0 Beta 1.11 (P3) - WŁASNE DUNGEONY (specyfikacja wybranych funkcji, rozdz. 13). Logika: fitrpg_rpg_dungeons.py
+#  Szablony w rpg["customDungeons"] (lekka struktura poza dziennikiem, łączenie per szablon - nowsza zmiana wygrywa,
+#  usunięcie = tombstone). Poziom zawsze liczony dla AKTUALNEGO profilu (Engine.evaluate(..., ideal=True)) względem
+#  wbudowanych dungeonów tego samego profilu - nie ustala go autor. Nagrody: istniejący mechanizm dungeonów.
+# ------------------------------------------------------------------------------------------------
+CDG_VERSION = 1                     # wersja formatu szablonu i algorytmu oceny
+CDG_MAX = 500                       # zapisanych szablonów na profil (własne + zaimportowane; prośba: „bardzo dużo”)
+CDG_STAGES = (2, 8)                 # etapów w szablonie
+CDG_SETS = (1, 8)                   # serii na etap (cardio minutowe i dystans - zawsze 1)
+CDG_SAME_EX = 3                     # maks. etapów z tym samym ćwiczeniem
+CDG_MINUTES = (8, 90)               # szacowany czas całości (min)
+CDG_NAME_MAX, CDG_DESC_MAX = 40, 160
+CDG_CATS = ["Siła", "Góra", "Nogi", "Core", "Cardio", "Całe ciało", "Mieszany"]
+# zakres ilości w etapie wg trybu ćwiczenia: (min, maks, domyślna, domyślna liczba serii)
+CDG_AMOUNT = {"R": (1, 200, 10, 3), "H": (5, 600, 30, 3), "C": (1, 180, 20, 1), "Ekm": (0.1, 100.0, 3.0, 1),
+              "Em": (50, 50000, 1000, 1), "D": (5, 2000, 20, 3)}
+CDG_STAGE_NORM = 5                  # typowa liczba etapów wbudowanego dungeonu (normalizacja oceny, rozdz. 13.6)
+CDG_REWARDS_PER_DAY = 1             # pełna premia ukończenia i łup RPG: 1 własny dungeon dziennie (wspólnie dla wszystkich)
+CDG_IMPORT_MAX = 8000               # maks. długość kodu / pliku importu (znaki)

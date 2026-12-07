@@ -180,10 +180,27 @@ def shield_bonus(snap):
     if d["category"] != "offhand" or d.get("cls") != "shield":
         return None
     m = eq.get("mainHand")
-    q = _clamp((int(m[1]) + int(o[1])) / 2 if m else float(int(o[1])), 1.0, 6.0)
-    tab, lo = B.DUEL_SHIELD_BLOCK, int(q)
-    add = tab[lo - 1] + (tab[min(5, lo)] - tab[lo - 1]) * (q - lo)
-    return add, B.DUEL_SHIELD_BLOCK_RED
+    q = (int(m[1]) + int(o[1])) / 2 if m else float(int(o[1]))
+    return _qtab(B.DUEL_SHIELD_BLOCK, q), B.DUEL_SHIELD_BLOCK_RED
+
+
+def _qtab(tab, q):
+    """Wartość z tabeli Q1-Q6 dla jakości q (np. 4,5 = średnia broni Q4 i tarczy Q5) - liniowo pomiędzy."""
+    q = _clamp(float(q), 1.0, 6.0)
+    lo = int(q)
+    return tab[lo - 1] + (tab[min(5, lo)] - tab[lo - 1]) * (q - lo)
+
+
+def weapon_dmg_factor(snap):
+    """Mnożnik obrażeń w pojedynku (Beta 1.11): broń dwuręczna (DUEL_2H_DMG wg jakości broni) albo broń
+    z katalizatorem (DUEL_CAT_DMG wg średniej jakości broni i katalizatora); inaczej 1,0."""
+    eq = snap.get("eq") or {}
+    m, o = eq.get("mainHand"), eq.get("offHand")
+    if m and I.DEFS[m[0]]["category"] == "weapon" and I.DEFS[m[0]].get("hands") == 2:
+        return _qtab(B.DUEL_2H_DMG, int(m[1]))
+    if m and o and I.DEFS[o[0]]["category"] == "offhand" and I.DEFS[o[0]].get("cls") == "catalyst":
+        return _qtab(B.DUEL_CAT_DMG, (int(m[1]) + int(o[1])) / 2)
+    return 1.0
 
 
 def norm_hit(dmg, max_hp, qf):
@@ -217,6 +234,8 @@ def _fighter(snap):
         duel_phys = max(0.0, phys - (B.OFFHAND_WEAPON_DPS - dual) * off)
         elem_total *= duel_phys / phys                    # żywioły to procent obrażeń fizycznych - maleją razem z nimi
         phys = duel_phys
+    wf = weapon_dmg_factor(snap)                         # Beta 1.11: broń dwuręczna / katalizator (tylko pojedynek)
+    phys, elem_total = phys * wf, elem_total * wf
     sh = {"resFire": raw.get("dmgFire", 0.0), "resIce": raw.get("dmgIce", 0.0), "resPoison": raw.get("dmgPoison", 0.0),
           "resLight": raw.get("dmgLight", 0.0), "resMagic": raw.get("dmgMagic", 0.0)}
     for k in B.ELEM_RES:
@@ -231,7 +250,7 @@ def _fighter(snap):
                 blockRed=block_red, armor=f["armor"], res={k: f[k] for k in B.RES_KEYS}, lifesteal=f["lifesteal"],
                 cp=f["cp"], dps=f["dps"], pet=snap["pet"][0] if snap.get("pet") else None,
                 duel_dps=phys + elem_total, dual=dual, qavg=equip_quality(snap), qf=norm_factor(snap),
-                shield=shb is not None, block0=f["block"], blockRed0=f["blockRed"])
+                shield=shb is not None, block0=f["block"], blockRed0=f["blockRed"], wf=wf)
 
 
 def cp_of(snap):

@@ -218,6 +218,12 @@ const ICONS = {
   close: icLine("M6.5 6.5l11 11M17.5 6.5l-11 11", "currentColor", 2.6),
   chevL: icLine("M15 4.5 7.5 12l7.5 7.5", "currentColor", 2.8),
   chevR: icLine("M9 4.5l7.5 7.5L9 19.5", "currentColor", 2.8),
+  // v3.0 Beta 1.11: kreator własnych dungeonów - kolejność etapów, dodawanie / odejmowanie, kod QR
+  chevU: icLine("M4.5 15l7.5-7.5 7.5 7.5", "currentColor", 2.8),
+  chevD: icLine("M4.5 9l7.5 7.5L19.5 9", "currentColor", 2.8),
+  plus: icLine("M12 5v14M5 12h14", "currentColor", 2.8),
+  minus: icLine("M5 12h14", "currentColor", 2.8),
+  qr: `<path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3z" fill="none" stroke="#eef2f9" stroke-width="2"/><path d="M5.5 5.5h2v2h-2zM16.5 5.5h2v2h-2zM5.5 16.5h2v2h-2zM14 14h3v3h-3zM18 18h3v3h-3zM18 14h3v2h-3zM14 18h2v3h-2z" fill="#5ccfee"/>`,
   camera: `<path fill="currentColor" fill-rule="evenodd" d="M4 7h3l1.6-2.4h6.8L17 7h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM12 9a4.3 4.3 0 1 0 0 8.6A4.3 4.3 0 1 0 12 9z"/><circle cx="12" cy="13.3" r="2.3" fill="currentColor"/>`,
   // v3.0 Beta - RPG: hełm (zakładka), monety, kłódka, wygląd, handlarz, kolekcja, zapowiadane działy
   rpg: `<polygon points="4,13 5,7 12,3 19,7 20,13 19,21 5,21" fill="#b7c0d4"/><polygon points="12,3 19,7 20,13 19,21 12,21" fill="#8e98b0"/>` +

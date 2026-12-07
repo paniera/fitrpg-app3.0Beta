@@ -448,7 +448,8 @@ def make_reward(data, rpg, h, kind, st):
                                     "egg": _egg(rng, q, src, h.get("ts", ""))})
     elif kind == "dungeon":
         dg = C.DUNGEON_BY_ID.get(h.get("dungeon"))
-        tier = dg["tier"] if dg else 0
+        # Beta 1.11: własny dungeon - poziom obliczony dla profilu na starcie podejścia (zapisany we wpisie ukończenia)
+        tier = dg["tier"] if dg else max(0, min(5, int(h.get("dg_tier", 0) or 0)))
         ev.update(tier=tier, dungeon=h.get("dungeon"))
         ev["coins"] = int(round(B.DUNGEON_COINS[tier] * rng.uniform(*B.DUNGEON_COIN_JITTER)))
         ev["mats"] = _mats(rng, src, rng.randint(*B.DG_MAT_COUNT[tier]), B.DG_MAT_QUALITY[tier], 6,

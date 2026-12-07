@@ -75,8 +75,8 @@ window.addEventListener("resize", () => { VL.lists.forEach(l => (l.last = "")); 
 function vArr(arr) {
   return { total: arr.length, get: (a, b) => arr.slice(a, b), find: k => arr.find(x => (x.key || x.id) === k) };
 }
-function vPy(kind, q) {
-  const qs = JSON.stringify(q || {}), PAGE = 120, pages = {}, byKey = new Map();
+function vPy(kind, q, PAGE = 120) {                    // Beta 1.11: rozmiar porcji (własne dungeony - 30, bo liczą poziom)
+  const qs = JSON.stringify(q || {}), pages = {}, byKey = new Map();
   const load = p => pages[p] || (pages[p] = call("rpg_list", kind, qs, p * PAGE, PAGE), pages[p].rows.forEach(r => byKey.set(r.key, r)), pages[p]);
   const total = load(0).total;
   return {
@@ -179,8 +179,8 @@ function rpgNav() {
    błędem, pasek zostawał bez obsługi i zakładki przestawały reagować. */
 function rpgNavGo(b) {
   if (getRun() && b.dataset.rs !== "dungeons") return toast("Trwa dungeon - dokończ go albo się poddaj.", 3000);
-  if (b.dataset.rs === S.rsub && !S.dg) return;
-  S.rsub = b.dataset.rs; if (S.rsub !== "dungeons") S.dg = null;
+  if (b.dataset.rs === S.rsub && !S.dg && !S.cdg) return;
+  S.rsub = b.dataset.rs; if (S.rsub !== "dungeons") { S.dg = null; S.cdg = null; }   // szkic kreatora (cdgEdit) zostaje
   render(); window.scrollTo(0, 0);
 }
 document.addEventListener("click", e => {
@@ -195,10 +195,17 @@ function renderRPG() {
     const sub = getRun() ? "dungeons" : (S.rsub || "char");
     S.rsub = sub;
     if (sub === "dungeons") {
+      const run = getRun();
+      // v3.0 Beta 1.11 (P3): własne dungeony - Moje / Zaimportowane, podgląd i kreator
+      if (!run && !S.dg && (S.cdgEdit || S.cdg || (S.dgsrc && S.dgsrc !== "builtin"))) {
+        if (S.cdgEdit) cdgEditor(); else if (S.cdg) cdgPreview(); else renderCdgList();   // każdy ekran z paskiem RPG
+        return;
+      }
       renderDungeons(); main().insertAdjacentHTML("afterbegin", rpgNav());
-      if (!getRun() && !S.dg) {                         // v3.0 Beta 1.6: poszukiwane i cel ulepszania nad listą dungeonów
-        $("#rnav").insertAdjacentHTML("afterend", huntCard());
+      if (!run && !S.dg) {                              // v3.0 Beta 1.6: poszukiwane i cel ulepszania nad listą dungeonów
+        $("#rnav").insertAdjacentHTML("afterend", dgSrcSeg() + huntCard());
         bindHunt($("#hunt"));
+        $("#dgsrc").onclick = e => { const b = e.target.closest("[data-ds]"); if (b) { S.dgsrc = b.dataset.ds; render(); } };
       }
       return;
     }
@@ -2133,6 +2140,221 @@ function treeReset() {
     if (S.saveFailed) { call("rpg_smith_rollback", r.id); return infoSheet("Nie udało się zapisać", "Reset został anulowany."); }
     FX.play("magic"); toast("Drzewko zresetowane - punkty wróciły."); renderTree();
   });
+}
+
+/* ---------------- v3.0 Beta 1.11 (P3): WŁASNE DUNGEONY (specyfikacja wybranych funkcji, rozdz. 13) ----------------
+   Walidacja, zapis, ocena poziomu dla profilu i import liczy Python (fitrpg_rpg_dungeons.py, rpg_cdg_*). Tu: lista
+   (wirtualizowana - szablonów może być bardzo dużo), podgląd, kreator, udostępnianie kodem QR / plikiem i import.
+   Przejście to ten sam ekran co we wbudowanych dungeonach (renderRun) - z kopią etapów i poziomem ustalonym na starcie. */
+const dgSrcSeg = () => `<div class="seg seg3" id="dgsrc">${[["builtin", "Wbudowane"], ["own", "Moje"], ["imp", "Zaimportowane"]]
+  .map(([k, l]) => `<button data-ds="${k}" class="${(S.dgsrc || "builtin") === k ? "on" : ""}">${l}</button>`).join("")}</div>`;
+const CDG_SORT = [["new", "Ostatnio zmienione"], ["name", "Nazwa"], ["min", "Czas"], ["n", "Liczba etapów"]];
+const cdgRow = (x, i, pos) => `<div class="item tap vrow${i % 2 ? " odd" : ""}" data-cd="${esc(x.id)}" style="${pos}">
+    <div class="nm"><b${x.color ? ` style="color:${x.color}"` : ""}>${esc(x.name)}</b><span class="muted small blk">${esc(x.cat)} · ${x.n} ${plW(x.n, "etap", "etapy", "etapów")}${x.broken ? ` · <span class="neg">wymaga aktualizacji</span>` : ` · ~${x.min} min`}${x.tname ? ` · <b style="color:${x.color}">${esc(x.tname)}</b>` : ""}${x.rec ? ` · rekord ${esc(x.rec)}` : ""}</span></div>
+    ${x.used ? `<span class="green small" style="flex:none">${ic("check", 14)} dziś</span>` : `<span class="muted">›</span>`}</div>`;
+function renderCdgList() {
+  const info = call("rpg_cdg_info"), src = S.dgsrc, q = RPG.cdq = RPG.cdq || { text: "", cat: "", sort: "new" };
+  RPG.cdgCats = info.cats;
+  main().innerHTML = rpgNav() + dgSrcSeg() + `<div class="card">
+      <div class="row"><b class="grow">${src === "own" ? "MOJE DUNGEONY" : "ZAIMPORTOWANE DUNGEONY"}</b><span class="muted small">zapisane: ${info.total} / ${info.max}</span></div>
+      <div class="small ${info.reward ? "pos" : "muted"}" style="margin-top:4px">${info.reward ? "Dziś czeka nagroda za własny dungeon: premia za ukończenie i łup RPG - za pierwszy ukończony dziś z własnych." : "Dzisiejszą nagrodę za własny dungeon już odebrano - kolejne dziś dają zwykłe XP za ćwiczenia."}</div>
+      <div class="btns">${src === "own" ? `<button class="primary" id="cdnew">${ic("plus", 16)}Nowy dungeon</button>` : ""}<button id="cdimp">${ic("qr", 16)}Importuj</button></div></div>
+    <div class="card"><input id="cdq" type="search" placeholder="Szukaj: nazwa, opis albo ćwiczenie…" value="${esc(q.text)}">
+      <div class="row" style="margin-top:8px"><select id="cdcat">${opts(info.cats, q.cat, "Kategoria: wszystkie")}</select>
+        <select id="cdsort" aria-label="Sortowanie">${CDG_SORT.map(([k, l]) => `<option value="${k}" ${q.sort === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+      <div class="muted small" id="cdcnt" style="margin-top:6px"></div></div>
+    <div class="list vlist" id="cdlist"></div>
+    <div class="muted small" style="padding:8px 4px">Poziom (Brąz-Elita) każdego dungeonu jest obliczany dla Ciebie - z profilu i historii treningów - i zmienia się razem z Twoimi możliwościami. Ten sam dungeon u innej osoby może mieć inny poziom. Autor nie ustala poziomu ani nagród.</div>`;
+  RPG.cdL = vlist($("#cdlist"), { cols: 1, rowH: 66, cell: cdgRow,
+    empty: `<div class="item muted">${q.text || q.cat ? "Brak dungeonów dla tych filtrów." : src === "own" ? "Nie masz jeszcze własnych dungeonów - dotknij „Nowy dungeon”." : "Brak zaimportowanych dungeonów - zaimportuj kod QR albo plik od znajomego."}</div>` });
+  const reload = reset => { RPG.cdL.set(RPG.cdSrc = vPy("cdg", { src, cat: q.cat, text: q.text, sort: q.sort }, 30), reset); $("#cdcnt").textContent = `Dungeonów: ${RPG.cdSrc.total}`; };
+  reload(false);
+  let tm = 0;
+  $("#cdq").oninput = e => { q.text = e.target.value; clearTimeout(tm); tm = setTimeout(() => reload(true), 150); };
+  $("#cdcat").onchange = e => { q.cat = e.target.value; reload(true); };
+  $("#cdsort").onchange = e => { q.sort = e.target.value; reload(true); };
+  main().onclick = e => {
+    const ds = e.target.closest("[data-ds]"); if (ds) { S.dgsrc = ds.dataset.ds; return render(); }
+    if (e.target.closest("#cdnew")) return cdgEdit(null);
+    if (e.target.closest("#cdimp")) return cdgImportSheet();
+    const it = e.target.closest("[data-cd]"); if (it) { S.cdg = it.dataset.cd; render(); window.scrollTo(0, 0); }
+  };
+  betaInfo("rpg_cdg", "Własne dungeony");
+}
+function cdgPreview() {
+  const p = call("rpg_cdg_get", S.cdg);
+  if (!p.ok) { S.cdg = null; toast(p.error, 3500); return renderCdgList(); }
+  const bad = p.broken.length > 0;
+  main().innerHTML = rpgNav() + `<button class="ghost back" id="cdback">‹ ${p.src === "imp" ? "Zaimportowane" : "Moje dungeony"}</button>
+  <div class="card"><h2${p.color ? ` style="color:${p.color}"` : ""}>${esc(p.name)}</h2>
+    ${p.desc ? `<div class="small">${esc(p.desc)}</div>` : ""}
+    <div class="small muted">${esc(p.cat)} · własny dungeon${p.src === "imp" ? " · zaimportowany" : ""}${p.owner ? ` · autor: ${esc(p.owner)}` : ""}</div>
+    ${bad ? `<div class="small lockwhy neg" style="margin-top:8px">${ic("info", 14)}Szablon wymaga aktualizacji - etap ${p.broken.join(", ")}: tego ćwiczenia nie ma w bazie tej wersji aplikacji. Edytuj dungeon i wybierz inne ćwiczenie.</div>`
+      : `<div class="cdtier"><b>Poziom dla Ciebie: <span style="color:${p.color}">${esc(p.tname)}</span></b>${p.prelim ? ` <span class="muted small">(wstępny szacunek)</span>` : ""}
+        <div class="muted small">Poziom obliczony dla Ciebie na podstawie profilu i historii treningów.${p.prelim ? " Części ćwiczeń nie ma jeszcze w Twojej historii - to wstępny szacunek z profilu." : ""} Przy kolejnym podejściu może być inny, jeśli zmienią się Twoje możliwości.</div></div>`}</div>
+  <div class="list">${p.stages.map((s, i) => `<div class="item ${s.bad ? "" : "tap"}"${s.bad ? "" : ` data-sx="${s.ex}"`}><span class="muted" style="flex:none;width:22px">${i + 1}.</span><div class="nm">${esc(s.name)}${s.bad ? `<span class="neg small">usunięte z bazy ćwiczeń</span>` : `<span class="muted small exinfo">${ic("info", 13)} dotknij, aby zobaczyć opis</span>`}</div><b style="flex:none">${esc(s.text)}</b></div>`).join("")}</div>
+  ${bad ? "" : `<div class="card" style="margin-top:10px">
+    <div class="small" style="margin:2px 0">Maks. XP: ~${p.xp}  (etapy ~${p.base} × ${p.mult.toFixed(2)} za ukończenie całości)</div>
+    <div class="small" style="margin:2px 0">Szacowany czas: ~${p.minutes} min</div>
+    <div class="small" style="margin:2px 0">Rekord czasu: ${esc(p.rec || "brak")} · pokonano: ${p.clears}×</div>
+    <div class="small ${p.reward ? "pos" : "muted"}" style="margin:2px 0">${p.reward ? "Dzisiejsza nagroda za własny dungeon: dostępna" : "Dzisiejszą nagrodę za własny dungeon już odebrano - dziś tylko XP za ćwiczenia"}</div>
+    <div class="muted small" style="margin-top:4px">Zasady: ten dungeon - 1 podejście dziennie; premia za ukończenie i łup RPG - za 1 własny dungeon dziennie (wspólnie dla wszystkich). Poddanie się zachowuje XP za ukończone etapy, bez mnożnika.</div></div>
+  <button class="primary wide" id="cdgo" ${p.used ? "disabled" : ""}>${p.used ? "PODEJŚCIE WYKORZYSTANE – RESET O PÓŁNOCY" : "WEJDŹ DO DUNGEONU"}</button>`}
+  <div class="btns"><button id="cded">${ic("pencil", 15)}Edytuj</button><button id="cdcp">Kopiuj</button><button id="cdsh">${ic("share", 15)}Udostępnij</button></div>
+  <div class="btns"><button class="danger" id="cddel">Usuń</button></div>`;
+  main().onclick = e => {
+    if (e.target.closest("#cdback")) { S.cdg = null; render(); return; }
+    const it = e.target.closest("[data-sx]"); if (it) return exInfoSheet(+it.dataset.sx);
+    if (e.target.closest("#cded")) return cdgEdit(p);
+    if (e.target.closest("#cdcp")) {
+      const r = call("rpg_cdg_copy", p.id); if (!r.ok) return toast(r.error, 3500);
+      toast("Utworzono kopię w „Moje”."); S.dgsrc = "own"; S.cdg = r.id; render(); return window.scrollTo(0, 0);
+    }
+    if (e.target.closest("#cdsh")) return cdgShare(p.id);
+    if (e.target.closest("#cddel")) return confirmSheet("Usunąć dungeon?", `„${p.name}” zniknie z listy (po połączeniu danych także z drugiego telefonu). Historia treningów i zdobyte nagrody zostają bez zmian.`, "Usuń", () => {
+      const r = call("rpg_cdg_delete", p.id); if (!r.ok) return toast(r.error, 3500);
+      S.cdg = null; toast("Dungeon usunięty."); render();
+    });
+    if (e.target.closest("#cdgo") && !p.used) confirmSheet("Wejść do dungeonu?", `${p.name}\n\nPoziom dla Ciebie: ${p.tname} - zostaje taki do końca tego podejścia.\nPodejście liczy się od startu (1 dziennie na ten dungeon). Czas będzie mierzony.${p.reward ? "" : "\n\nDzisiejszą nagrodę za własny dungeon już odebrano - tym razem tylko XP za ćwiczenia."}`, "Wchodzę!", () => {
+      const r = call("rpg_cdg_start", p.id);
+      if (!r.ok) return toast(r.error, 4000);
+      setRun({ run: r.run, xps: [], kg: {}, stages: r.stages, name: r.name, color: r.color, tier: r.tier, cdg: r.tid });
+      refreshHeader(); render(); window.scrollTo(0, 0);
+    }, false);
+  };
+}
+/* kreator: szkic w S.cdgEdit (zostaje przy przełączaniu zakładek); walidacja i ocena na bieżąco z Pythona */
+function cdgEdit(p) {
+  S.cdgEdit = p ? { id: p.id, n: p.name, d: p.desc || "", c: p.cat, s: p.s.map(x => x.slice()), dirty: false }
+                : { id: "", n: "", d: "", c: "Mieszany", s: [], dirty: false };
+  render(); window.scrollTo(0, 0);
+}
+const cdgStageRow = (s, i, v, n) => `<div class="cdstage" data-i="${i}">
+    <div class="row"><span class="muted" style="flex:none;width:20px">${i + 1}.</span><b class="grow exname" data-sx="${v.ex || ""}">${esc(v.name || "")} ${v.ex ? ic("info", 13) : ""}</b>
+      <button class="ghost icbtn" data-mv="-1" aria-label="Etap wyżej" ${i ? "" : "disabled"}>${ic("chevU", 16)}</button>
+      <button class="ghost icbtn" data-mv="1" aria-label="Etap niżej" ${i < n - 1 ? "" : "disabled"}>${ic("chevD", 16)}</button>
+      <button class="ghost icbtn" data-rm="1" aria-label="Usuń etap">${ic("close", 16)}</button></div>
+    <div class="row cdctl">${v.fixed ? `<span class="muted small">1 seria</span>` : `<span class="small">Serie</span><button class="ghost icbtn" data-st="-1" aria-label="Mniej serii">${ic("minus", 14)}</button><b class="cdsets">${s[1]}</b><button class="ghost icbtn" data-st="1" aria-label="Więcej serii">${ic("plus", 14)}</button>`}
+      <span class="grow"></span>${v.fixed ? "" : `<span class="small">×</span>`}<input class="cdamt" data-am="${i}" inputmode="decimal" value="${esc(String(s[2]))}" aria-label="Ilość"><span class="small cdunit">${esc(v.unit || "")}</span></div>
+    <div class="small ${v.error ? "neg" : "muted"} cdtxt">${esc(v.error || ((v.text || "") + ((v.needs || []).includes("kg") ? " · ciężar wpiszesz w trakcie" : "") + (v.req_t ? " · czas wpiszesz w trakcie" : "")))}</div></div>`;
+function cdgEditor() {
+  const E = S.cdgEdit, cats = RPG.cdgCats || (RPG.cdgCats = call("rpg_cdg_info").cats);
+  main().innerHTML = rpgNav() + `<button class="ghost back" id="cdeback">‹ Anuluj</button>
+    <div class="card"><h3>${E.id ? "EDYCJA DUNGEONU" : "NOWY DUNGEON"}</h3>
+      <label class="small" for="cdn">Nazwa (maks. 40 znaków)</label><input id="cdn" maxlength="40" value="${esc(E.n)}" autocomplete="off">
+      <label class="small" for="cdd" style="display:block;margin-top:8px">Krótki opis (opcjonalnie, maks. 160 znaków)</label><textarea id="cdd" maxlength="160" rows="2">${esc(E.d)}</textarea>
+      <label class="small" for="cdc" style="display:block;margin-top:8px">Kategoria</label><select id="cdc">${cats.map(c => `<option ${c === E.c ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></div>
+    <div class="card"><h3 id="cdsth"></h3><div id="cdst"></div>
+      <div class="btns"><button id="cdadd">${ic("plus", 15)}Dodaj etap</button></div>
+      <div class="muted small">2-8 etapów z bazy ćwiczeń, najwyżej 3 z tym samym ćwiczeniem, szacowany czas 8-90 min. Ciężar (tam, gdzie potrzebny) i czas biegu wpisujesz w trakcie przejścia - jak we wbudowanych dungeonach.</div></div>
+    <div class="card" id="cdpv"></div>
+    <div class="btns"><button id="cdx">Anuluj</button><button class="primary" id="cdok">${ic("check", 15)}Zapisz</button></div>`;
+  cdgEdRefresh(true);
+  let tm = 0;
+  const later = () => { clearTimeout(tm); tm = setTimeout(() => cdgEdRefresh(false), 250); };
+  $("#cdn").oninput = e => { E.n = e.target.value; E.dirty = true; later(); };
+  $("#cdd").oninput = e => { E.d = e.target.value; E.dirty = true; };
+  $("#cdc").onchange = e => { E.c = e.target.value; E.dirty = true; };
+  $("#cdst").oninput = e => { const a = e.target.closest("[data-am]"); if (!a) return; E.s[+a.dataset.am][2] = a.value.replace(",", "."); E.dirty = true; later(); };
+  $("#cdst").onchange = e => { if (e.target.closest("[data-am]")) cdgEdRefresh(true); };
+  main().onclick = e => {
+    if (e.target.closest("#cdeback") || e.target.closest("#cdx")) return cdgEdClose();
+    if (e.target.closest("#cdadd")) return cdgExPick();
+    if (e.target.closest("#cdok")) return cdgEdSave();
+    const x = e.target.closest("[data-sx]"); if (x && x.dataset.sx) return exInfoSheet(+x.dataset.sx);
+    const row = e.target.closest("[data-i]"); if (!row) return;
+    const i = +row.dataset.i, mv = e.target.closest("[data-mv]"), rm = e.target.closest("[data-rm]"), st = e.target.closest("[data-st]");
+    if (mv && !mv.disabled) { const j = i + +mv.dataset.mv; [E.s[i], E.s[j]] = [E.s[j], E.s[i]]; }
+    else if (rm) E.s.splice(i, 1);
+    else if (st) E.s[i][1] = Math.max(1, Math.min(8, +E.s[i][1] + +st.dataset.st));
+    else return;
+    E.dirty = true; FX.play("tap"); cdgEdRefresh(true);
+  };
+}
+function cdgEdRefresh(stages) {
+  const E = S.cdgEdit; if (!E || !$("#cdst")) return;
+  const pv = call("rpg_cdg_preview", JSON.stringify({ n: E.n, d: E.d, c: E.c, s: E.s }));
+  if (stages) $("#cdst").innerHTML = E.s.length ? E.s.map((s, i) => cdgStageRow(s, i, pv.stages[i] || {}, E.s.length)).join("") : `<div class="muted small" style="padding:6px 0">Brak etapów - dotknij „Dodaj etap”.</div>`;
+  $("#cdsth").textContent = `ETAPY (${E.s.length} / 8)`;
+  $("#cdadd").disabled = E.s.length >= 8;
+  $("#cdpv").innerHTML = pv.tname
+    ? `<b>Poziom dla Ciebie: <span style="color:${pv.color}">${esc(pv.tname)}</span></b>${pv.prelim ? ` <span class="muted small">(wstępny szacunek)</span>` : ""}
+       <div class="small">~${pv.minutes} min · maks. ~${pv.xp} XP</div><div class="muted small">Obliczony z Twojego profilu i historii treningów - nie wybiera go autor. U innej osoby ten sam dungeon może mieć inny poziom.</div>`
+    : `<b>Jeszcze nie można zapisać</b>${pv.errors.map(x => `<div class="small neg">${esc(x)}</div>`).join("")}${pv.minutes ? `<div class="muted small">Szacowany czas: ~${pv.minutes} min</div>` : ""}`;
+  $("#cdok").disabled = !pv.tname;
+}
+function cdgEdClose() {
+  const E = S.cdgEdit;
+  const go = () => { S.cdgEdit = null; render(); window.scrollTo(0, 0); };
+  if (E && E.dirty) return confirmSheet("Porzucić zmiany?", "Niezapisane zmiany w dungeonie przepadną.", "Porzuć", () => go());
+  go();
+}
+function cdgEdSave() {
+  const E = S.cdgEdit;
+  const r = call("rpg_cdg_save", JSON.stringify({ n: E.n, d: E.d, c: E.c, s: E.s }), E.id || "");
+  if (!r.ok) return toast(r.error, 4000);
+  FX.play("save"); toast(E.id ? "Zapisano zmiany." : "Dungeon zapisany w „Moje”.");
+  if (!E.id) S.dgsrc = "own";
+  S.cdgEdit = null; S.cdg = r.id; render(); window.scrollTo(0, 0);
+}
+function cdgExPick() {
+  let text = "";
+  sheet(`<h2>${ic("plus", 22)}Wybierz ćwiczenie</h2>
+    <input id="cxq" type="search" placeholder="Szukaj ćwiczenia (też: dips, bench, plank)…" autocomplete="off">
+    <div class="list" id="cxl" style="max-height:52vh;overflow:auto"></div>
+    <div class="btns"><button id="cx0">Zamknij</button></div>`, s => {
+    const fill = () => {
+      const r = call("rpg_cdg_ex", text, 0);
+      $("#cxl", s).innerHTML = r.rows.map(x => `<div class="item tap" data-ce="${x.id}"><div class="nm"><b>${esc(x.name)}</b><span class="muted small blk">${esc(x.group)} · ${x.fixed ? "" : `${x.default[1]} × `}${esc(String(x.default[2]))} ${esc(x.unit)}</span></div><span class="muted">›</span></div>`).join("")
+        + (r.total > r.rows.length ? `<div class="muted small" style="padding:8px">Pokazano ${r.rows.length} z ${r.total} - zawęź wyszukiwanie.</div>` : "")
+        || `<div class="item muted">Brak ćwiczeń dla tego wyszukiwania.</div>`;
+    };
+    fill();
+    let tm = 0;
+    $("#cxq", s).oninput = e => { text = e.target.value; clearTimeout(tm); tm = setTimeout(fill, 150); };
+    $("#cx0", s).onclick = closeSheet;
+    $("#cxl", s).onclick = e => {
+      const it = e.target.closest("[data-ce]"); if (!it) return;
+      const r = call("rpg_cdg_stage_new", +it.dataset.ce); if (!r.ok) return toast(r.error, 3000);
+      S.cdgEdit.s.push(r.s); S.cdgEdit.dirty = true; closeSheet(); FX.play("tap"); cdgEdRefresh(true);
+    };
+  });
+}
+function cdgShare(tid) {
+  const r = call("rpg_cdg_export", tid);
+  if (!r.ok) return toast(r.error, 3500);
+  sheet(`<h2>${ic("share", 22)}Udostępnij dungeon</h2>
+    <div class="small">Na drugim telefonie: RPG → Dungeony → Zaimportowane → Importuj → Skanuj kod. Kod zawiera tylko definicję dungeonu (nazwę, opis, kategorię i etapy) - bez Twojej historii, XP, poziomu, ekwipunku i danych profilu.</div>
+    <div class="qrbox"><canvas id="cdqr" width="592" height="592"></canvas></div>
+    <div class="btns"><button id="cdf">${ic("file", 15)}Zapisz plik</button><button class="primary" id="cdz">Gotowe</button></div>`, s => {
+    drawQR($("#cdqr", s), r.rows, 2);
+    $("#cdf", s).onclick = async () => { const how = await saveFile(r.fname, r.file); if (how === "download") toast("Plik zapisany w Pobranych.", 3000); };
+    $("#cdz", s).onclick = closeSheet;
+  });
+}
+function cdgImportSheet() {
+  sheet(`<h2>${ic("qr", 22)}Importuj dungeon</h2>
+    <div class="small">Zeskanuj kod QR z ekranu drugiego telefonu (Udostępnij) albo wczytaj plik dungeonu (.json). Import przenosi tylko etapy - poziom i nagrody liczy zawsze ten telefon.</div>
+    <div class="btns">${canCamera() ? `<button class="primary" id="ci1">${ic("camera", 16)}Skanuj kod</button>` : ""}<button id="ci2">${ic("file", 16)}Wczytaj plik</button></div>
+    <details class="small"><summary>Wklej kod tekstowy</summary><textarea id="ci3t" rows="3" placeholder="FDG1.…"></textarea><div class="btns"><button id="ci3">Importuj kod</button></div></details>
+    <div class="btns"><button id="ci0">Zamknij</button></div>`, s => {
+    $("#ci0", s).onclick = closeSheet;
+    if ($("#ci1", s)) $("#ci1", s).onclick = () => openScanner("Skanuj kod dungeonu", "Skieruj aparat na kod QR własnego dungeonu na ekranie drugiego telefonu.", t => {
+      if (!String(t).startsWith("FDG1.")) return false;
+      closeSheet(); cdgImportText(t); return true;
+    });
+    $("#ci2", s).onclick = async () => { const fs = await pickFiles(false); if (fs && fs[0]) cdgImportText(fs[0].text); };
+    $("#ci3", s).onclick = () => cdgImportText($("#ci3t", s).value);
+  });
+}
+function cdgImportText(text) {
+  const r = call("rpg_cdg_import", String(text || ""));
+  if (!r.ok) return infoSheet("Import dungeonu", r.error);
+  closeSheet(); FX.play("save");
+  if (!r.dup) S.dgsrc = "imp";
+  S.cdg = r.id; S.cdgEdit = null; S.dg = null; S.tab = "rpg"; S.rsub = "dungeons";
+  render(); window.scrollTo(0, 0);
+  toast(r.dup ? `Masz już ten dungeon: „${r.name}”.` : `Zaimportowano: „${r.name}”${r.renamed ? " (jako nowa kopia)" : ""}.`, 3500);
 }
 
 /* ---------------- POJEDYNKI (v3.0 Beta 1.5, rozdz. 4.6-4.8, 19) ----------------
