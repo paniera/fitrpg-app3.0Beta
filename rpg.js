@@ -96,7 +96,7 @@ function vlist(box, o) {
   const L = { box, inner: box.firstChild, last: "", gen: 0, src: vArr([]) };
   L.draw = () => {
     const n = L.src.total, cols = o.cols || Math.max(o.minCols || 3, Math.floor(box.clientWidth / o.colW)), rows = Math.ceil(n / cols);
-    L.inner.style.height = (n ? rows * o.rowH : 0) + "px";
+    L.inner.style.height = n ? rows * o.rowH + "px" : "";   // Beta 1.10: pusta lista - wysokość wg komunikatu (był ucięty)
     const top = -box.getBoundingClientRect().top;
     const r0 = Math.max(0, Math.floor(top / o.rowH) - 2), r1 = Math.min(rows, Math.ceil((top + innerHeight) / o.rowH) + 2);
     const key = [cols, r0, r1, n, L.gen].join("/");
@@ -131,7 +131,7 @@ const AW = new Set();                                   // obserwowane elementy 
 function animWatch(root) {
   if (!AIO || document.documentElement.classList.contains("norpganim")) return;
   AW.forEach(el => { if (!el.isConnected) { AIO.unobserve(el); AW.delete(el); } });
-  (root || main()).querySelectorAll(".qi.q5:not(.gray), .qi.q6:not(.gray), .qi.ench, svg.pet").forEach(el => {
+  (root || main()).querySelectorAll(".qi.q5:not(.gray), .qi.q6:not(.gray), .qi.ench, svg.pet, .rbg, .rfr").forEach(el => {
     if (!AW.has(el)) { AIO.observe(el); AW.add(el); }
   });
 }
@@ -215,6 +215,7 @@ function renderRPG() {
 /* Rozdz. 1.5: przy pierwszym wejściu - informacja o warstwie RPG i cofaniu wpisów (można wyłączyć na stałe),
    krótkie wprowadzenie do pominięcia. Wersja Beta: okienko „Funkcja eksperymentalna” przy każdej nowej podstronie. */
 function rpgFirstEntry(sub) {
+  if (S.bgRender) return;                              // Beta 1.10: odświeżenie pod oknem wyniku (rpgSync)
   const labels = { builds: "Buildy", char: "RPG - postać i ekwipunek", smith: "Kowal", ench: "Zaklinacz", merchant: "Handlarz", pets: "Pety",
                    tree: "Drzewko umiejętności", duel: "Pojedynki", collection: "Kolekcja" };
   betaInfo("rpg_" + sub, labels[sub] || "RPG", () => {
@@ -270,7 +271,7 @@ function slotBtn(st, s) {
 const charTop = st => `<span class="coins">${ic("coin", 20)}<b>${st.coins}</b> ${monetW(st.coins)}</span><button class="ghost crys" id="rcrys" title="Kryształy - skrzynie u handlarza">${ic("crystal", 18)}<b>${st.crystals}</b></button><span class="cp">Moc bojowa <b>${st.cp}</b></span>${devOn() ? `<button class="ghost devbtn" id="rdev" aria-label="Tryb developerski">${ic("dev", 20)}</button>` : ""}`;
 const charConf = st => st.conflicts && st.conflicts.length ? `<div class="card small lockwhy">${ic("lock", 14)}Po połączeniu danych z drugim telefonem: ${esc(st.conflicts.map(c => c.text || ("nagroda wpisu nie mogła zostać cofnięta - " + c.why)).join("; "))}.</div>` : "";
 const charFig = st => `<div class="rslots">${RSLOTS_L.map(s => slotBtn(st, s)).join("")}</div>
-    <div class="rprev ${prevCls(st.cosmetics || {})}"><button class="rcust" id="rcust" aria-label="Wygląd postaci i wyposażenia" title="Wygląd postaci i wyposażenia">${ic("brush", 20)}</button>${charSvg(st.character)}
+    <div class="rprev ${prevCls(st.cosmetics || {})}">${stageDeco(st.cosmetics || {})}<button class="rcust" id="rcust" aria-label="Wygląd postaci i wyposażenia" title="Wygląd postaci i wyposażenia">${ic("brush", 20)}</button>${charSvg(st.character)}
       ${st.pet ? `<button class="rpetfig" id="rpet" style="--qc:${st.pet.qcolor}" aria-label="Pet: ${esc(st.pet.name)}">${petSvg(st.pet.art, "", st.pet.name)}<span class="pnm">${esc(st.pet.name)} · ${st.pet.lvl}</span></button>`
         : `<button class="rpetslot" id="rpet" aria-label="Miejsce na peta">${ic("paw", 20)}${st.eggs_ready ? `<i class="dot"></i>` : ""}</button>`}</div>
     <div class="rslots">${RSLOTS_R.map(s => slotBtn(st, s)).join("")}</div>`;
@@ -343,6 +344,13 @@ function charRefresh() {
 /* po zmianie danych z karty przedmiotu: na Postaci tylko potrzebne sekcje, gdzie indziej - zwykłe przerysowanie */
 function rpgAfter() {
   if (S.tab === "rpg" && S.rsub === "char" && $("#rig")) charRefresh(); else render();
+}
+/* v3.0 Beta 1.10: widok POD oknem wyniku odświeżany od razu po wykonaniu czynności (zaklinanie, ulepszenie, rozłożenie,
+   otwarcie skrzyni, wyklucie...) - przycisk, który wykonuje czynność, odświeża ekran. Okno wyniku można zamknąć
+   „Dalej”, „Zamknij” albo dotknięciem obok - widok jest już aktualny. W trakcie nie pokazuje się żadne inne okienko. */
+function rpgSync() {
+  S.bgRender = true;
+  try { rpgAfter(); } catch (e) { console.error("rpgSync", e); } finally { S.bgRender = false; }
 }
 function itemSheet(key, wantSlot = "") {
   const x = call("rpg_item", key);
@@ -428,13 +436,104 @@ function sourcesSheet() {
    z Kolekcji z kłódką i wymaganiem) i „Wyposażenie” (transmog - tylko rysunek, nigdy statystyki). */
 const cTabs = t => `<div class="seg" id="ctab"><button data-ct="me" class="${t === "me" ? "on" : ""}">Postać</button><button data-ct="gear" class="${t === "gear" ? "on" : ""}">${ic("brush", 14)}Wyposażenie</button></div>`;
 const prevCls = c => `bg${c.bg | 0} fr${c.frame | 0}`;
+/* ---------------- v3.0 Beta 1.10: TŁA I RAMKI POSTACI (nagrody Kolekcji) ----------------
+   Sceneria low-poly w SVG (Kuźnia, Las, Zamek, Gwiazdy) z ruchem w CSS (ogień i iskry, świetliki i mgła, chorągwie
+   i pochodnie, migoczące gwiazdy i runiczny krąg) oraz ramki z animowanym połyskiem i klejnotami w rogach. Tryby
+   „Ograniczone” i „Wydajność” zatrzymują ruch, poza ekranem animacje są wstrzymane (animWatch). Tylko wygląd. */
+const prand = (i, k) => { const x = Math.sin(i * 127.1 + k * 311.7 + 1.3) * 43758.5453; return x - Math.floor(x); };
+const f1 = v => (+v).toFixed(1);
+const BG_ART = {
+  1: () => {                                           // Kuźnia: ceglana ściana, palenisko z ogniem, iskry, kowadło
+    let bricks = "";
+    for (let r = 0; r < 10; r++) for (let c = -1; c < 6; c++) {
+      const x = c * 40 + (r % 2) * 20, y = 8 + r * 22, t = prand(r, c);
+      bricks += `<polygon points="${x + 1},${y + 1} ${x + 39},${f1(y + 1 + t * 2)} ${x + 38},${y + 21} ${x + 2},${y + 20}" fill="${["#2b1a12", "#331e14", "#25160f", "#3b2317"][Math.floor(t * 4)]}"/>`;
+    }
+    const em = Array.from({ length: 18 }, (_, i) => `<circle class="em" cx="${f1(68 + prand(i, 1) * 64)}" cy="${f1(200 + prand(i, 2) * 24)}" r="${f1(.8 + prand(i, 3) * 1.6)}" fill="${["#ffd447", "#ff8a1f", "#fff1c2"][i % 3]}" style="--d:${(-prand(i, 4) * 3.4).toFixed(2)}s;--x:${Math.round((prand(i, 5) - .5) * 70)}px;--t:${(2.4 + prand(i, 6) * 1.8).toFixed(2)}s"/>`).join("");
+    return `<defs><radialGradient id="bgk1" cx=".5" cy=".6" r=".6"><stop offset="0" stop-color="#ff9a3a" stop-opacity=".6"/><stop offset=".55" stop-color="#8a2e12" stop-opacity=".22"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+      <linearGradient id="bgk2" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#fff3b0"/><stop offset=".35" stop-color="#ffb52e"/><stop offset=".75" stop-color="#e2531a"/><stop offset="1" stop-color="#7a1d0c"/></linearGradient></defs>
+      <rect width="200" height="300" fill="#1a0f0a"/>${bricks}
+      <path d="M50 234 V148 Q100 88 150 148 V234 Z" fill="#3b2418"/><path d="M50 148 Q100 88 150 148 L144 150 Q100 98 56 150 Z" fill="#5a3522"/>
+      <path d="M58 234 V152 Q100 102 142 152 V234 Z" fill="#0d0604"/>
+      <g class="kfire"><path d="M62 234 C64 204 76 198 80 178 C88 194 92 170 100 148 C106 172 114 188 120 168 C126 190 138 204 138 234 Z" fill="url(#bgk2)"/>
+        <path d="M78 234 C80 214 90 208 95 190 C100 206 108 210 110 196 C116 212 122 222 122 234 Z" fill="#fff3b0" fill-opacity=".85"/></g>
+      <rect class="kglow" width="200" height="300" fill="url(#bgk1)"/>
+      <polygon points="0,238 200,232 200,300 0,300" fill="#140b07"/><polygon points="0,238 200,232 200,240 0,246" fill="#2e180e"/>
+      <ellipse class="kglow" cx="100" cy="262" rx="88" ry="17" fill="#ff8a2a" fill-opacity=".2"/>
+      <g transform="translate(4,226)"><polygon points="0,6 38,6 33,12 24,14 24,24 31,28 6,28 13,24 13,14 4,12" fill="#3e444f"/><polygon points="0,6 38,6 36,9 2,9" fill="#8c96a3"/></g>
+      <g transform="translate(164,112)"><rect width="32" height="5" fill="#4a2e1c"/><rect x="5" y="5" width="3" height="36" fill="#6e7785"/><rect x="1" y="39" width="11" height="8" fill="#8c96a3"/><rect x="19" y="5" width="2.6" height="42" fill="#7a5230"/><polygon points="14,46 27,46 25,53 16,53" fill="#9aa4b2"/></g>
+      ${em}`;
+  },
+  2: () => {                                           // Las: księżyc, promienie, trzy warstwy świerków, mgła, świetliki
+    const tree = (x, y, h, w, c) => `<polygon points="${f1(x)},${f1(y - h)} ${f1(x + w)},${f1(y - h * .38)} ${f1(x - w)},${f1(y - h * .38)}" fill="${c}"/><polygon points="${f1(x)},${f1(y - h * .72)} ${f1(x + w * 1.3)},${f1(y)} ${f1(x - w * 1.3)},${f1(y)}" fill="${c}"/>`;
+    const row = (n, y, h, w, c, k, skip) => Array.from({ length: n }, (_, i) => { const x = i * 200 / (n - 1) + (prand(i, k) - .5) * 14; return skip && x > 62 && x < 138 ? "" : tree(x, y + prand(i, k + 1) * 6, h * (.8 + prand(i, k + 2) * .4), w, c); }).join("");
+    const ff = Array.from({ length: 14 }, (_, i) => `<g class="ff" style="--d:${(-prand(i, 7) * 5).toFixed(2)}s;--d2:${(-prand(i, 8) * 2.3).toFixed(2)}s;--t:${(4 + prand(i, 9) * 4).toFixed(2)}s;--x:${Math.round((prand(i, 10) - .5) * 40)}px;--y:${Math.round((prand(i, 11) - .5) * 30)}px"><circle cx="${f1(10 + prand(i, 12) * 180)}" cy="${f1(150 + prand(i, 13) * 100)}" r="3.2" fill="#d8ff7a" fill-opacity=".25"/><circle cx="${f1(10 + prand(i, 12) * 180)}" cy="${f1(150 + prand(i, 13) * 100)}" r="1.1" fill="#f4ffc4"/></g>`).join("");
+    return `<defs><linearGradient id="bgl1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0b2533"/><stop offset=".55" stop-color="#143d31"/><stop offset="1" stop-color="#0a1a14"/></linearGradient>
+      <linearGradient id="bgl2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#cfe9da" stop-opacity="0"/><stop offset=".5" stop-color="#cfe9da" stop-opacity=".22"/><stop offset="1" stop-color="#cfe9da" stop-opacity="0"/></linearGradient></defs>
+      <rect width="200" height="300" fill="url(#bgl1)"/>
+      <circle cx="152" cy="46" r="34" fill="#e9f7d8" fill-opacity=".08"/><circle cx="152" cy="46" r="15" fill="#f2f8e6"/><circle cx="147" cy="42" r="3" fill="#d9e6cc"/><circle cx="157" cy="51" r="2" fill="#d9e6cc"/>
+      <polygon class="ray" points="140,40 30,300 80,300" fill="#e8ffe0" fill-opacity=".07"/><polygon class="ray r2" points="146,44 96,300 130,300" fill="#e8ffe0" fill-opacity=".06"/><polygon class="ray" points="150,48 160,300 196,300" fill="#e8ffe0" fill-opacity=".05"/>
+      ${row(9, 214, 118, 15, "#1b4a35", 1)}
+      <rect class="mist" x="-40" y="176" width="280" height="64" fill="url(#bgl2)"/>
+      ${row(8, 236, 132, 17, "#113426", 4)}
+      <polygon points="0,244 200,238 200,300 0,300" fill="#0a1d13"/><ellipse cx="100" cy="262" rx="80" ry="12" fill="#1f4a2c" fill-opacity=".7"/>
+      ${row(6, 300, 190, 24, "#061510", 9, true)}
+      ${ff}`;
+  },
+  3: () => {                                           // Zamek: niebo o zmierzchu, chmury, mury z wieżami, chorągwie, pochodnie
+    const bat = (x0, x1, y) => { let s = ""; for (let x = x0; x < x1; x += 10) s += `<rect x="${x}" y="${y - 7}" width="6" height="7" fill="#241d33"/>`; return s; };
+    const win = (x, y) => `<rect class="win" x="${x}" y="${y}" width="5" height="8" rx="2.5" fill="#ffcf6a"/>`;
+    const flag = x => `<rect x="${x}" y="40" width="1.6" height="34" fill="#c9b48e"/><polygon class="flag" points="${x + 1.6},41 ${x + 22},45 ${x + 1.6},52" fill="#c8303c"/>`;
+    const torch = x => `<rect x="${x - 1.5}" y="196" width="3" height="12" fill="#4a2e1c"/><g class="torch"><path d="M${x - 4} 196 Q${x} 180 ${x + 4} 196 Z" fill="#ff8a1f"/><path d="M${x - 2} 196 Q${x} 186 ${x + 2} 196 Z" fill="#fff1c2"/></g><circle class="win" cx="${x}" cy="192" r="14" fill="#ffb347" fill-opacity=".18"/>`;
+    return `<defs><linearGradient id="bgz1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c1840"/><stop offset=".5" stop-color="#5a3560"/><stop offset=".78" stop-color="#e8834a"/><stop offset="1" stop-color="#f6bd6a"/></linearGradient></defs>
+      <rect width="200" height="300" fill="url(#bgz1)"/>
+      <circle class="win" cx="100" cy="134" r="50" fill="#ffd27a" fill-opacity=".22"/><circle cx="100" cy="134" r="24" fill="#ffd98c"/><circle cx="100" cy="134" r="17" fill="#ffe7b0"/>
+      <g class="cloud"><ellipse cx="40" cy="62" rx="30" ry="7" fill="#fff" fill-opacity=".14"/><ellipse cx="58" cy="57" rx="18" ry="6" fill="#fff" fill-opacity=".12"/></g>
+      <g class="cloud c2"><ellipse cx="120" cy="104" rx="34" ry="6" fill="#ffd9c0" fill-opacity=".16"/><ellipse cx="138" cy="99" rx="16" ry="5" fill="#ffd9c0" fill-opacity=".14"/></g>
+      <rect x="0" y="150" width="200" height="90" fill="#241d33"/>${bat(0, 200, 150)}
+      <rect x="4" y="84" width="44" height="156" fill="#2c2440"/>${bat(4, 48, 84)}<polygon points="0,84 26,46 52,84" fill="#3a2440"/>
+      <rect x="152" y="84" width="44" height="156" fill="#2c2440"/>${bat(152, 196, 84)}<polygon points="148,84 174,46 200,84" fill="#3a2440"/>
+      ${flag(25)}${flag(173)}${win(18, 104)}${win(33, 124)}${win(160, 112)}${win(176, 132)}${win(24, 170)}${win(170, 176)}
+      <path d="M66 240 V182 Q100 148 134 182 V240 Z" fill="#120e1c"/><path d="M66 182 Q100 148 134 182" fill="none" stroke="#3d3352" stroke-width="3"/>
+      ${torch(58)}${torch(142)}
+      <polygon points="0,240 200,240 200,300 0,300" fill="#2d2a36"/>
+      <path d="M0 252 H200 M0 268 H200 M0 286 H200 M40 240 L20 300 M80 240 L72 300 M120 240 L128 300 M160 240 L180 300" stroke="#3d3948" stroke-width="1.2"/>`;
+  },
+  4: () => {                                           // Gwiazdy: mgławice, zorza, migoczące gwiazdy, spadająca gwiazda, krąg runiczny
+    const st = Array.from({ length: 36 }, (_, i) => `<circle class="st" cx="${f1(prand(i, 1) * 200)}" cy="${f1(prand(i, 2) * 230)}" r="${f1(.4 + prand(i, 3) * 1.1)}" fill="${prand(i, 4) > .8 ? "#c9e4ff" : "#ffffff"}" style="--d:${(-prand(i, 5) * 4).toFixed(2)}s;--t:${(2 + prand(i, 6) * 3).toFixed(2)}s"/>`).join("");
+    const sp = [[34, 40], [168, 78], [24, 150], [178, 168], [120, 26]].map(([x, y], i) => `<polygon class="sp" points="${x},${y - 6} ${x + 1.4},${y - 1.4} ${x + 6},${y} ${x + 1.4},${y + 1.4} ${x},${y + 6} ${x - 1.4},${y + 1.4} ${x - 6},${y} ${x - 1.4},${y - 1.4}" fill="#fff8d6" style="--d:${(-i * .8).toFixed(1)}s"/>`).join("");
+    const runes = Array.from({ length: 12 }, (_, i) => { const a = i * Math.PI / 6, x = 64 * Math.cos(a), y = 64 * Math.sin(a); return `<polygon points="${f1(x)},${f1(y - 5)} ${f1(x + 4)},${f1(y)} ${f1(x)},${f1(y + 5)} ${f1(x - 4)},${f1(y)}" fill="${i % 2 ? "#5ccfee" : "#c79bff"}"/>`; }).join("");
+    return `<defs><linearGradient id="bgg1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#05040f"/><stop offset=".6" stop-color="#140b33"/><stop offset="1" stop-color="#2a1250"/></linearGradient>
+      <radialGradient id="bgg2"><stop offset="0" stop-color="#8b4ff0" stop-opacity=".55"/><stop offset="1" stop-color="#8b4ff0" stop-opacity="0"/></radialGradient>
+      <radialGradient id="bgg3"><stop offset="0" stop-color="#2f8de0" stop-opacity=".45"/><stop offset="1" stop-color="#2f8de0" stop-opacity="0"/></radialGradient>
+      <radialGradient id="bgg4"><stop offset="0" stop-color="#e0479e" stop-opacity=".35"/><stop offset="1" stop-color="#e0479e" stop-opacity="0"/></radialGradient>
+      <linearGradient id="bgg5" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#4fd88a" stop-opacity="0"/><stop offset=".4" stop-color="#4fd88a" stop-opacity=".5"/><stop offset=".7" stop-color="#5ccfee" stop-opacity=".45"/><stop offset="1" stop-color="#5ccfee" stop-opacity="0"/></linearGradient>
+      <linearGradient id="bgg6" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff"/></linearGradient></defs>
+      <rect width="200" height="300" fill="url(#bgg1)"/>
+      <ellipse class="neb" cx="56" cy="92" rx="70" ry="44" fill="url(#bgg2)"/><ellipse class="neb n2" cx="150" cy="150" rx="64" ry="40" fill="url(#bgg3)"/><ellipse class="neb" cx="120" cy="50" rx="50" ry="28" fill="url(#bgg4)"/>
+      <path class="aur" d="M-20 70 Q30 40 70 66 T150 58 T230 70 L230 96 Q180 80 140 92 T60 90 T-20 98 Z" fill="url(#bgg5)"/>
+      ${st}${sp}
+      <line class="shoot" x1="20" y1="34" x2="44" y2="44" stroke="url(#bgg6)" stroke-width="1.6" stroke-linecap="round"/>
+      <ellipse class="rglow" cx="100" cy="262" rx="84" ry="22" fill="#9b7bff" fill-opacity=".22"/>
+      <g transform="translate(100,262) scale(1,.3)"><g class="rune"><circle r="74" fill="none" stroke="#9b7bff" stroke-width="3"/><circle r="56" fill="none" stroke="#5ccfee" stroke-width="2" stroke-dasharray="7 6"/>
+        <polygon points="0,-50 43,25 -43,25" fill="none" stroke="#c79bff" stroke-width="2"/><polygon points="0,50 43,-25 -43,-25" fill="none" stroke="#c79bff" stroke-width="2"/>${runes}</g></g>`;
+  },
+};
+function stageDeco(c) {
+  const bg = (c && c.bg) | 0, fr = (c && c.frame) | 0;
+  return (BG_ART[bg] ? `<div class="rbg rbg${bg}" aria-hidden="true"><svg viewBox="0 0 200 300" preserveAspectRatio="xMidYMid slice">${BG_ART[bg]()}</svg></div>` : "") +
+    (fr ? `<div class="rfr rfr${fr}" aria-hidden="true"><i class="c1"></i><i class="c2"></i><i class="c3"></i><i class="c4"></i></div>` : "");
+}
 function customSheet(start) {
   const o = call("rpg_cosmetic_options"), cur = Object.assign({}, start || o.current);
   const lk = (k, i) => (o.locks[k] || {})[String(i)];
   const sw = (k, list) => `<div class="swatches" data-k="${k}">${list.map((c, i) => `<button class="sw ${cur[k] === i ? "on" : ""}${lk(k, i) ? " locked" : ""}" data-v="${i}" style="background:${c}" aria-label="${esc(lk(k, i) || k + " " + (i + 1))}">${lk(k, i) ? ic("lock", 12) : ""}</button>`).join("")}</div>`;
   const chips = (k, list) => `<div class="chips" data-k="${k}">${list.map((t, i) => `<button class="chip ${cur[k] === i ? "on" : ""}${lk(k, i) ? " locked" : ""}" data-v="${i}">${lk(k, i) ? ic("lock", 11) : ""}${esc(t)}</button>`).join("")}</div>`;
+  /* Beta 1.10: zablokowaną opcję można PODEJRZEĆ na postaci (z wymaganiem) - zapis jest wtedy niemożliwy */
+  const peeks = () => Object.keys(cur).filter(k => lk(k, cur[k]));
   sheet(`<h2>${ic("brush", 22)}Wygląd</h2>${cTabs("me")}<div class="muted small">Wygląd nie zmienia statystyk ani danych treningowych.</div>
-    <div class="rprev small-prev ${prevCls(cur)}" id="cprev">${charSvg(call("rpg_preview", JSON.stringify(cur)))}</div>
+    <div class="rprev small-prev ${prevCls(cur)}" id="cprev">${stageDeco(cur)}${charSvg(call("rpg_preview", JSON.stringify(cur)))}</div>
+    <div class="small lockwhy cpeek" id="cpeek" hidden></div>
     <div class="small"><b>Skóra</b></div>${sw("skin", o.skin)}
     <div class="small"><b>Kolor włosów</b></div>${sw("hairColor", o.hairColor)}
     <div class="small"><b>Fryzura</b></div>${chips("hair", o.hair)}
@@ -442,24 +541,34 @@ function customSheet(start) {
     <div class="small"><b>Akcent</b></div>${sw("accent", o.accent)}
     <div class="small" style="margin-top:6px"><b>Tło</b></div>${chips("bg", o.bg)}
     <div class="small"><b>Ramka</b></div>${chips("frame", o.frame)}
-    <div class="muted small">${ic("lock", 11)} - nagroda Kolekcji, jeszcze zablokowana (dotknij, żeby zobaczyć wymaganie).</div>
+    <div class="muted small">${ic("lock", 11)} - nagroda Kolekcji, jeszcze zablokowana. Dotknij, żeby zobaczyć ją na postaci (podgląd) i wymaganie.</div>
     <div class="btns"><button id="cdef">Domyślny wygląd</button></div>
     <div class="btns"><button id="cx">Anuluj</button><button class="primary" id="cok">Zapisz wygląd</button></div>`, s => {
+    const peekInfo = () => {
+      const pk = peeks(), box = $("#cpeek", s), ok = $("#cok", s);
+      box.hidden = !pk.length;
+      box.innerHTML = pk.length ? `${ic("lock", 14)}<b>Podgląd zablokowanej nagrody.</b> ${pk.map(k => esc(lk(k, cur[k]))).join("; ")}. Wybierz odblokowaną opcję, żeby zapisać wygląd.` : "";
+      ok.disabled = !!pk.length;
+      ok.textContent = pk.length ? "Tylko podgląd" : "Zapisz wygląd";
+    };
     s.onclick = e => {
       const t = e.target.closest("[data-ct]");
       if (t) return t.dataset.ct === "gear" ? transmogSheet() : null;
       const b = e.target.closest("[data-v]"); if (!b) return;
       const k = b.parentElement.dataset.k;
-      if (lk(k, b.dataset.v)) return toast("Zablokowane - " + lk(k, b.dataset.v) + ".", 3500);
       cur[k] = +b.dataset.v;
-      b.parentElement.querySelectorAll("[data-v]").forEach(x => x.classList.toggle("on", x === b));
+      b.parentElement.querySelectorAll("[data-v]").forEach(x => { x.classList.toggle("on", x === b); x.classList.toggle("peek", x === b && !!lk(k, b.dataset.v)); });
       const p = $("#cprev", s);
       p.className = `rprev small-prev ${prevCls(cur)}`;
-      p.innerHTML = charSvg(call("rpg_preview", JSON.stringify(cur)));
+      p.innerHTML = stageDeco(cur) + charSvg(call("rpg_preview", JSON.stringify(cur)));
+      peekInfo();
+      if (lk(k, b.dataset.v)) FX.play("tap");
     };
+    peekInfo();
     $("#cdef", s).onclick = () => customSheet(Object.assign({}, o.defaults));
     $("#cx", s).onclick = closeSheet;
     $("#cok", s).onclick = () => {
+      if (peeks().length) return toast("To tylko podgląd - ta opcja jest jeszcze zablokowana.", 3500);
       const r = call("rpg_cosmetic", JSON.stringify(cur));
       if (!r.ok) return toast(r.error, 4000);
       closeSheet(); toast("Wygląd zapisany."); rpgAfter();
@@ -473,7 +582,7 @@ function transmogSheet() {
     rpgIcons(x.rows.flatMap(r => [r.real && r.real.def_id, r.look && r.look.def_id]).filter(Boolean));
     sheet(`<h2>${ic("brush", 22)}Wygląd</h2>${cTabs("gear")}
       <div class="card small tmhead"><b>WYGLĄD – nie zmienia statystyk</b><div class="muted">Zmienia tylko rysunek postaci. Sloty, statystyki, Moc bojowa i zestawy zawsze pochodzą z założonych przedmiotów. Wygląd wybierasz spośród przedmiotów odkrytych choć raz - także sprzedanych.</div></div>
-      <div class="rprev small-prev ${prevCls(RPG.st ? RPG.st.cosmetics : {})}" id="cprev">${charSvg(call("rpg_preview", "{}"))}</div>
+      <div class="rprev small-prev ${prevCls(RPG.st ? RPG.st.cosmetics : {})}" id="cprev">${stageDeco(RPG.st ? RPG.st.cosmetics : {})}${charSvg(call("rpg_preview", "{}"))}</div>
       <div class="list">${x.rows.map(r => `<div class="item${r.real ? " tap" : ""}" data-ts="${r.slot}">${r.real ? itemIcon(r.real.def_id, r.real.q, { lvl: r.real.lvl, cls: "tiny" }) : `<span class="tinyc muted">${ic("close", 14)}</span>`}
         <div class="nm"><b>${esc(r.slot_name)}</b><span class="small blk">Założony: ${r.real ? `${esc(r.real.name)} <span class="muted">(${esc(r.real.qname)}, poziom ${r.real.lvl})</span>` : `<span class="muted">pusto - wygląd działa tylko na założonym przedmiocie</span>`}</span>
         <span class="small blk ${r.look ? "gold" : "muted"}">${r.look ? `${ic("brush", 12)}Wygląd na postaci: ${esc(r.look.name)}` : "Wygląd na postaci: jak założony"}</span></div>${r.real ? `<span class="muted">›</span>` : ""}</div>`).join("")}</div>
@@ -486,8 +595,8 @@ function transmogSheet() {
         const r = e.target.closest("[data-ts]");
         if (r && x.rows.find(y => y.slot === r.dataset.ts).real) transmogPick(r.dataset.ts);
       };
-      $("#tclr", s).onclick = () => { call("rpg_transmog_clear"); FX.play("tap"); toast("Wygląd przywrócony z wyposażenia."); transmogSheet(); };
-      $("#tx", s).onclick = () => { closeSheet(); rpgAfter(); };
+      $("#tclr", s).onclick = () => { call("rpg_transmog_clear"); rpgSync(); FX.play("tap"); toast("Wygląd przywrócony z wyposażenia."); transmogSheet(); };
+      $("#tx", s).onclick = closeSheet;                // Beta 1.10: postać odświeżona już przy każdej zmianie
     });
   });
 }
@@ -508,7 +617,7 @@ function transmogPick(slot) {
     fill(first);
     let t = 0;
     $("#tmq", s).oninput = e => { text = e.target.value; clearTimeout(t); t = setTimeout(() => fill(call("rpg_transmog_options", slot, text)), 150); };
-    const set = def => { const r = call("rpg_transmog_set", slot, def); if (!r.ok) return toast(r.error, 4000); FX.play("tap"); transmogSheet(); };
+    const set = def => { const r = call("rpg_transmog_set", slot, def); if (!r.ok) return toast(r.error, 4000); rpgSync(); FX.play("tap"); transmogSheet(); };
     $("#tml", s).onclick = e => { const d = e.target.closest("[data-td]"); if (d) set(d.dataset.td); };
     $("#tm1", s).onclick = () => set("");
     $("#tm0", s).onclick = transmogSheet;
@@ -1041,6 +1150,7 @@ async function chestOpen(iid) {
     if (!r.ok) return toast(r.error, 4000);
     try { await S.saving; } catch (e) { S.saveFailed = true; }
     if (S.saveFailed) { call("rpg_chest_rollback", r.id); return infoSheet("Nie udało się zapisać", "Otwarcie zostało anulowane - skrzynia jest nadal zamknięta."); }
+    rpgSync();                                         // Beta 1.10: ekwipunek pod oknem od razu aktualny
     rpgIcons([...r.mats.map(m => m.def_id), ...r.items.map(x => x.def_id)]);
     chestAnim(r.q, () => chestDone(r));
   } finally { RPG.opening = false; }
@@ -1072,7 +1182,7 @@ function chestDone(r) {
     ${r.items.length ? `<div class="small pos" style="margin-bottom:4px">${ic("sparkle", 13)}W skrzyni był przedmiot wyposażenia!</div>` : ""}
     <div class="list">${html}</div>
     <div class="btns"><button id="o0">Zamknij</button><button class="primary" id="o1">${ic("chest", 15)}Skrzynie</button></div>`, s => {
-    $("#o0", s).onclick = () => { closeSheet(); render(); };
+    $("#o0", s).onclick = closeSheet;                  // Beta 1.10: widok odświeżony już przy otwarciu (rpgSync)
     $("#o1", s).onclick = () => { closeSheet(); S.rsub = "merchant"; RPG.mtab = "chest"; render(); };
     s.querySelectorAll("[data-lk]").forEach(b => (b.onclick = () => itemSheet(b.dataset.lk)));
   });
@@ -1205,8 +1315,8 @@ function matTargetSheet(def, tq, k = 1) {
           sheet(`<h2>${ic("hammer", 22)}Gotowe!</h2><div class="ihead">${itemIcon(res.def_id, res.q, { n: res.n, cls: "big upq" })}<div class="grow"><b>${esc(res.name)}</b>
             <div class="small"><b style="color:${res.qcolor}">${res.qsym} · ${esc(res.qname)}</b> · otrzymano ${res.n} szt.</div></div></div>
             <div class="btns"><button id="g1">Dalej</button><button class="primary" id="g0">Zamknij</button></div>`, s2 => {
-            $("#g0", s2).onclick = () => { closeSheet(); render(); };
-            $("#g1", s2).onclick = () => { render(); matTargetSheet(def, tq, 1); };
+            $("#g0", s2).onclick = closeSheet;
+            $("#g1", s2).onclick = () => matTargetSheet(def, tq, 1);
           });
         }), false);
     };
@@ -1271,9 +1381,9 @@ function craftDone(r) {
     <div class="ihead">${itemIcon(r.def_id, r.q, { cls: "big upq" })}<div class="grow"><b style="color:${r.qcolor}">${esc(r.name)}</b>
       <div class="small"><b style="color:${r.qcolor}">${r.qsym} · ${esc(r.qname)}</b> · poziom 0</div><div class="small muted">Przedmiot jest w ekwipunku.</div></div></div>
     <div class="btns"><button id="w0">Zamknij</button><button id="w2">Pokaż</button><button class="primary" id="w1">${ic("hammer", 15)}Ulepsz</button></div>`, s => {
-    $("#w0", s).onclick = () => { closeSheet(); render(); };
-    $("#w2", s).onclick = () => { render(); itemSheet(r.iid); };
-    $("#w1", s).onclick = () => { render(); smithSheet(r.iid); };
+    $("#w0", s).onclick = closeSheet;
+    $("#w2", s).onclick = () => itemSheet(r.iid);
+    $("#w1", s).onclick = () => smithSheet(r.iid);
   });
   FX.vibrate([20, 40, 20]);
 }
@@ -1295,7 +1405,7 @@ function dismSheet(iid) {
 function dismDone(r) {
   sheet(`<h2>${ic("hammer", 22)}Rozłożono</h2>
     <div class="list">${r.out.map(o => `<div class="item">${itemIcon(o.def_id, o.q, { nosym: true })}<div class="nm"><b style="color:${o.qcolor}">${esc(o.name)} ×${o.n}</b><span class="muted small blk">${esc(o.qname)}</span></div></div>`).join("")}</div>
-    <div class="btns"><button class="primary" id="z9">Dalej</button></div>`, s => { $("#z9", s).onclick = () => { closeSheet(); render(); }; });
+    <div class="btns"><button class="primary" id="z9">Dalej</button></div>`, s => { $("#z9", s).onclick = closeSheet; });
   FX.play("coin");
 }function smithLines(lines, coins, coinsHave, coinsOk) {
   return lines.map(l => `<div class="row small sline ${l.ok ? "" : "miss"}">${itemIcon(l.def_id, l.q, { nosym: true, cls: "tiny" })}
@@ -1337,6 +1447,7 @@ async function smithRun(doCall, done) {
     call("rpg_smith_rollback", r.id);
     return infoSheet("Nie udało się zapisać", "Czynność u kowala została anulowana - nic nie zostało zużyte ani utracone. Spróbuj ponownie albo pobierz kopię danych (Ustawienia → Kopie zapasowe).");
   }
+  rpgSync();                                           // Beta 1.10: odświeżenie przy wykonaniu, nie przy „Dalej”
   forgeAnim(r.def_id, r.q, () => done(r));
 }
 function forgeAnim(defId, q, then) {
@@ -1364,8 +1475,8 @@ function smithDone(r, iid) {
       <div class="small"><b style="color:${r.qcolor}">${r.qsym} · ${esc(r.qname)}</b> · poziom ${r.lvl}/10</div><div class="small pos">${esc(r.label)}</div></div></div>
     ${rows ? `<div class="card">${rows}</div>` : ""}
     <div class="btns"><button id="d0">Zamknij</button><button class="primary" id="d1">${ic("hammer", 15)}Dalej u kowala</button></div>`, s => {
-    $("#d0", s).onclick = () => { closeSheet(); render(); };
-    $("#d1", s).onclick = () => { render(); smithSheet(iid); };
+    $("#d0", s).onclick = closeSheet;
+    $("#d1", s).onclick = () => smithSheet(iid);
   });
   FX.vibrate([20, 40, 20]);
 }
@@ -1393,7 +1504,7 @@ function smithMatSheet(key, k) {
         smithRun(() => call("rpg_smith_mat_do", key, x.k, token), res => {
           sheet(`<h2>${ic("hammer", 22)}Gotowe!</h2><div class="ihead">${itemIcon(res.def_id, res.q, { n: res.n, cls: "big upq" })}<div class="grow"><b>${esc(res.name)}</b>
             <div class="small"><b style="color:${res.qcolor}">${res.qsym} · ${esc(res.qname)}</b> · otrzymano ${res.n} szt.</div></div></div>
-            <div class="btns"><button class="primary" id="g0">Zamknij</button></div>`, s2 => ($("#g0", s2).onclick = () => { closeSheet(); render(); }));
+            <div class="btns"><button class="primary" id="g0">Zamknij</button></div>`, s2 => ($("#g0", s2).onclick = closeSheet));
         }), false);
     };
   });
@@ -1565,6 +1676,7 @@ async function enchRun(doCall, done) {
     call("rpg_ench_rollback", r.id);
     return infoSheet("Nie udało się zapisać", "Czynność u zaklinacza została anulowana - nic nie zostało zużyte. Spróbuj ponownie albo pobierz kopię danych (Ustawienia → Kopie zapasowe).");
   }
+  rpgSync();                                           // Beta 1.10: odświeżenie przy wykonaniu, nie przy „Dalej”
   enchAnim(r.anim || r.def_id, () => done(r));
 }
 /* Krąg runiczny i unoszący się przedmiot (ok. 1,1 s) - z ustawieniem „Animacje RPG” wyłączonym wynik jest od razu. */
@@ -1597,8 +1709,8 @@ function enchDone(r) {
         <div class="small"><b style="color:${r.qcolor}">${r.qsym} · ${esc(r.qname)}</b></div><div class="muted small">${esc(r.src)} - zniszczony.</div></div></div>
       <div class="muted small">Zwój możesz nałożyć na: ${esc(r.scroll.fits)} - jakości ${esc(r.scroll.qmax)} albo niższej.</div>
       <div class="btns"><button id="d0">Zamknij</button><button class="primary" id="d1">${ic("enchant", 15)}Pokaż zwój</button></div>`, s => {
-      $("#d0", s).onclick = () => { closeSheet(); render(); };
-      $("#d1", s).onclick = () => { render(); scrollSheet(r.key); };
+      $("#d0", s).onclick = closeSheet;
+      $("#d1", s).onclick = () => scrollSheet(r.key);
     });
     FX.play(r.scroll.neg ? "runeBad" : "runeGood"); FX.vibrate([20, 40, 20]);
     return;
@@ -1612,8 +1724,8 @@ function enchDone(r) {
     <div class="card"><b class="small">Zaklęcia teraz (${r.rows.length}/3)</b><div class="ench-list">${rows}</div></div>
     ${r.frm && r.frm.length ? `<div class="card muted"><b class="small">Poprzednio</b><div class="ench-list">${enchRows(r.frm)}</div></div>` : ""}
     <div class="btns"><button id="d0">Zamknij</button><button class="primary" id="d1">${ic("enchant", 15)}Dalej u zaklinacza</button></div>`, s => {
-    $("#d0", s).onclick = () => { closeSheet(); render(); };
-    $("#d1", s).onclick = () => { render(); enchSheet(r.key, 1); };
+    $("#d0", s).onclick = closeSheet;
+    $("#d1", s).onclick = () => enchSheet(r.key, 1);
   });
   if (zero) FX.play("fizzle");
   else if (anim) r.rows.forEach((x, i) => setTimeout(() => FX.play(x.neg ? "runeBad" : "runeGood"), d0 + i * step));
@@ -1624,8 +1736,14 @@ function enchDone(r) {
 /* ---------------- TRYB DEVELOPERSKI (v3.0 Beta 1.3) ----------------
    Włącznik: Ustawienia → Tryb developerski (ustawienie tego telefonu, wspólne dla profili). Czynności zapisują dane RPG
    AKTYWNEGO profilu jako zdarzenia „dev” (fitrpg_rpg_dev.py): bez XP, bez wpisów w historii, bez wpływu na cofanie. */
+/* v3.0 Beta 1.10: tryb developerski DOMYŚLNIE WYŁĄCZONY - włącznik jest zapamiętany osobno dla profilu i wersji bety:
+   nowy profil i każda nowa wersja startują z wyłączonym (dodane wcześniej przedmioty i nagrody zostają). */
 const KEY_DEV = "fitrpg_v3beta_dev";
-const devOn = () => localStorage.getItem(KEY_DEV) === "1";
+const devKey = () => { let p = ""; try { p = activeProfile().id || ""; } catch (e) { /* brak profilu */ } return `${KEY_DEV}:${p}`; };
+const devVer = () => String(APP_VERSION).split("-mobile")[0];
+const devOn = () => localStorage.getItem(devKey()) === devVer();
+const devSet = on => { localStorage.removeItem(KEY_DEV); if (on) localStorage.setItem(devKey(), devVer()); else localStorage.removeItem(devKey()); };
+try { localStorage.removeItem(KEY_DEV); } catch (e) { /* stary wspólny włącznik (do Bety 1.9) - wyłączony */ }
 const DEV = { cat: "", text: "", sel: null, q: 1, n: 1, lvl: 0, ench: "none", tier: 5, dn: 10, info: null, ready: true };
 const DEV_CATS = [["", "Wszystko"], ["currency", "Waluty"], ["weapon", "Broń"], ["armor", "Zbroje"], ["offhand", "Lewa ręka"],
                   ["jewelry", "Biżuteria"], ["material", "Surowce"], ["treasure", "Skarby"], ["special", "Specjalne"]];
@@ -1677,7 +1795,7 @@ function devAddSheet() {
     <div class="list" id="dvlist">${list()}</div>
     <div class="btns"><button id="dvb">‹ Wróć</button><button id="dvx">Zamknij</button></div>`, s => {
     $("#dvb", s).onclick = devMenu;
-    $("#dvx", s).onclick = () => { closeSheet(); render(); };
+    $("#dvx", s).onclick = closeSheet;
     $("#dvq", s).oninput = e => { DEV.text = e.target.value; $("#dvlist", s).innerHTML = list(); };
     const n = $("#dvn", s);
     if (n) n.oninput = () => { DEV.n = devNum(n.value, max); const w = $("#dvwarn", s); if (w) w.style.display = DEV.n > 300 ? "" : "none"; };
@@ -1705,6 +1823,7 @@ async function devRun(doCall, done) {
   if (!r.ok) return toast(r.error, 4500);
   try { await S.saving; } catch (e) { S.saveFailed = true; }
   if (S.saveFailed) { call("rpg_chest_rollback", r.id); return infoSheet("Nie udało się zapisać", "Czynność została anulowana - dane się nie zmieniły."); }
+  rpgSync();                                           // Beta 1.10: saldo i ekwipunek pod oknem od razu aktualne
   done(r);
 }
 function devSimSheet() {
@@ -1749,7 +1868,7 @@ function devSimDone(r) {
       <div class="row"><span class="grow">Archiwalne (powinno być 0)</span><b>${m.legacy || 0}</b></div>
       <div class="row"><span class="grow">Jajka</span><b>+${m.eggs}</b></div></div>
     <div class="btns"><button id="dr0">Zamknij</button><button class="primary" id="dr1">Jeszcze raz</button></div>`, s => {
-    $("#dr0", s).onclick = () => { closeSheet(); render(); };
+    $("#dr0", s).onclick = closeSheet;
     $("#dr1", s).onclick = devSimSheet;
   });
   FX.play("loot"); FX.vibrate([20, 40, 20]);
@@ -1881,6 +2000,7 @@ async function petHatch(key) {
     if (!r.ok) return toast(r.error, 4000);
     try { await S.saving; } catch (e) { S.saveFailed = true; }
     if (S.saveFailed) { call("rpg_pet_rollback", r.id); return infoSheet("Nie udało się zapisać", "Wyklucie zostało anulowane - jajko jest nadal w ekwipunku."); }
+    rpgSync();                                         // Beta 1.10: nowy pet widoczny pod oknem od razu
     rpgIcons(["special_EGG", "pet_" + r.pet.species]);
     hatchAnim(r.egg_q, r.pet, () => hatchDone(r));
   } finally { RPG.hatching = false; }
@@ -1914,10 +2034,10 @@ function hatchDone(r) {
     <div class="small"><b>Nadaj imię</b> <span class="muted">(możesz zmienić później)</span></div>
     <input id="hnm" maxlength="20" value="${esc(p.name)}" autocomplete="off">
     <div class="btns"><button id="hn0">Zostaw „${esc(p.name)}”</button><button class="primary" id="hn1">Zapisz imię</button></div>`, s => {
-    $("#hn0", s).onclick = () => { closeSheet(); render(); };
+    $("#hn0", s).onclick = closeSheet;
     $("#hn1", s).onclick = async () => {
       const v = $("#hnm", s).value;
-      if (!v.trim() || v.trim() === p.name) { closeSheet(); return render(); }
+      if (!v.trim() || v.trim() === p.name) return closeSheet();
       S.saveFailed = false;
       const x = call("rpg_pet_rename", p.id, v, smithToken());
       if (!x.ok) return toast(x.error, 3500);
@@ -2264,29 +2384,30 @@ const duelName = a => (a === "pet" && DU.cards ? (DU.cards[DU.side].pet || {}).a
 function focusPips(n, max, cls = "") {
   return `<span class="fpips ${cls}" title="Skupienie ${n} / ${max}">${Array.from({ length: max }, (_, i) => `<i class="${i < n ? "on" : ""}"></i>`).join("")}</span>`;
 }
+/* v3.0 Beta 1.10: plansza (postacie i pet) budowana RAZ na walkę - kolejne rundy zmieniają tylko liczby, paski
+   i przyciski (duelPaint). Wcześniej każda runda przerysowywała całą arenę, a efekty były klasami CSS, które się
+   wzajemnie zagłuszały (np. postać, która atakowała pierwsza, nie pokazywała otrzymanego ciosu). */
 function duelArena() {
   const st = DU.st, me = DU.side, op = 1 - me, c = DU.cards, M = duelMeta();
-  const foc = st.focus || [M.focus.start, M.focus.start], fmax = M.focus.max, buff = st.buff || [0, 0];
-  const can = a => (M.act[a] ? M.act[a].cost : 0) <= foc[me] && (a !== "pet" || (c[me].pet && !st.cd[me]));
-  const avail = DU.avail || DACT.filter(can);
   const all = DACT.filter(a => a !== "pet" || c[me].pet);
-  const side = (i, cls) => `<div class="dside ${cls}" id="ds${i}"><div class="dname">${esc(c[i].name)}</div>
-    <div class="hpbar"><i id="hp${i}" style="width:${Math.max(0, 100 * st.hp[i] / st.max[i])}%"></i></div><div class="small center" id="hpt${i}">${Math.max(0, Math.round(st.hp[i]))} / ${Math.round(st.max[i])} HP</div>
-    <div class="small center dfoc">${focusPips(foc[i], fmax)}${buff[i] ? `<span class="gold" title="Przygotowany atak">${ic("sparkle", 12)}</span>` : ""}</div>
-    <div class="dfig">${charSvg(c[i].character)}${c[i].pet ? petSvg(c[i].pet.art, "dpet", c[i].pet.name) : ""}<span class="dfloat" id="df${i}"></span></div></div>`;
-  main().innerHTML = `<div class="arena">
-    <div class="dtop"><b>Runda ${Math.min(st.r + 1, M.rounds)} / ${M.rounds}</b><span class="muted small">${DU.kind === "bot" ? "trening z cieniem" : DU.kind === "qr" ? "kody QR" : "Wi-Fi"}${st.mode === "friend" ? " · towarzyski" : ""}</span><span id="dtime" class="gold"></span></div>
-    <div class="pbar thin dround" title="Postęp walki (limit ${M.rounds} rund)"><i style="width:${Math.min(100, 100 * st.r / M.rounds)}%"></i></div>
-    <div class="dfield">${side(me, "me")}<div class="dvs">VS</div>${side(op, "opp")}</div>
-    <div class="dlog" id="dlog">${(DU.lines || []).map(l => `<div>${esc(l)}</div>`).join("")}</div>
-    <div class="row small dfocrow"><span class="grow">Skupienie: <b>${foc[me]}</b> / ${fmax} (+1 po rundzie)${buff[me] ? ` · <span class="gold">przygotowany atak (${buff[me]} ${buff[me] === 1 ? "runda" : "rundy"})</span>` : ""}</span><button class="ghost icbtn" id="dhelp" aria-label="Akcje i koszty">${ic("info", 16)}</button></div>
-    <div class="dacts" id="dacts">${all.map(a => {
-      const cost = M.act[a] ? M.act[a].cost : 0, on = avail.includes(a) && !DU.my && !st.done;
-      return `<button data-da="${a}" ${on ? "" : "disabled"} title="${esc((M.act[a] || {}).info || "")}"><span class="dan">${esc(duelName(a))}</span>${cost ? focusPips(cost, cost, "cost") : `<span class="dfree">0</span>`}${a === "pet" && st.cd[me] ? `<span class="muted"> (${st.cd[me]})</span>` : ""}</button>`;
-    }).join("")}</div>
-    <div class="btns"><button class="ghost" id="dquit">Opuść pojedynek</button></div></div>`;
+  if (!$("#dfield")) {
+    const side = (i, cls) => `<div class="dside ${cls}" id="ds${i}"><div class="dname">${esc(c[i].name)}</div>
+      <div class="hpbar"><b id="hg${i}"></b><i id="hp${i}"></i></div>
+      <div class="small center dhpt"><span id="hpt${i}"></span><span class="dlast" id="dl${i}"></span></div>
+      <div class="small center dfoc" id="dfo${i}"></div>
+      <div class="dfig"><div class="dbody">${charSvg(c[i].character)}${c[i].pet ? petSvg(c[i].pet.art, "dpet", c[i].pet.name) : ""}</div><div class="dfx" id="dfx${i}"></div></div></div>`;
+    main().innerHTML = `<div class="arena">
+      <div class="dtop"><b id="dtr"></b><span class="muted small">${DU.kind === "bot" ? "trening z cieniem" : DU.kind === "qr" ? "kody QR" : "Wi-Fi"}${st.mode === "friend" ? " · towarzyski" : ""}</span><span id="dtime" class="gold"></span></div>
+      <div class="pbar thin dround" title="Postęp walki (limit ${M.rounds} rund)"><i id="dprog"></i></div>
+      <div class="dfield" id="dfield">${side(me, "me")}<div class="dvs">VS</div>${side(op, "opp")}</div>
+      <div class="dlog" id="dlog"></div>
+      <div class="row small dfocrow"><span class="grow" id="dfocr"></span><button class="ghost icbtn" id="dhelp" aria-label="Akcje i koszty">${ic("info", 16)}</button></div>
+      <div class="dacts" id="dacts"></div>
+      <div class="btns"><button class="ghost" id="dquit">Opuść pojedynek</button></div></div>`;
+  }
+  duelPaint();
   main().onclick = e => {
-    if (e.target.closest("#dhelp")) return infoSheet("Akcje i Skupienie", `Skupienie: start ${M.focus.start}, maks. ${fmax}, +1 po każdej rundzie. Koszt akcji pobierany jest przy rozstrzygnięciu; akcja, na którą nie stać, zamienia się w Obronę.\n\n` +
+    if (e.target.closest("#dhelp")) return infoSheet("Akcje i Skupienie", `Skupienie: start ${M.focus.start}, maks. ${M.focus.max}, +1 po każdej rundzie. Koszt akcji pobierany jest przy rozstrzygnięciu; akcja, na którą nie stać, zamienia się w Obronę.\n\n` +
       all.map(a => `• ${duelName(a)} (koszt ${M.act[a] ? M.act[a].cost : 0}) - ${a === "pet" ? "zdolność peta, potem odnowienie" : (M.act[a] || {}).info}`).join("\n"));
     const b = e.target.closest("[data-da]"); if (b && !b.disabled) return duelChoose(b.dataset.da);
     if (e.target.closest("#dquit")) confirmSheet("Opuścić pojedynek?", "Walka zostanie przerwana bez zapisu i bez nagrody.", "Opuść", () => {
@@ -2294,6 +2415,47 @@ function duelArena() {
     });
   };
 }
+/* liczby, paski i przyciski rundy (bez przerysowania postaci) */
+function duelPaint() {
+  const st = DU.st, me = DU.side, c = DU.cards, M = duelMeta();
+  const foc = st.focus || [M.focus.start, M.focus.start], fmax = M.focus.max, buff = st.buff || [0, 0];
+  const can = a => (M.act[a] ? M.act[a].cost : 0) <= foc[me] && (a !== "pet" || (c[me].pet && !st.cd[me]));
+  const avail = DU.avail || DACT.filter(can);
+  const all = DACT.filter(a => a !== "pet" || c[me].pet);
+  $("#dtr").textContent = `Runda ${Math.min(st.r + 1, M.rounds)} / ${M.rounds}`;
+  $("#dprog").style.width = Math.min(100, 100 * st.r / M.rounds) + "%";
+  [0, 1].forEach(i => {
+    duelHp(i, st.hp[i], true);
+    $("#dfo" + i).innerHTML = focusPips(foc[i], fmax) + (buff[i] ? `<span class="gold" title="Przygotowany atak">${ic("sparkle", 12)}</span>` : "");
+    duelLast(i);
+  });
+  $("#dlog").innerHTML = (DU.lines || []).map(l => `<div>${esc(l)}</div>`).join("");
+  $("#dfocr").innerHTML = `Skupienie: <b>${foc[me]}</b> / ${fmax} (+1 po rundzie)${buff[me] ? ` · <span class="gold">przygotowany atak (${buff[me]} ${buff[me] === 1 ? "runda" : "rundy"})</span>` : ""}`;
+  $("#dacts").innerHTML = all.map(a => {
+    const cost = M.act[a] ? M.act[a].cost : 0, on = avail.includes(a) && !DU.my && !st.done;
+    return `<button data-da="${a}" ${on ? "" : "disabled"} title="${esc((M.act[a] || {}).info || "")}"><span class="dan">${esc(duelName(a))}</span>${cost ? focusPips(cost, cost, "cost") : `<span class="dfree">0</span>`}${a === "pet" && st.cd[me] ? `<span class="muted"> (${st.cd[me]})</span>` : ""}</button>`;
+  }).join("");
+}
+/* pasek HP: właściwy spada od razu, jasny „ślad” utraconego HP znika chwilę później (instant - bez śladu) */
+function duelHp(i, hp, instant = false) {
+  const max = DU.st.max[i], w = Math.max(0, Math.min(100, 100 * hp / max)) + "%", bar = $("#hp" + i), g = $("#hg" + i), tx = $("#hpt" + i);
+  if (bar) bar.style.width = w;
+  if (g) { if (instant) g.style.transition = "none"; g.style.width = w; if (instant) { void g.offsetWidth; g.style.transition = ""; } }
+  if (tx) tx.textContent = `${Math.max(0, Math.round(hp))} / ${Math.round(max)} HP`;
+}
+/* Beta 1.10: wynik ostatniej rundy przy pasku HP - widoczny aż do rozstrzygnięcia następnej */
+function duelLast(i) {
+  const el = $("#dl" + i), x = (DU.last || [])[i];
+  if (!el) return;
+  el.className = "dlast" + (x ? " " + x.cls : "");
+  el.textContent = x ? x.text : "";
+}
+const duelSummary = (hits, taken, heal) => {
+  if (!hits.length) return heal > 0 ? { text: `+${Math.round(heal)}`, cls: "heal" } : null;
+  if (hits.every(h => h.dodge)) return { text: "UNIK", cls: "dodge" };
+  const tags = [hits.some(h => h.crit) ? "KRYTYK" : "", hits.some(h => h.block) ? "BLOK" : ""].filter(Boolean).join(" ");
+  return { text: `−${Math.round(taken)}${tags ? " " + tags : ""}${heal > 0 ? ` +${Math.round(heal)}` : ""}`, cls: hits.some(h => h.crit) ? "crit" : "neg" };
+};
 function duelTurn() {
   if (!DU.active) return;
   clearInterval(DU.timer);
@@ -2325,24 +2487,114 @@ function duelTry() {
   const res = call("duel_round", JSON.stringify(DU.st), a, b, DU.side);
   duelAnimate(res, () => { DU.st = res.state; DU.avail = res.avail; DU.lines = res.lines; DU.busy = false; duelTurn(); });
 }
+/* v3.0 Beta 1.10: animacja rundy (Web Animations - każdy efekt startuje od nowa, niezależnie od poprzedniego):
+   doskok atakującego, cięcie, reakcja trafionego (błysk i wstrząs / niebieska tarcza przy bloku / unik w bok),
+   przy krytyku wstrząs planszy i iskry. Duża liczba obrażeń nad postacią jest widoczna ok. 2,6 s, a wynik rundy
+   zostaje przy pasku HP do następnej rundy. Pasek HP spada w chwili trafienia. Bez animacji - wynik od razu. */
+const DUEL_GAP = 1150, DUEL_HOLD = 1600, DUEL_NUM_MS = 2600;
 function duelAnimate(res, done) {
-  const anim = smithAnimOK(), seq = [];
-  [0, 1].forEach(i => { if (res.out[i].hit) seq.push([i, res.out[i].hit]); });
-  [0, 1].forEach(i => { if (res.out[i].counter) seq.push([i, res.out[i].counter]); });
-  const fx = (i, h) => {
-    const at = $("#ds" + i), df = $("#ds" + (1 - i)), fl = $("#df" + (1 - i));
-    if (at) { at.classList.remove("lunge"); void at.offsetWidth; at.classList.add("lunge"); }
-    if (df) { df.classList.remove("hit", "dodge", "block"); void df.offsetWidth; df.classList.add(h.dodge ? "dodge" : h.block ? "block" : "hit"); }
-    if (fl) { fl.className = "dfloat show" + (h.crit ? " crit" : ""); fl.textContent = h.dodge ? "UNIK" : `${h.crit ? "KRYTYK! " : ""}−${Math.round(h.dmg)}${h.block ? " BLOK" : ""}`; }
-    FX.play(h.dodge ? "fizzle" : h.crit ? "runeGood" : h.block ? "knock" : "anvil"); FX.vibrate(h.crit ? 40 : 15);
+  const anim = smithAnimOK(), seq = [], hp0 = DU.st.hp.slice(), M = DU.st.max;
+  [0, 1].forEach(i => { if (res.out[i].hit) seq.push([i, res.out[i].hit, false]); });
+  [0, 1].forEach(i => { if (res.out[i].counter) seq.push([i, res.out[i].counter, true]); });
+  // obrażenia faktycznie odjęte (po osłonie peta) rozkładane na trafienia; leczenie dopiero na końcu rundy
+  const raw = [0, 0], got = [[], []];
+  seq.forEach(([i, h]) => { raw[1 - i] += h.dmg; got[1 - i].push(h); });
+  const taken = [0, 1].map(j => res.out[j].taken || 0), cur = hp0.slice();
+  DU.last = [0, 1].map(j => duelSummary(got[j], taken[j], res.out[j].heal || 0));
+  const hitAt = (i, h, counter) => {
+    const j = 1 - i;
+    if (!h.dodge && raw[j] > 0) cur[j] = Math.max(0, cur[j] - h.dmg * taken[j] / raw[j]);
+    duelHp(j, cur[j]);
+    if (anim) duelFx(i, h, counter);
+    FX.play(h.dodge ? "fizzle" : h.crit ? "runeGood" : h.block ? "knock" : "anvil"); FX.vibrate(h.dodge ? 8 : h.crit ? [30, 30, 50] : 18);
   };
-  let t = 0;
-  seq.forEach(([i, h]) => { setTimeout(() => fx(i, h), t); t += anim ? 700 : 0; });
-  setTimeout(() => {
-    [0, 1].forEach(i => { const bar = $("#hp" + i), tx = $("#hpt" + i); if (bar) bar.style.width = Math.max(0, 100 * res.state.hp[i] / res.state.max[i]) + "%"; if (tx) tx.textContent = `${Math.max(0, Math.round(res.state.hp[i]))} / ${Math.round(res.state.max[i])} HP`; });
+  const finish = () => {
+    [0, 1].forEach(j => { duelHp(j, res.state.hp[j]); duelLast(j); });
     const log = $("#dlog"); if (log) log.innerHTML = res.lines.map(l => `<div>${esc(l)}</div>`).join("");
-    setTimeout(done, anim ? 900 : 0);
-  }, t + (anim ? 300 : 0));
+    const ko = [0, 1].filter(j => res.state.hp[j] <= 0);
+    if (anim) ko.forEach(j => duelKo(j));
+    setTimeout(done, anim ? DUEL_HOLD + (ko.length ? 700 : 0) : 0);
+  };
+  if (!anim) { seq.forEach(([i, h, c]) => hitAt(i, h, c)); return finish(); }
+  let t = 0;
+  seq.forEach(([i, h, c]) => { duelLunge(i, t); setTimeout(() => hitAt(i, h, c), t + 230); t += DUEL_GAP; });
+  setTimeout(finish, seq.length ? t - DUEL_GAP + 500 : 200);
+}
+const duelDir = i => (i === DU.side ? 1 : -1);          // własna postać stoi po lewej, rywal po prawej
+function duelLunge(i, delay) {
+  const fig = $(`#ds${i} .dfig`), d = duelDir(i);
+  if (fig) fig.animate([{ transform: "none" }, { transform: `translateX(${d * -6}px)`, offset: .25 },
+                        { transform: `translateX(${d * 30}px) rotate(${d * 5}deg) scale(1.05)`, offset: .45 }, { transform: "none" }],
+                       { duration: 620, delay, easing: "ease-in-out" });
+}
+function duelFx(i, h, counter) {
+  const j = 1 - i, d = duelDir(i), body = $(`#ds${j} .dbody`), box = $("#dfx" + j);
+  if (!body || !box) return;
+  if (h.dodge) {
+    body.animate([{ transform: "none", opacity: 1 }, { transform: `translateX(${d * 22}px) translateY(-6px) rotate(${d * 6}deg)`, opacity: .45, offset: .35 },
+                  { transform: `translateX(${d * 14}px)`, opacity: .8, offset: .7 }, { transform: "none", opacity: 1 }], { duration: 620, easing: "ease-out" });
+    duelSwish(box, d);
+  } else if (h.block) {
+    body.animate([{ transform: "none", filter: "none" }, { transform: `translateX(${d * 6}px)`, filter: "brightness(1.5) drop-shadow(0 0 10px #5ccfee)", offset: .25 },
+                  { transform: "none", filter: "none" }], { duration: 560, easing: "ease-out" });
+    duelShieldRing(box);
+    duelSlash(box, d, false, true);
+    const r = box.getBoundingClientRect();
+    if (r.width) FX.burst("duelBlock", { x: r.left + r.width / 2, y: r.top + r.height * .4 });
+  } else {
+    body.animate([{ transform: "none", filter: "none" }, { transform: `translateX(${d * 10}px)`, filter: "brightness(2.6) saturate(0)", offset: .1 },
+                  { transform: `translateX(${d * -6}px)`, filter: "sepia(1) hue-rotate(-50deg) saturate(6) brightness(1.1)", offset: .3 },
+                  { transform: `translateX(${d * 4}px)`, offset: .5 }, { transform: "none", filter: "none" }], { duration: h.crit ? 760 : 620, easing: "ease-out" });
+    duelSlash(box, d, h.crit, false);
+    if (h.crit) {
+      const f = $("#dfield");
+      if (f) f.animate([{ transform: "none" }, { transform: "translate(-6px,3px)" }, { transform: "translate(5px,-3px)" }, { transform: "translate(-4px,2px)" },
+                        { transform: "translate(2px,-1px)" }, { transform: "none" }], { duration: 420 });
+    }
+    const r = box.getBoundingClientRect();
+    if (r.width) FX.burst(h.crit ? "duelCrit" : "duelHit", { x: r.left + r.width / 2, y: r.top + r.height * .38 });
+  }
+  duelNum(box, h, counter);
+}
+function duelNum(box, h, counter) {
+  const n = box.querySelectorAll(".dnum").length, el = document.createElement("span");
+  el.className = "dnum" + (h.dodge ? " dodge" : h.crit ? " crit" : h.block ? " block" : "");
+  el.style.top = `calc(20% - ${n * 30}px)`;
+  const tag = counter ? "KONTRA" : h.crit ? "KRYTYK!" : h.block ? "BLOK" : "";
+  el.innerHTML = (tag ? `<small>${tag}</small>` : "") + (h.dodge ? "UNIK" : `−${Math.round(h.dmg)}`);
+  box.appendChild(el);
+  const a = el.animate([{ opacity: 0, transform: "translate(-50%, 10px) scale(1.9)" }, { opacity: 1, transform: "translate(-50%, 0) scale(1)", offset: .07 },
+                        { opacity: 1, transform: "translate(-50%, -8px) scale(1)", offset: .75 }, { opacity: 0, transform: "translate(-50%, -36px) scale(.92)" }],
+                       { duration: DUEL_NUM_MS, easing: "ease-out", fill: "forwards" });
+  a.onfinish = () => el.remove();
+  setTimeout(() => el.remove(), DUEL_NUM_MS + 500);      // zapas, gdyby animacja nie skończyła się (aplikacja w tle)
+}
+function duelSlash(box, d, crit, block) {
+  const col = block ? "#9be8ff" : crit ? "#ffd056" : "#ffffff";
+  const el = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  el.setAttribute("viewBox", "0 0 100 100"); el.setAttribute("class", "dslash");
+  el.style.transform = d < 0 ? "scaleX(-1)" : "none";
+  const line = (p, w) => `<path d="${p}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linecap="round" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/>`;
+  el.innerHTML = line("M14 18 Q52 44 86 84", crit ? 7 : 5) + (crit ? line("M84 22 Q50 46 18 80", 5) : "");
+  box.appendChild(el);
+  el.querySelectorAll("path").forEach((p, k) => p.animate([{ strokeDashoffset: 100, opacity: 1 }, { strokeDashoffset: 0, opacity: 1, offset: .45 }, { strokeDashoffset: -100, opacity: 0 }],
+                                                       { duration: 420, delay: k * 90, easing: "ease-out", fill: "forwards" }));
+  setTimeout(() => el.remove(), 700);
+}
+function duelShieldRing(box) {
+  const el = document.createElement("i"); el.className = "dring"; box.appendChild(el);
+  el.animate([{ opacity: .95, transform: "translate(-50%,-50%) scale(.55)" }, { opacity: 0, transform: "translate(-50%,-50%) scale(1.35)" }], { duration: 560, easing: "ease-out", fill: "forwards" });
+  setTimeout(() => el.remove(), 650);
+}
+function duelSwish(box, d) {
+  const el = document.createElement("i"); el.className = "dswish"; box.appendChild(el);
+  el.animate([{ opacity: 0, transform: `translateX(${-d * 20}px)` }, { opacity: .9, offset: .3 }, { opacity: 0, transform: `translateX(${d * 26}px)` }], { duration: 480, easing: "ease-out", fill: "forwards" });
+  setTimeout(() => el.remove(), 560);
+}
+function duelKo(j) {
+  const body = $(`#ds${j} .dbody`), d = j === DU.side ? -1 : 1;
+  if (body) body.animate([{ transform: "none", opacity: 1, filter: "none" }, { transform: `translateY(8px) rotate(${d * 14}deg)`, opacity: .55, filter: "grayscale(1)" }],
+                         { duration: 700, easing: "ease-in", fill: "forwards" });
 }
 async function duelEnd() {
   clearInterval(DU.timer);

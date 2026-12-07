@@ -141,6 +141,10 @@ const FX = (() => {
     chest: { cols: ["#ffd056", "#fff1c2", "#9be8ff", "#ffffff", "#f6bd47"], n: 44, shape: "star", sp: [2.5, 8], g: .1, life: [50, 85], size: [3, 7], tw: true },   // v3.0 Beta 1.3: skrzynia
     hatch: { cols: ["#fff1c2", "#f3ead7", "#ffd056", "#ffffff", "#c9a27e"], n: 40, shape: "shard", sp: [2.5, 7.5], g: .16, life: [45, 80], size: [3, 6] },   // v3.0 Beta 1.4: skorupki
     pet: { cols: ["#f6bd47", "#ffffff", "#4fd88a", "#fff1c2"], n: 24, shape: "star", sp: [1.5, 5], g: .06, life: [40, 70], size: [3, 6] },   // awans peta
+    // v3.0 Beta 1.10: pojedynek - iskry trafienia, gwiazdki krytyka, odłamki bloku
+    duelHit: { cols: ["#ff5a4a", "#ffb04a", "#ffffff"], n: 16, shape: "dot", sp: [2, 6.5], g: .22, life: [16, 30], size: [1.5, 3.2] },
+    duelCrit: { cols: ["#ffd056", "#fff1c2", "#ff8a1f", "#ffffff"], n: 32, shape: "star", sp: [3, 8.5], g: .16, life: [26, 48], size: [3, 6.5] },
+    duelBlock: { cols: ["#9be8ff", "#5ccfee", "#ffffff"], n: 18, shape: "shard", sp: [2, 6], g: .12, life: [18, 34], size: [3, 5.5] },
   };
   let cv = null, g2 = null, parts = [], raf = 0, last = 0, dpr = 1;
   function canvas() {

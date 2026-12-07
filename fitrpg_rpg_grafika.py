@@ -747,7 +747,7 @@ def pet(species):
         _pet_eyes(lambda p, c, s, g: F(p, c, s, g), [(51, 20.5, 2.6, 2.6)])
     elif species == "P07":                                 # Troll - przygarbiony, kły i długie uszy
         skin, dark, cloth, tusk = "#7d9a63", "#55703f", "#7a5a3a", "#efe6cf"
-        piv.update(head=[34, 26], eyes=[34, 13.5])
+        piv.update(head=[31.5, 26], eyes=[31.5, 13.5])   # Beta 1.10: głowa na osi tułowia (była 2,5 w prawo)
         F([(22, 46), (29, 46), (29.5, 57), (21, 57)], skin, .2)
         F([(33, 46), (40, 46), (41, 57), (33, 57)], skin, .2)
         F([(20, 55.5), (30.5, 55.5), (31, 59), (19.5, 59)], dark, .05)
@@ -758,15 +758,15 @@ def pet(species):
         F([(19.5, 44.5), (43.5, 44.5), (41.5, 52.5), (22, 52.5)], cloth, .2)
         F([(41, 30), (46.5, 30), (50.5, 46), (44.5, 48)], skin, .22)
         F(circle(47.5, 47.5, 3.2, n=6), skin, .2)
-        F([(27, 13), (18.5, 9.5), (26.5, 18.5)], skin, .25, "head")
-        F([(41, 13), (49.5, 9.5), (41.5, 18.5)], skin, .25, "head")
-        F([(26, 18), (28, 10), (34, 7), (40, 10), (42, 18), (40, 24.5), (34, 26.5), (28, 24.5)], skin, .3, "head")
-        F([(29, 8.5), (34, 5), (39, 8.5), (34, 9.6)], dark, .1, "head")
-        F([(32, 14.5), (36, 14.5), (37.4, 21), (30.6, 21)], shade(skin, .88), .2, "head")
-        F([(29.6, 22), (31.2, 22), (30.6, 18.8)], tusk, .05, "head")
-        F([(36.8, 22), (38.4, 22), (37.4, 18.8)], tusk, .05, "head")
-        _pet_eyes(lambda p, c, s, g: F(p, c, s, g), [(30.6, 13.6, 3, 2.6), (37.4, 13.6, 3, 2.6)], "#f2d45c", hl=False)
-        _pet_eyes(lambda p, c, s, g: F(p, c, s, g), [(30.6, 13.6, 1, 1.6), (37.4, 13.6, 1, 1.6)], "#1d1a19", hl=False)
+        F([(24.5, 13), (16, 9.5), (24, 18.5)], skin, .25, "head")
+        F([(38.5, 13), (47, 9.5), (39, 18.5)], skin, .25, "head")
+        F([(23.5, 18), (25.5, 10), (31.5, 7), (37.5, 10), (39.5, 18), (37.5, 24.5), (31.5, 26.5), (25.5, 24.5)], skin, .3, "head")
+        F([(26.5, 8.5), (31.5, 5), (36.5, 8.5), (31.5, 9.6)], dark, .1, "head")
+        F([(29.5, 14.5), (33.5, 14.5), (34.9, 21), (28.1, 21)], shade(skin, .88), .2, "head")
+        F([(27.1, 22), (28.7, 22), (28.1, 18.8)], tusk, .05, "head")
+        F([(34.3, 22), (35.9, 22), (34.9, 18.8)], tusk, .05, "head")
+        _pet_eyes(lambda p, c, s, g: F(p, c, s, g), [(28.1, 13.6, 3, 2.6), (34.9, 13.6, 3, 2.6)], "#f2d45c", hl=False)
+        _pet_eyes(lambda p, c, s, g: F(p, c, s, g), [(28.1, 13.6, 1, 1.6), (34.9, 13.6, 1, 1.6)], "#1d1a19", hl=False)
     elif species == "P08":                                 # Gryf - głowa orła, ciało lwa, skrzydła
         body, feather, wing, beak = "#c9a05a", "#f2ece0", "#8a6636", "#f2b43a"
         piv.update(tail=[12, 36], wing=[31, 29], head=[41, 31], eyes=[47, 18])
@@ -858,6 +858,32 @@ FACE = [(70.5, 24), (89.5, 24), (90.5, 34), (86, 41), (80, 44), (74, 41), (69.5,
 TORSO = [(59, 57), (66, 54), (94, 54), (101, 57), (98, 82), (96, 106), (64, 106), (62, 82)]
 ARM = [(55, 55), (64, 60), (60, 86), (56.5, 112), (45, 112), (47, 86), (50, 62)]            # prawa ręka (lewa = odbicie)
 LEG = [(63, 106), (79.5, 106), (78.5, 152), (77.5, 196), (67, 196), (65, 152)]               # prawa noga
+_ARM_OUT = [(55, 55), (50, 62), (47, 86), (45, 112)]            # zewnętrzna krawędź prawej ręki (z ARM, od barku w dół)
+_ARM_IN = [(55, 55), (64, 60), (60, 86), (56.5, 112)]           # wewnętrzna krawędź (od strony tułowia)
+
+
+def _edge_x(edge, y):
+    """x krawędzi ręki na wysokości y (odcinkami liniowo, poza zakresem - skrajny punkt)."""
+    if y <= edge[0][1]:
+        return edge[0][0]
+    for (x0, y0), (x1, y1) in zip(edge, edge[1:]):
+        if y0 <= y <= y1:
+            return x0 + (x1 - x0) * (y - y0) / (y1 - y0)
+    return edge[-1][0]
+
+
+def _arm_band(y0, y1, pad=0.0, shoulder=False):
+    """v3.0 Beta 1.10: pas na prawej ręce od y0 do y1 (rękaw, karwasz) DOKŁADNIE po krawędziach ręki (ARM), poszerzony
+    o pad z obu stron - rękaw nie odsłania skóry i nie wystaje poza rękę. shoulder - zaokrąglony bark wchodzący pod
+    tułów (tunika i napierśnik rysowane później go przykrywają)."""
+    ys = sorted({y0, y1} | {y for _, y in _ARM_OUT + _ARM_IN if y0 < y < y1})
+    left = [(_edge_x(_ARM_OUT, y) - pad, y) for y in ys]
+    right = [(_edge_x(_ARM_IN, y) + pad, y) for y in reversed(ys)]
+    top = []
+    if shoulder:                                                 # bark: od wewnętrznej krawędzi (y >= 60) łukiem pod tułów
+        right = [p for p in right if p[1] >= 60]
+        top = [(66, 57), (62.5, y0 - .6), (57.5, y0 - .9 - pad)]
+    return [(round(x, 2), round(y, 2)) for x, y in left + right + top]
 
 
 def _eyes(out):
@@ -932,21 +958,22 @@ def _wear_chest(arch, pal, out):
     main, second, accent = pal
     F = lambda p, c, s=.26: facet(p, c, out, s)   # noqa: E731
     body = [(58, 57), (66, 53), (94, 53), (102, 57), (99, 82), (97, 110), (63, 110), (61, 82)]
+    # Beta 1.10: rękawy zbroi po krawędziach ręki i szersze od rękawów ubrania (pad), więc ubranie spod nich nie wystaje
     if arch == "light":                                          # kaftan: rękawy do łokci, dekolt, pas
-        _both(F, [(51, 57), (65, 56), (61, 84), (47, 84)], shade(main, .94))
+        _both(F, _arm_band(54, 84, .9, shoulder=True), shade(main, .94))
         F(body, main, .26)
         F([(73, 53), (80, 65), (87, 53)], shade(main, .62), .1)
         F(rect(62, 100, 98, 105), accent, .1)
         F(rect(78, 99.5, 82, 105.5), second, .1)
     elif arch == "medium":                                       # łuska: pasy łusek, okrągłe naramienniki
-        _both(F, [(50, 62), (64, 62), (61, 84), (47, 84)], shade(main, .9))
+        _both(F, _arm_band(61, 84, .9), shade(main, .9))
         F(body, main, .3)
         for y in (62, 71, 80, 89):
             F([(62.5, y), (97.5, y), (97.2, y + 3.4), (62.8, y + 3.4)], shade(main, .78), .05)
         F(rect(62, 100, 98, 105.5), accent, .1)
         _both(F, circle(56.5, 60, 8.5, 7.5, n=7), second, .32)
     else:                                                        # płyta: napierśnik z grzbietem, fartuch, naramienniki
-        _both(F, [(50, 70), (62, 70), (60.5, 86), (47.5, 86)], shade(main, .88))
+        _both(F, _arm_band(68, 86.5, 1.0), shade(main, .88))
         F([(60, 56), (100, 56), (99, 80), (94, 104), (66, 104), (61, 80)], main, .4)
         F([(79.2, 57), (80.8, 57), (80.8, 102), (79.2, 102)], shade(main, .72), .05)
         F([(64, 100), (96, 100), (97.5, 113), (62.5, 113)], shade(main, .84), .22)
@@ -1032,7 +1059,7 @@ def character(cos, equipped, appearance=None):
     _both(F, LEG, skin)                                                          # nogi
     F(HEAD, skin, .3)                                                            # głowa
     # 2. domyślne ubranie
-    _both(F, [(52, 57), (64.5, 56), (63, 72), (49.5, 74)], o1)                   # rękawy
+    _both(F, _arm_band(54.5, 74, .35, shoulder=True), o1)                       # rękawy (Beta 1.10: po krawędziach ręki)
     F(TORSO[:6] + [(96, 110), (64, 110)] + TORSO[7:], o1, .26)                   # tunika
     F(rect(63, 102, 97, 107), acc, .1)                                           # pas
     F([(63, 107), (97, 107), (95, 152), (93, 194), (82.5, 194), (80.5, 120), (79.5, 120), (77.5, 194), (67, 194),

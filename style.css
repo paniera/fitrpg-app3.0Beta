@@ -510,6 +510,7 @@ button[disabled] { opacity: .45; cursor: not-allowed; }
 .rpetfig .pet { width: 100%; height: auto; filter: drop-shadow(0 0 4px color-mix(in srgb, var(--qc) 55%, transparent)); }
 .rpetfig .pnm { font-size: 10px; color: var(--qc); background: rgba(16, 19, 28, .75); border-radius: 8px; padding: 0 6px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rpetslot { position: absolute; right: 6px; bottom: 6px; width: 42px; height: 42px; border-radius: 50%; padding: 0; display: grid; place-items: center; z-index: 1; background: #232a3d; border: 1px dashed #f6bd47; opacity: .9; }
+.rpetslot .ic, .rcust .ic { margin: 0; display: block; }      /* Beta 1.10: ikona na środku kółka (bez marginesu przycisku) */
 .rpetslot .dot { position: absolute; right: 2px; top: 2px; width: 10px; height: 10px; border-radius: 50%; background: #4fd88a; box-shadow: 0 0 6px #4fd88a; }
 .rcell .eqm.ready { color: #4fd88a; font-weight: 700; }
 .petcard { border-left: 3px solid var(--qc); }
@@ -559,21 +560,33 @@ button[disabled] { opacity: .45; cursor: not-allowed; }
 .dvs { align-self: center; text-align: center; font-weight: 900; color: var(--gold); font-size: 13px; }
 .dside { display: grid; gap: 3px; min-width: 0; }
 .dname { font-weight: 700; font-size: 13px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hpbar { height: 10px; border-radius: 6px; background: #2b1d24; border: 1px solid #4a2b35; overflow: hidden; }
-.hpbar i { display: block; height: 100%; background: linear-gradient(90deg, #ec3b48, #4fd88a); transition: width .5s ease-out; }
+.hpbar { position: relative; height: 10px; border-radius: 6px; background: #2b1d24; border: 1px solid #4a2b35; overflow: hidden; }
+.hpbar i { position: relative; z-index: 1; display: block; height: 100%; background: linear-gradient(90deg, #ec3b48, #4fd88a); transition: width .35s ease-out; }
+/* v3.0 Beta 1.10: jasny ślad utraconego HP (znika chwilę po trafieniu) */
+.hpbar b { position: absolute; left: 0; top: 0; bottom: 0; background: #ffe0a3; transition: width .8s ease-in .45s; }
+.dhpt { display: flex; justify-content: center; align-items: baseline; gap: 6px; flex-wrap: wrap; min-height: 1.4em; }
+.dlast { font-weight: 900; font-size: 13px; color: #ff6b6b; text-shadow: 0 0 3px #000; }
+.dlast.crit { color: var(--gold); } .dlast.dodge { color: #7fe3ff; } .dlast.heal { color: #4fd88a; }
 .dfig { position: relative; display: grid; place-items: center; }
-.dfig .char { width: 100%; max-width: 140px; height: auto; }
+.dbody { position: relative; width: 100%; max-width: 140px; }
+.dfig .char { width: 100%; max-width: 140px; height: auto; display: block; }
 .dside.opp .dfig .char, .dside.opp .dfig .dpet { transform: scaleX(-1); }
 .dside.opp .dfig .dpet { left: -6px; right: auto; }
-.dfloat { position: absolute; top: 30%; left: 50%; transform: translateX(-50%); font-weight: 900; font-size: 15px; color: #ff6b6b; text-shadow: 0 0 4px #000; opacity: 0; pointer-events: none; white-space: nowrap; }
-.dfloat.show { animation: dfloat 1s ease-out forwards; } .dfloat.crit { color: var(--gold); font-size: 17px; }
-@keyframes dfloat { 0% { opacity: 0; transform: translate(-50%, 10px); } 20% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -26px); } }
-.dside.me.lunge .dfig { animation: lunge-r .45s ease-in-out; } .dside.opp.lunge .dfig { animation: lunge-l .45s ease-in-out; }
-@keyframes lunge-r { 50% { transform: translateX(18px); } } @keyframes lunge-l { 50% { transform: translateX(-18px); } }
-.dside.hit .dfig { animation: dhit .4s ease-out; } .dside.dodge .dfig { animation: ddodge .45s ease-out; } .dside.block .dfig { animation: dblock .45s ease-out; }
-@keyframes dhit { 30% { filter: brightness(1.8) sepia(1) hue-rotate(-50deg) saturate(4); transform: translateX(3px); } }
-@keyframes ddodge { 40% { transform: translateX(-14px) translateY(-4px); opacity: .6; } }
-@keyframes dblock { 40% { filter: drop-shadow(0 0 8px #5ccfee) brightness(1.3); } }
+/* warstwa efektów nad postacią: liczby obrażeń, cięcia, pierścień bloku, smuga uniku */
+.dfx { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.dnum { position: absolute; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; line-height: 1;
+  font-weight: 900; font-size: 30px; color: #ff4d4d; white-space: nowrap; letter-spacing: .01em;
+  text-shadow: 0 0 2px #000, 0 2px 0 #000, 2px 0 0 #000, -2px 0 0 #000, 0 -2px 0 #000, 0 0 12px rgba(255, 60, 60, .65); }
+.dnum small { font-size: 12px; letter-spacing: .08em; margin-bottom: 2px; color: #fff; text-shadow: 0 0 3px #000, 0 1px 0 #000; }
+.dnum.crit { font-size: 38px; color: #ffd24a; text-shadow: 0 0 2px #000, 0 2px 0 #000, 2px 0 0 #000, -2px 0 0 #000, 0 -2px 0 #000, 0 0 16px rgba(255, 200, 60, .85); }
+.dnum.crit small { color: #ffd24a; }
+.dnum.block { color: #9be8ff; text-shadow: 0 0 2px #000, 0 2px 0 #000, 2px 0 0 #000, -2px 0 0 #000, 0 -2px 0 #000, 0 0 12px rgba(92, 207, 238, .7); }
+.dnum.dodge { font-size: 24px; color: #e8f7ff; text-shadow: 0 0 2px #000, 0 2px 0 #000, 0 0 12px rgba(127, 227, 255, .8); }
+.dslash { position: absolute; left: 8%; top: 12%; width: 84%; height: 60%; overflow: visible; filter: drop-shadow(0 0 4px rgba(255, 255, 255, .8)); }
+.dring { position: absolute; left: 50%; top: 42%; width: 92%; aspect-ratio: 1; border-radius: 50%; border: 4px solid #5ccfee;
+  box-shadow: 0 0 18px #5ccfee, inset 0 0 14px rgba(92, 207, 238, .6); }
+.dswish { position: absolute; left: 10%; right: 10%; top: 30%; height: 34%;
+  background: repeating-linear-gradient(180deg, transparent 0 9px, rgba(200, 240, 255, .7) 9px 11px); border-radius: 50%; filter: blur(.5px); }
 .dlog { min-height: 64px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; font-size: 13px; line-height: 1.4; }
 /* v3.0 Beta 1.6: 2 rzędy po 5 akcji, koszt Skupienia jako kropki, niedostępne wyraźnie wyszarzone */
 .dacts { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }
@@ -588,9 +601,8 @@ button[disabled] { opacity: .45; cursor: not-allowed; }
 .fpips.cost i { width: 6px; height: 6px; background: #5ccfee; }
 .dfoc { display: flex; justify-content: center; align-items: center; gap: 4px; margin: 2px 0; }
 .dfocrow { padding: 0 2px; }
-.noanim .dside *, .norpganim .dside *, .noanim .dfloat, .norpganim .dfloat { animation: none !important; }
-.noanim .dfloat.show, .norpganim .dfloat.show { opacity: 1; }
-@media (prefers-reduced-motion: reduce) { .dside *, .dfloat { animation: none !important; } .dfloat.show { opacity: 1; } }
+.noanim .dside *, .norpganim .dside * { animation: none !important; }
+@media (prefers-reduced-motion: reduce) { .dside * { animation: none !important; } }
 @media (prefers-reduced-motion: reduce) { .hatchanim * { animation: none; } .petstage.pop .pet { animation: none; } }
 
 /* v3.0 Beta 1.6 - rebalans: archiwum, poszukiwane, cel ulepszania */
@@ -651,9 +663,70 @@ html.apause *, html.apause *::before, html.apause *::after { animation-play-stat
 .rprev.bg2 { background: radial-gradient(ellipse at 50% 85%, #2f5a34 0%, #16291b 60%, #0f1712 100%); }
 .rprev.bg3 { background: linear-gradient(180deg, #2c3550 0%, #3d4458 55%, #4a4a52 56%, #2b2b31 100%); }
 .rprev.bg4 { background: radial-gradient(circle at 20% 25%, #ffffff55 0 1px, transparent 2px), radial-gradient(circle at 72% 18%, #ffffff66 0 1px, transparent 2px), radial-gradient(circle at 85% 60%, #ffffff44 0 1px, transparent 2px), radial-gradient(circle at 35% 70%, #ffffff44 0 1px, transparent 2px), radial-gradient(ellipse at 50% 100%, #33246b 0%, #0c0b1f 70%); }
-.rprev.fr1 { border: 3px solid #c9d1de; box-shadow: inset 0 0 0 1px #6c7486; }
-.rprev.fr2 { border: 3px solid #e7b53e; box-shadow: inset 0 0 0 1px #8a6a1c, 0 0 10px #e7b53e55; }
-.rprev.fr3 { border: 3px solid #ec3b48; box-shadow: inset 0 0 0 1px #7a1820, 0 0 14px #ec3b4866; }
+/* ---------------- v3.0 Beta 1.10: sceneria tła (SVG) i ramki z połyskiem (rpg.js: stageDeco) ---------------- */
+.rprev > .char { position: relative; z-index: 1; }
+.rprev > .rcust, .rprev > .rpetslot, .rprev > .rpetfig { z-index: 3; }
+.rbg { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; z-index: 0; pointer-events: none; }
+.rbg svg { width: 100%; height: 100%; display: block; }
+.rbg .kfire, .rbg .em, .rbg .flag, .rbg .torch, .rbg .sp, .rbg .neb, .rbg .rune, .rbg .aur { transform-box: fill-box; }
+.rbg1 .kfire { transform-origin: 50% 100%; animation: kfire 1.1s ease-in-out infinite alternate; }
+@keyframes kfire { 0% { transform: scale(1, .93) skewX(-2deg); opacity: .9; } 50% { transform: scale(1.03, 1.05) skewX(1.5deg); opacity: 1; } 100% { transform: scale(.98, 1) skewX(2.5deg); opacity: .94; } }
+.rbg .kglow, .rbg .win, .rbg .rglow { animation: kglow 1.7s ease-in-out infinite alternate; }
+@keyframes kglow { from { opacity: .62; } to { opacity: 1; } }
+.rbg1 .em { animation: ember var(--t, 3s) linear infinite; animation-delay: var(--d, 0s); }
+@keyframes ember { 0% { transform: translate(0, 0) scale(1); opacity: 0; } 12% { opacity: 1; } 100% { transform: translate(var(--x), -175px) scale(.4); opacity: 0; } }
+.rbg2 .ff { animation: ffly var(--t, 5s) ease-in-out infinite alternate, ffblink 2.3s ease-in-out infinite; animation-delay: var(--d, 0s), var(--d2, 0s); }
+@keyframes ffly { from { transform: translate(0, 0); } to { transform: translate(var(--x), var(--y)); } }
+@keyframes ffblink { 0%, 100% { opacity: .2; } 50% { opacity: 1; } }
+.rbg2 .ray { animation: ray 6s ease-in-out infinite alternate; } .rbg2 .ray.r2 { animation-duration: 8.5s; animation-delay: -3s; }
+@keyframes ray { from { opacity: .3; } to { opacity: 1; } }
+.rbg2 .mist { animation: mist 14s ease-in-out infinite alternate; }
+@keyframes mist { from { transform: translateX(-26px); } to { transform: translateX(26px); } }
+.rbg3 .cloud { animation: cloud 46s linear infinite; } .rbg3 .cloud.c2 { animation-duration: 70s; animation-delay: -35s; }
+@keyframes cloud { from { transform: translateX(-130px); } to { transform: translateX(230px); } }
+.rbg3 .flag { transform-origin: 0 50%; animation: flag 1.5s ease-in-out infinite alternate; }
+@keyframes flag { from { transform: skewY(-9deg) scaleX(.9); } to { transform: skewY(7deg) scaleX(1.05); } }
+.rbg3 .torch { transform-origin: 50% 100%; animation: kfire .45s ease-in-out infinite alternate; }
+.rbg4 .st { animation: twinkle var(--t, 3s) ease-in-out infinite; animation-delay: var(--d, 0s); }
+@keyframes twinkle { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+.rbg4 .sp { transform-origin: center; animation: sparkle 3.6s ease-in-out infinite; animation-delay: var(--d, 0s); }
+@keyframes sparkle { 0%, 100% { transform: scale(.35) rotate(0deg); opacity: .3; } 50% { transform: scale(1.15) rotate(45deg); opacity: 1; } }
+.rbg4 .neb { transform-origin: center; animation: neb 16s ease-in-out infinite alternate; } .rbg4 .neb.n2 { animation-duration: 22s; }
+@keyframes neb { from { transform: scale(1) rotate(0deg); opacity: .65; } to { transform: scale(1.18) rotate(10deg); opacity: 1; } }
+.rbg4 .aur { animation: aur 9s ease-in-out infinite alternate; }
+@keyframes aur { from { transform: translateX(-16px) scaleY(.8); opacity: .45; } to { transform: translateX(16px) scaleY(1.15); opacity: 1; } }
+.rbg4 .shoot { opacity: 0; animation: shoot 7s linear infinite; animation-delay: 1.5s; }
+@keyframes shoot { 0%, 78% { transform: translate(0, 0); opacity: 0; } 80% { opacity: 1; } 90% { transform: translate(150px, 62px); opacity: 0; } 100% { opacity: 0; } }
+.rbg4 .rune { transform-origin: center; animation: rune 18s linear infinite; }
+@keyframes rune { to { transform: rotate(360deg); } }
+/* ramki: Srebrna (połysk), Złota (wirujący blask), Elitarna (płonąca, pulsująca) + klejnoty w rogach */
+.rfr { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 2; --fc: #e9eef6; }
+.rfr::before, .rfr::after { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 3px;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+@property --fa { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+@keyframes frspin { to { --fa: 360deg; } }
+.rfr1::before { background: linear-gradient(135deg, #f7f9fc, #8d97a8 28%, #e9eef6 50%, #7c8699 72%, #f7f9fc); }
+.rfr1::after { background: linear-gradient(110deg, transparent 38%, rgba(255, 255, 255, .95) 50%, transparent 62%) 0 0 / 300% 100% no-repeat; animation: frshine 3.8s ease-in-out infinite; }
+@keyframes frshine { 0% { background-position: 130% 0; } 55%, 100% { background-position: -130% 0; } }
+.rfr2 { --fc: #ffd970; box-shadow: 0 0 14px rgba(231, 181, 62, .5), inset 0 0 22px rgba(231, 181, 62, .28); }
+.rfr2::before { padding: 4px; background: conic-gradient(from var(--fa), #fff3b0, #e7b53e, #8a6a1c, #ffd970, #b8862a, #fff3b0); animation: frspin 5s linear infinite; }
+.rfr3 { --fc: #ffb347; box-shadow: 0 0 18px rgba(255, 90, 31, .55), inset 0 0 22px rgba(236, 59, 72, .3); animation: frpulse 2.4s ease-in-out infinite; }
+.rfr3::before { padding: 4px; background: conic-gradient(from var(--fa), #ff2f45, #ff8a1f, #ffd447, #fff3c4, #ffd447, #ff8a1f, #ff2f45, #7a1820, #ff2f45); animation: frspin 2.6s linear infinite; }
+@keyframes frpulse { 50% { box-shadow: 0 0 32px rgba(255, 120, 40, .85), inset 0 0 30px rgba(255, 60, 60, .45); } }
+.rfr i { position: absolute; width: 22px; height: 22px; }
+.rfr i::before { content: ""; position: absolute; left: 5px; top: 5px; width: 12px; height: 12px; transform: rotate(45deg); background: var(--fc);
+  box-shadow: 0 0 8px var(--fc); border: 1.5px solid rgba(0, 0, 0, .35); }
+.rfr .c1 { left: -8px; top: -8px; } .rfr .c2 { right: -8px; top: -8px; } .rfr .c3 { left: -8px; bottom: -8px; } .rfr .c4 { right: -8px; bottom: -8px; }
+.rfr3 i::before { animation: frgem 1.2s ease-in-out infinite alternate; }
+@keyframes frgem { to { box-shadow: 0 0 16px #ff5a1f, 0 0 4px #fff; transform: rotate(45deg) scale(1.18); } }
+/* ruch tła i ramek wyłączony w trybach „Ograniczone” i „Wydajność”, bez animacji i przy „Ogranicz ruch” */
+.rpglim .rbg *, .rpglim .rfr, .rpglim .rfr::before, .rpglim .rfr::after, .rpglim .rfr i::before,
+.norpganim .rbg *, .norpganim .rfr, .norpganim .rfr::before, .norpganim .rfr::after, .norpganim .rfr i::before,
+.noanim .rbg *, .noanim .rfr, .noanim .rfr::before, .noanim .rfr::after, .noanim .rfr i::before { animation: none !important; }
+@media (prefers-reduced-motion: reduce) { .rbg *, .rfr, .rfr::before, .rfr::after, .rfr i::before { animation: none !important; } }
+/* podgląd zablokowanej opcji wyglądu */
+.chip.peek, .sw.peek { outline: 2px dashed var(--gold); outline-offset: 2px; opacity: .9; }
+.cpeek { margin: 0 0 6px; }
 .sw.locked { position: relative; opacity: .45; display: grid; place-items: center; }
 .chip.locked { opacity: .55; }
 .chip.locked svg { margin-right: 3px; vertical-align: -1px; }

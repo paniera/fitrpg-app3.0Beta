@@ -5,7 +5,7 @@
    (animowany kod QR - fitrpg_przekaz.py, odczyt aparatem: BarcodeDetector albo jsqr.js). Trwający dungeon jest
    zapamiętany osobno (można go dokończyć po zamknięciu aplikacji). */
 "use strict";
-const APP_VERSION = "3.0-beta-1.9-mobile-20261206-09d7a0b9";            // podmieniane przez zbuduj_mobile.py
+const APP_VERSION = "3.0-beta-1.10-mobile-20261207-12826194";            // podmieniane przez zbuduj_mobile.py
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/";
 const PY_FILES = ["fitrpg_core.py", "fitrpg_sync.py", "fitrpg_qrkod.py", "fitrpg_przekaz.py", "fitrpg_rpg_balans.py",
                   "fitrpg_rpg_katalog.py", "fitrpg_rpg_items.py", "fitrpg_rpg_grafika.py", "fitrpg_rpg_storage.py",
@@ -830,6 +830,7 @@ function finishRun(cleared) {
 function betaInfo(key, label, then) {
   const ver = String(call("header").version || ""), flag = `${NS}beta_info:${ver}:${key}`;
   if (!/beta/i.test(ver) || localStorage.getItem(flag)) return then && then();
+  if (S.bgRender && !$("#modal").hidden) return;     // Beta 1.10: odświeżanie pod oknem wyniku - bez zasłaniania go
   if (betaInfo.open === flag && !$("#modal").hidden && $("#sheet #bok")) return;   // to samo okienko już jest na ekranie
   betaInfo.open = flag;
   sheet(`<h2>${ic("flask", 22)}Funkcja eksperymentalna</h2>
@@ -1066,19 +1067,20 @@ function renderGfx() {
 }
 
 /* ---------------- TRYB DEVELOPERSKI (v3.0 Beta 1.3) ----------------
-   Włącznik jest ustawieniem tego telefonu (wspólnym dla profili, nie trafia do danych profilu). Narzędzia (rpg.js:
-   devAddSheet, devSimSheet) zmieniają dane RPG aktywnego profilu - bez XP i bez wpisów w historii. */
+   Włącznik jest ustawieniem tego telefonu (nie trafia do danych profilu); od Bety 1.10 domyślnie wyłączony - osobno dla
+   profilu i wersji (rpg.js: devOn / devSet). Narzędzia (rpg.js: devAddSheet, devSimSheet) zmieniają dane RPG
+   aktywnego profilu - bez XP i bez wpisów w historii. */
 function renderDev() {
   const on = devOn(), h = call("header");
   main().innerHTML = backBtn() + `<div class="card"><h3>${ic("dev", 18)}TRYB DEVELOPERSKI</h3>
     <div class="muted small">Narzędzia do testowania warstwy RPG: dodanie dowolnego przedmiotu, surowca, monet lub kryształów w wybranej ilości oraz symulacja przejścia dowolnej liczby dungeonów dowolnego poziomu jednym dotknięciem.</div>
-    <label class="setrow switch"><span class="grow"><b>Tryb developerski</b><span class="muted small">przycisk ${ic("dev", 14)} pojawi się też na ekranie RPG → Postać</span></span>
+    <label class="setrow switch"><span class="grow"><b>Tryb developerski</b><span class="muted small">przycisk ${ic("dev", 14)} pojawi się też na ekranie RPG → Postać · domyślnie wyłączony (osobno dla każdego profilu, po aktualizacji bety trzeba go włączyć ponownie)</span></span>
       <input type="checkbox" id="devsw" ${on ? "checked" : ""}><i aria-hidden="true"></i></label>
     ${on ? `<div class="btns"><button class="primary" id="deva">${ic("chest", 15)}Dodaj przedmiot</button><button class="primary" id="devs">${ic("swords", 15)}Symuluj dungeony</button></div>` : ""}</div>
   <div class="card small lockwhy">${ic("info", 14)}Zmiany trafiają do danych RPG profilu <b>${esc(h.name)}</b> i zostają na stałe (tak jak zwykły łup - można je sprzedać, ulepszyć albo zaklnąć). Nie dają XP i nie zmieniają poziomu, rekordów, odznak, zadań ani regularności. Przedmioty mają pochodzenie „Tryb developerski”. Do testów najlepiej użyj osobnego profilu (Więcej → Profile) albo najpierw pobierz kopię zapasową.</div>`;
   bindBack();
   $("#devsw").onchange = e => {
-    if (e.target.checked) localStorage.setItem(KEY_DEV, "1"); else localStorage.removeItem(KEY_DEV);
+    devSet(e.target.checked);
     toast(e.target.checked ? "Tryb developerski włączony." : "Tryb developerski wyłączony.");
     renderDev();
   };

@@ -10,9 +10,10 @@ punkty procentowe ("pp", np. szansa krytyczna), mnożnik procentowy ("pct", np. 
 czy mnożnik krytyka ("mult"). Warstwa RPG NIE wpływa na XP, poziomy, rekordy, progres ani odznaki.
 """
 
-BALANCE_VERSION = "3.0-beta-1.9"    # zapisywana w każdej nowej nagrodzie (pole "bal"); sprawdzana przed pojedynkiem
+BALANCE_VERSION = "3.0-beta-1.10"   # zapisywana w każdej nowej nagrodzie (pole "bal"); sprawdzana przed pojedynkiem
 # v3.0 Beta 1.9: zmiana tylko wzorów pojedynku (16 rund, ograniczenie burstu Q5-Q6) - telefony z 1.6-1.8 nie zaczną
 # walki z 1.9. Łup, ceny i koszty bez zmian.
+# v3.0 Beta 1.10: tarcza w pojedynku (DUEL_SHIELD_BLOCK) - telefony z 1.9 nie zaczną walki z 1.10. Reszta bez zmian.
 # v3.0 Beta 1.6 (rebalans po audycie kodu, 03.12.2026): nowe losowania tylko dla NOWYCH nagród - zapisane nagrody,
 # skrzynie i zakupy zostają bez zmian (dziennik ich nie przelicza).
 REWARD_SYSTEM_VERSION = 2           # część klucza idempotencji i ziarna łupu (rozdz. 22.9); 2 = Beta 1.6
@@ -324,7 +325,19 @@ DUEL_NORM_Q0, DUEL_NORM_Q1 = 4.0, 5.0
 # Kalibracja (symulacje 14 scenariuszy noty, bot kontra bot): start z noty 22% / x0,30 / 35% dawał przy Q5-Q6 medianę
 # 6-7 rund (cel 4-6); 25% / x0,40 / 40% - mediana 5 (2H, pety, zaklęcia 5-6), 0% walk jednorundowych, 0% do limitu.
 DUEL_NORM_FREE, DUEL_NORM_SLOPE, DUEL_NORM_MAX = 0.25, 0.40, 0.40
-DUEL_MULT = {"atk": 1.00, "heavy": 1.45, "quick": 0.75, "feint": 0.55, "guard": 1.05}
+# v3.0 Beta 1.10 - TARCZA W POJEDYNKU (prośba użytkownika: dwie bronie kontra broń i tarcza ok. 50/50 przy podobnym
+# wyposażeniu). Działa WYŁĄCZNIE w pojedynku - statystyki postaci, Moc bojowa, dungeony i rekomendator bez zmian.
+# Z tarczą w lewej ręce: szansa bloku + DUEL_SHIELD_BLOCK[jakość] (łącznie maks. DUEL_BLOCK_MAX) i skuteczność bloku
+# + DUEL_SHIELD_BLOCK_RED (maks. DUEL_BLOCK_RED_MAX). Jakość = średnia broni i tarczy, płynnie między Q1...Q6 (sama
+# tarcza ma już wyższy blok na wysokich jakościach, a druga broń przy Q5-Q6 daje mniej - patrz DUEL_DUAL_STEP).
+# Przełamanie gardy nadal omija połowę bloku.
+# Kalibracja (bot kontra bot, 6000 losowych par „ta sama zbroja, biżuteria, broń w prawej ręce, jakość i poziom 0/5/10”
+# na jakość, 10 walk na parę, strony na zmianę): bez premii tarcza wygrywała 5% / 8% / 13% / 17% / 33% / 41% walk
+# (Q1-Q6) przy 91-41% porażek; z tabelą poniżej wygrane / porażki 46/46, 44/43, 42/43, 41/43, 41/41, 41/41 (reszta remisy).
+DUEL_SHIELD_BLOCK = (0.58, 0.48, 0.42, 0.37, 0.14, 0.0)
+DUEL_SHIELD_BLOCK_RED = 0.15
+DUEL_BLOCK_MAX, DUEL_BLOCK_RED_MAX = 0.75, 0.70
+DUEL_MULT ={"atk": 1.00, "heavy": 1.45, "quick": 0.75, "feint": 0.55, "guard": 1.05}
 # v3.0 Beta 1.6 - Skupienie (Focus): start 2, maks. 4, +1 po każdej rundzie (= na początku następnej), koszt pobierany
 # przy rozstrzygnięciu; akcja za droga albo niedostępna = Obrona (saldo nigdy ujemne).
 DUEL_FOCUS_START, DUEL_FOCUS_MAX, DUEL_FOCUS_REGEN = 2, 4, 1

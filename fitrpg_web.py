@@ -2946,6 +2946,9 @@ def _duel_card(snap):
     if f.get("qf", 0) > 0:
         notes.append(f"pojedyncze trafienie powyżej {int(RB.DUEL_NORM_FREE * 100)}% HP rywala jest łagodzone "
                      f"(siła {int(round(f['qf'] * 100))}% - średnia jakość wyposażenia {f['qavg']:.1f})")
+    if f.get("shield") and f["block"] > f.get("block0", 0) + 1e-9:     # Beta 1.10: tarcza w pojedynku
+        notes.append(f"tarcza blokuje w pojedynku {int(round(f['block'] * 100))}% ciosów (w statystykach "
+                     f"{int(round(f['block0'] * 100))}%), blok zatrzymuje {int(round(f['blockRed'] * 100))}% obrażeń")
     return dict(name=snap["name"], uid=snap.get("uid", ""), cp=int(round(f["cp"])), hp=int(round(f["hp"])),
                 dps=round(f["dps"], 1), duel_dps=round(f["duel_dps"], 1), duel_notes=notes,
                 character=RG.character(snap["cos"], eq), pet=pet,

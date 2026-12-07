@@ -168,6 +168,24 @@ def dual_factor(snap):
     return B.OFFHAND_WEAPON_DPS - B.DUEL_DUAL_STEP * _clamp((int(m[1]) + int(o[1])) / 2 - 4, 0.0, 2.0)
 
 
+def shield_bonus(snap):
+    """Premia tarczy w pojedynku (Beta 1.10): (dodatkowa szansa bloku, dodatkowa skuteczność bloku) albo None, gdy
+    w lewej ręce nie ma tarczy. Szansa wg tabeli DUEL_SHIELD_BLOCK (Q1-Q6) dla średniej jakości broni i tarczy,
+    płynnie pomiędzy (np. broń Q4 + tarcza Q5 = 4,5)."""
+    eq = snap.get("eq") or {}
+    o = eq.get("offHand")
+    if not o:
+        return None
+    d = I.DEFS[o[0]]
+    if d["category"] != "offhand" or d.get("cls") != "shield":
+        return None
+    m = eq.get("mainHand")
+    q = _clamp((int(m[1]) + int(o[1])) / 2 if m else float(int(o[1])), 1.0, 6.0)
+    tab, lo = B.DUEL_SHIELD_BLOCK, int(q)
+    add = tab[lo - 1] + (tab[min(5, lo)] - tab[lo - 1]) * (q - lo)
+    return add, B.DUEL_SHIELD_BLOCK_RED
+
+
 def norm_hit(dmg, max_hp, qf):
     """Obrażenia pojedynczego trafienia po normalizacji (Beta 1.9). Zawsze liczba >= 0. Część do DUEL_NORM_FREE maks.
     HP celu bez zmian, nadwyżka x DUEL_NORM_SLOPE, najwyżej DUEL_NORM_MAX; qf (0-1) płynnie od braku do pełnej korekty."""
@@ -205,10 +223,15 @@ def _fighter(snap):
         sh[k] += raw.get("dmgElem", 0.0) / 4
     tot = sum(max(0.0, v) for v in sh.values())
     elem = {k: elem_total * max(0.0, v) / tot for k, v in sh.items()} if tot > 0 and elem_total > 0 else {}
-    return dict(hp=f["hp"], phys=phys, elem=elem, crit=f["crit"], critDmg=f["critDmg"], dodge=f["dodge"], block=f["block"],
-                blockRed=f["blockRed"], armor=f["armor"], res={k: f[k] for k in B.RES_KEYS}, lifesteal=f["lifesteal"],
+    block, block_red, shb = f["block"], f["blockRed"], shield_bonus(snap)
+    if shb is not None:                                  # Beta 1.10: tarcza w pojedynku (tylko tu, statystyki bez zmian)
+        block = max(block, min(B.DUEL_BLOCK_MAX, block + shb[0]))
+        block_red = max(block_red, min(B.DUEL_BLOCK_RED_MAX, block_red + shb[1]))
+    return dict(hp=f["hp"], phys=phys, elem=elem, crit=f["crit"], critDmg=f["critDmg"], dodge=f["dodge"], block=block,
+                blockRed=block_red, armor=f["armor"], res={k: f[k] for k in B.RES_KEYS}, lifesteal=f["lifesteal"],
                 cp=f["cp"], dps=f["dps"], pet=snap["pet"][0] if snap.get("pet") else None,
-                duel_dps=phys + elem_total, dual=dual, qavg=equip_quality(snap), qf=norm_factor(snap))
+                duel_dps=phys + elem_total, dual=dual, qavg=equip_quality(snap), qf=norm_factor(snap),
+                shield=shb is not None, block0=f["block"], blockRed0=f["blockRed"])
 
 
 def cp_of(snap):
