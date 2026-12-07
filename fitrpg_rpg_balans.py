@@ -10,7 +10,9 @@ punkty procentowe ("pp", np. szansa krytyczna), mnożnik procentowy ("pct", np. 
 czy mnożnik krytyka ("mult"). Warstwa RPG NIE wpływa na XP, poziomy, rekordy, progres ani odznaki.
 """
 
-BALANCE_VERSION = "3.0-beta-1.6"    # zapisywana w każdej nowej nagrodzie (pole "bal"); sprawdzana przed pojedynkiem
+BALANCE_VERSION = "3.0-beta-1.9"    # zapisywana w każdej nowej nagrodzie (pole "bal"); sprawdzana przed pojedynkiem
+# v3.0 Beta 1.9: zmiana tylko wzorów pojedynku (16 rund, ograniczenie burstu Q5-Q6) - telefony z 1.6-1.8 nie zaczną
+# walki z 1.9. Łup, ceny i koszty bez zmian.
 # v3.0 Beta 1.6 (rebalans po audycie kodu, 03.12.2026): nowe losowania tylko dla NOWYCH nagród - zapisane nagrody,
 # skrzynie i zakupy zostają bez zmian (dziennik ich nie przelicza).
 REWARD_SYSTEM_VERSION = 2           # część klucza idempotencji i ziarna łupu (rozdz. 22.9); 2 = Beta 1.6
@@ -307,9 +309,21 @@ TREE_WEEK_GOAL = 3                  # „cel tygodniowy” = min. 3 dni treningo
 #  POJEDYNKI (rozdz. 4.6-4.8, 19) - od Bety 1.5. Silnik: fitrpg_rpg_duel.py
 # ------------------------------------------------------------------------------------------------
 DUEL_PROTOCOL = 2                   # 2 = Beta 1.6 (Skupienie i 4 nowe akcje) - klient protokołu 1 nie rozpocznie walki
-DUEL_ROUNDS = 8
+DUEL_ROUNDS = 16                    # Beta 1.9 (było 8): limit, nie obowiązkowa długość - śmierć kończy walkę od razu
 DUEL_ACTION_SECONDS = 20            # potem automatycznie „Obrona”
-DUEL_SESSION_SECONDS = 90           # zestawienie połączenia
+DUEL_SESSION_SECONDS = 90           # tylko zestawienie połączenia Wi-Fi (nie przerywa trwającej walki)
+# v3.0 Beta 1.9 - ograniczenie burstu w Q5-Q6 (nota P2 „Balans pojedynków”). Działa WYŁĄCZNIE w pojedynku - statystyki
+# postaci, Moc bojowa, rekomendator i przedmioty bez zmian.
+# 1) Druga broń jednoręczna: wkład jej DPS = 0,45 - DUEL_DUAL_STEP x clamp(średnia jakość obu broni - 4, 0, 2)
+#    (Q1-Q4: 0,45 jak w statystykach, Q5: 0,375, Q6: 0,30; płynnie pomiędzy). Premia szybkości dual wield bez zmian.
+# 2) Normalizacja pojedynczego trafienia (po uniku, krytyku, pancerzu, odpornościach i bloku; przed Obroną / Kontratakiem
+#    / Parowaniem obrońcy - one nadal działają w pełni): część ponad DUEL_NORM_FREE maks. HP celu x DUEL_NORM_SLOPE,
+#    najwyżej DUEL_NORM_MAX. Siła wg średniej jakości wyposażenia atakującego: do Q4,0 brak, od Q5,0 pełna.
+DUEL_DUAL_STEP = 0.075
+DUEL_NORM_Q0, DUEL_NORM_Q1 = 4.0, 5.0
+# Kalibracja (symulacje 14 scenariuszy noty, bot kontra bot): start z noty 22% / x0,30 / 35% dawał przy Q5-Q6 medianę
+# 6-7 rund (cel 4-6); 25% / x0,40 / 40% - mediana 5 (2H, pety, zaklęcia 5-6), 0% walk jednorundowych, 0% do limitu.
+DUEL_NORM_FREE, DUEL_NORM_SLOPE, DUEL_NORM_MAX = 0.25, 0.40, 0.40
 DUEL_MULT = {"atk": 1.00, "heavy": 1.45, "quick": 0.75, "feint": 0.55, "guard": 1.05}
 # v3.0 Beta 1.6 - Skupienie (Focus): start 2, maks. 4, +1 po każdej rundzie (= na początku następnej), koszt pobierany
 # przy rozstrzygnięciu; akcja za droga albo niedostępna = Obrona (saldo nigdy ujemne).
@@ -393,6 +407,40 @@ BUILDS_MAX = 10                     # zapisanych + planowanych buildów na profi
 BUILD_NAME_MAX, BUILD_NOTE_MAX = 32, 120
 
 # ------------------------------------------------------------------------------------------------
+#  v3.0 Beta 1.9 (P2) - WYTWARZANIE I ROZKŁADANIE (specyfikacja wybranych funkcji, rozdz. 5 i 10)
+#  Receptura = istniejące pole "recipe" definicji (primary [(surowiec, udział)], support, units) - bez ręcznych list.
+# ------------------------------------------------------------------------------------------------
+CRAFT_VERSION = 1                   # wersja wzoru kosztu (zapisywana w zdarzeniu "craft")
+CRAFT_MAIN, CRAFT_SUP, CRAFT_COINS = 3.0, 2.0, 120   # ceil(units x 3) głównych (wg udziałów), ceil(units x 2) pomocniczego,
+CRAFT_MAT_Q = 1                     # ceil(units x 120) monet; wszystkie surowce jakości I; wynik: jakość I, poziom 0, bez zaklęć
+DISMANTLE_VERSION = 1               # wersja wzoru zwrotu (zapisywana w zdarzeniu "dismantle")
+DISMANTLE_MAIN, DISMANTLE_SUP = 0.30, 0.20   # floor(30% głównych i 20% pomocniczego z kosztu wytworzenia), jakość = jakość
+                                    # przedmiotu; poziom i zaklęcia nic nie dodają; bez monet, kryształów, Uranitu i esencji
+
+# ------------------------------------------------------------------------------------------------
+#  v3.0 Beta 1.9 (P2) - TRANSMOG I NAGRODY KOLEKCJI (rozdz. 11 i 12) - wyłącznie wygląd
+# ------------------------------------------------------------------------------------------------
+TRANSMOG_SLOTS = ["helm", "chest", "gloves", "legs", "boots", "mainHand", "offHand"]   # biżuterii nie widać na postaci
+HERO_BACKGROUNDS = ["Domyślne", "Kuźnia", "Las", "Zamek", "Gwiazdy"]                   # tło podglądu postaci
+HERO_FRAMES = ["Bez ramki", "Srebrna", "Złota", "Elitarna"]                             # ramka podglądu postaci
+# kamienie milowe: (id, rodzaj, próg, nazwa, nagroda (pole wyglądu, indeks)) - liczone z odkryć, bez zdarzeń
+COLLECTION_MILESTONES = [
+    ("d10", "defs", 0.10, "10% przedmiotów odkrytych", ("bg", 1)),
+    ("d25", "defs", 0.25, "25% przedmiotów odkrytych", ("accent", 8)),
+    ("d50", "defs", 0.50, "Połowa przedmiotów odkryta", ("hairColor", 12)),
+    ("d75", "defs", 0.75, "75% przedmiotów odkrytych", ("frame", 1)),
+    ("d100", "defs", 1.00, "Wszystkie przedmioty odkryte", ("frame", 3)),
+    ("set1", "sets", 1, "Pierwszy pełny zestaw zbroi (5 części)", ("outfit", 8)),
+    ("set6", "sets", 6, "6 pełnych zestawów zbroi", ("bg", 3)),
+    ("setall", "sets", 0, "Wszystkie zestawy zbroi", ("frame", 2)),
+    ("wpn1", "families", 1, "Pierwsza pełna rodzina broni", ("hairColor", 13)),
+    ("wpnall", "families", 0, "Wszystkie rodziny broni", ("bg", 4)),
+    ("pets", "pets", 0, "Wszystkie gatunki petów", ("bg", 2)),
+    ("q25", "quality", 0.25, "25% wariantów jakości", ("accent", 9)),
+    ("q50", "quality", 0.50, "Połowa wariantów jakości", ("outfit", 9)),
+]                                   # próg 0 przy sets / families / pets = wszystkie
+
+# ------------------------------------------------------------------------------------------------
 #  TRYB DEVELOPERSKI (Beta 1.3, prośba użytkownika 03.12.2026) - tylko do testów w becie
 # ------------------------------------------------------------------------------------------------
 DEV_MAX_COUNT = 9999                # sztuk jednego przedmiotu albo surowca na jedno dodanie
@@ -462,10 +510,14 @@ ENCHANT_POOLS = {   # rozdz. 14.7
 # ------------------------------------------------------------------------------------------------
 SKIN_TONES = ["#f6d7c3", "#eec4a6", "#e0ac86", "#c98e66", "#a8714c", "#8a5a3b", "#6b4430", "#4a2f22"]
 HAIR_COLORS = ["#1d1a19", "#3b2a20", "#5a3a22", "#7b4a26", "#a0662f", "#c9934b", "#e1c07a", "#efe3c2",
-               "#9a9a9a", "#b33a2a", "#3d5f9e", "#6b3f8f"]
+               "#9a9a9a", "#b33a2a", "#3d5f9e", "#6b3f8f",
+               "#e4e6ef", "#ff6a2a"]                         # Beta 1.9: z Kolekcji (srebrzysty, ognisty)
 HAIR_STYLES = ["Krótkie", "Jeżyk", "Grzywka", "Na bok", "Kucyk", "Długie", "Warkocz", "Kok", "Irokez",
                "Łysy", "Loki", "Kitka wojownika"]
 OUTFITS = ["Lniana tunika", "Kaftan podróżny", "Koszula wojownika", "Strój łowcy", "Szata ucznia", "Kurtka kowala",
-           "Strój zwiadowcy", "Odzież pielgrzyma"]
-ACCENTS = ["#c0392b", "#2e86de", "#27ae60", "#8e44ad", "#d68910", "#16a085", "#7f8c8d", "#2c3e50"]
+           "Strój zwiadowcy", "Odzież pielgrzyma",
+           "Strój kolekcjonera", "Strój mistrza"]           # Beta 1.9: z Kolekcji
+ACCENTS = ["#c0392b", "#2e86de", "#27ae60", "#8e44ad", "#d68910", "#16a085", "#7f8c8d", "#2c3e50",
+           "#e7b53e", "#5ccfee"]                             # Beta 1.9: z Kolekcji (złoty, lodowy)
 COSMETIC_DEFAULT = dict(skin=2, hairColor=2, hair=0, outfit=0, accent=0)
+COSMETIC_EXTRA = dict(bg=0, frame=0)     # Beta 1.9: tło i ramka podglądu postaci (nie są częścią danych pojedynku)

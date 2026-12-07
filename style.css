@@ -643,3 +643,21 @@ html.apause *, html.apause *::before, html.apause *::after { animation-play-stat
 .loot .lbtns { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
 .loot .lbtns button { padding: 5px 9px; font-size: 12px; } .loot .lbtns button.on { border-color: var(--gold); color: var(--gold); }
 .loot .lmat { gap: 6px; align-items: center; padding: 3px 0; }
+/* ---------------- v3.0 Beta 1.9 (P2): kowal 4 zakładki, transmog, nagrody Kolekcji, pojedynek 16 rund ---------------- */
+.seg.seg4 button { padding: 8px 2px; font-size: 13px; }
+.rslot { position: relative; }
+.rslot .tmog { position: absolute; top: 0; right: 2px; line-height: 0; background: #261f33; border-radius: 50%; padding: 2px; }
+.rprev.bg1 { background: radial-gradient(ellipse at 50% 90%, #6b3a1c 0%, #2a1a12 55%, #15110e 100%); }
+.rprev.bg2 { background: radial-gradient(ellipse at 50% 85%, #2f5a34 0%, #16291b 60%, #0f1712 100%); }
+.rprev.bg3 { background: linear-gradient(180deg, #2c3550 0%, #3d4458 55%, #4a4a52 56%, #2b2b31 100%); }
+.rprev.bg4 { background: radial-gradient(circle at 20% 25%, #ffffff55 0 1px, transparent 2px), radial-gradient(circle at 72% 18%, #ffffff66 0 1px, transparent 2px), radial-gradient(circle at 85% 60%, #ffffff44 0 1px, transparent 2px), radial-gradient(circle at 35% 70%, #ffffff44 0 1px, transparent 2px), radial-gradient(ellipse at 50% 100%, #33246b 0%, #0c0b1f 70%); }
+.rprev.fr1 { border: 3px solid #c9d1de; box-shadow: inset 0 0 0 1px #6c7486; }
+.rprev.fr2 { border: 3px solid #e7b53e; box-shadow: inset 0 0 0 1px #8a6a1c, 0 0 10px #e7b53e55; }
+.rprev.fr3 { border: 3px solid #ec3b48; box-shadow: inset 0 0 0 1px #7a1820, 0 0 14px #ec3b4866; }
+.sw.locked { position: relative; opacity: .45; display: grid; place-items: center; }
+.chip.locked { opacity: .55; }
+.chip.locked svg { margin-right: 3px; vertical-align: -1px; }
+.lockin { margin-right: 4px; vertical-align: -1px; }
+.tmhead b { letter-spacing: .02em; color: var(--gold); }
+.cms .blk { display: block; }
+.pbar.thin.dround { margin: 2px 0 8px; }

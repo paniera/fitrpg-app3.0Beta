@@ -206,6 +206,7 @@ function renderRPG() {
        duel: renderDuel, collection: renderCollection })[sub]();
     animWatch(main());
     rpgFirstEntry(sub);
+    if (sub === "char" || sub === "collection") setTimeout(colNewCheck, 60);   // Beta 1.9: nowe nagrody Kolekcji
   } catch (e) {                                       // podstrona się nie narysowała - zakładki nadal działają
     console.error("RPG", e);
     main().innerHTML = rpgNav() + `<div class="card small lockwhy">${ic("info", 14)}Nie udało się wyświetlić tej zakładki. Wybierz inną zakładkę albo uruchom aplikację ponownie.<div class="muted small" style="margin-top:4px">${esc(String(e && e.message || e).split("\n").filter(Boolean).pop() || "")}</div></div>`;
@@ -259,7 +260,8 @@ function slotBtn(st, s) {
     const m = st.slots.mainHand;
     return `<button class="rslot lock" data-slot="${s}" title="Zajęte przez broń dwuręczną">${itemIcon(m.def_id, m.q, { gray: true, nosym: true, lock: true })}<span>Zajęte przez broń dwuręczną</span></button>`;
   }
-  if (it) return `<button class="rslot" data-slot="${s}">${itemIcon(it.def_id, it.q, { lvl: it.lvl, ench: it.ench })}<span>${esc(st.slot_names[s])}</span></button>`;
+  const tm = (st.transmog || {})[s];                  // Beta 1.9: na postaci inny wygląd (pędzel) - slot = prawdziwy przedmiot
+  if (it) return `<button class="rslot" data-slot="${s}">${itemIcon(it.def_id, it.q, { lvl: it.lvl, ench: it.ench })}${tm ? `<i class="tmog" title="Wygląd na postaci: ${esc(tm)}">${ic("brush", 12)}</i>` : ""}<span>${esc(st.slot_names[s])}</span></button>`;
   return `<button class="rslot empty" data-slot="${s}">${itemIcon(SLOT_PH[s], 1, { gray: true, nosym: true, cls: "ph" })}<span>${esc(st.slot_names[s])}</span></button>`;
 }
 /* v3.0 Beta 1.7: ekran Postaci ma stały szkielet - założenie / zdjęcie przedmiotu odświeża tylko górny pasek, sloty,
@@ -268,7 +270,7 @@ function slotBtn(st, s) {
 const charTop = st => `<span class="coins">${ic("coin", 20)}<b>${st.coins}</b> ${monetW(st.coins)}</span><button class="ghost crys" id="rcrys" title="Kryształy - skrzynie u handlarza">${ic("crystal", 18)}<b>${st.crystals}</b></button><span class="cp">Moc bojowa <b>${st.cp}</b></span>${devOn() ? `<button class="ghost devbtn" id="rdev" aria-label="Tryb developerski">${ic("dev", 20)}</button>` : ""}`;
 const charConf = st => st.conflicts && st.conflicts.length ? `<div class="card small lockwhy">${ic("lock", 14)}Po połączeniu danych z drugim telefonem: ${esc(st.conflicts.map(c => c.text || ("nagroda wpisu nie mogła zostać cofnięta - " + c.why)).join("; "))}.</div>` : "";
 const charFig = st => `<div class="rslots">${RSLOTS_L.map(s => slotBtn(st, s)).join("")}</div>
-    <div class="rprev"><button class="rcust" id="rcust" aria-label="Wygląd postaci" title="Wygląd postaci">${ic("brush", 20)}</button>${charSvg(st.character)}
+    <div class="rprev ${prevCls(st.cosmetics || {})}"><button class="rcust" id="rcust" aria-label="Wygląd postaci i wyposażenia" title="Wygląd postaci i wyposażenia">${ic("brush", 20)}</button>${charSvg(st.character)}
       ${st.pet ? `<button class="rpetfig" id="rpet" style="--qc:${st.pet.qcolor}" aria-label="Pet: ${esc(st.pet.name)}">${petSvg(st.pet.art, "", st.pet.name)}<span class="pnm">${esc(st.pet.name)} · ${st.pet.lvl}</span></button>`
         : `<button class="rpetslot" id="rpet" aria-label="Miejsce na peta">${ic("paw", 20)}${st.eggs_ready ? `<i class="dot"></i>` : ""}</button>`}</div>
     <div class="rslots">${RSLOTS_R.map(s => slotBtn(st, s)).join("")}</div>`;
@@ -384,6 +386,7 @@ function itemSheet(key, wantSlot = "") {
     ${x.meta.lock ? `<div class="muted small">Kłódka chroni przed sprzedażą i wyciągnięciem zaklęcia (zniszczeniem). Zakładać, ulepszać i zaklinać można normalnie.</div>` : ""}` : ""}
     ${x.builds && x.builds.length ? `<div class="small gold">Pasuje do planowanego buildu: ${esc(x.builds.join(", "))}</div>` : ""}
     ${x.equipable || x.can_wish ? `<div class="btns">${x.equipable ? `<button id="itg">${ic("hammer", 15)}${x.is_target ? "Usuń cel ulepszania" : "Cel ulepszania"}</button>` : ""}${x.can_wish ? `<button id="iws">${ic(x.wish ? "star" : "star0", 15)}${x.wish ? "Już nie szukam" : "Szukam takiego"}</button>` : ""}</div>` : ""}
+    ${x.kind === "item" && x.equipable && !x.equipped && !(x.meta && x.meta.lock) ? `<div class="btns"><button id="idm">${ic("hammer", 15)}Rozłóż na surowce</button></div>` : ""}
     <div class="btns"><button id="ix">Zamknij</button></div>`, s => {
     $("#ix", s).onclick = closeSheet;
     const meta = (fld, v) => {                        // Beta 1.8: ulubiony / blokada (bez zdarzenia w dzienniku)
@@ -405,6 +408,7 @@ function itemSheet(key, wantSlot = "") {
     if ($("#iun", s)) $("#iun", s).onclick = () => { call("rpg_unequip", x.equipped); FX.play("equip"); closeSheet(); rpgAfter(); };
     $("#icol", s).onclick = () => { closeSheet(); S.rsub = "collection"; render(); defSheet(x.def_id, x.q, x.lvl || 0); };
     if ($("#iup", s)) $("#iup", s).onclick = () => smithSheet(key);
+    if ($("#idm", s)) $("#idm", s).onclick = () => dismSheet(key);       // Beta 1.9 (P2)
     if ($("#ien", s)) $("#ien", s).onclick = () => enchSheet(key, 1);
     if ($("#isc", s)) $("#isc", s).onclick = () => scrollSheet(key);
     if ($("#iopen", s)) $("#iopen", s).onclick = () => chestOpen(key);
@@ -420,27 +424,113 @@ function sourcesSheet() {
     <div class="btns"><button id="sx">Zamknij</button></div>`, s => ($("#sx", s).onclick = closeSheet));
 }
 /* Element 11 makiety: wygląd postaci (bez wpływu na statystyki) - podgląd na żywo, zapis jednym przyciskiem. */
-function customSheet() {
-  const o = call("rpg_cosmetic_options"), cur = Object.assign({}, RPG.st.cosmetics);
-  const sw = (k, list) => `<div class="swatches" data-k="${k}">${list.map((c, i) => `<button class="sw ${cur[k] === i ? "on" : ""}" data-v="${i}" style="background:${c}" aria-label="${k} ${i + 1}"></button>`).join("")}</div>`;
-  const chips = (k, list) => `<div class="chips" data-k="${k}">${list.map((t, i) => `<button class="chip ${cur[k] === i ? "on" : ""}" data-v="${i}">${esc(t)}</button>`).join("")}</div>`;
-  sheet(`<h2>${ic("brush", 22)}Wygląd postaci</h2><div class="muted small">Wygląd nie zmienia statystyk ani danych treningowych.</div>
-    <div class="rprev small-prev" id="cprev">${charSvg(call("rpg_preview", JSON.stringify(cur)))}</div>
+/* Wygląd postaci. v3.0 Beta 1.9 (P2): dwie zakładki - „Postać” (skóra, włosy, ubranie, akcent, tło i ramka; opcje
+   z Kolekcji z kłódką i wymaganiem) i „Wyposażenie” (transmog - tylko rysunek, nigdy statystyki). */
+const cTabs = t => `<div class="seg" id="ctab"><button data-ct="me" class="${t === "me" ? "on" : ""}">Postać</button><button data-ct="gear" class="${t === "gear" ? "on" : ""}">${ic("brush", 14)}Wyposażenie</button></div>`;
+const prevCls = c => `bg${c.bg | 0} fr${c.frame | 0}`;
+function customSheet(start) {
+  const o = call("rpg_cosmetic_options"), cur = Object.assign({}, start || o.current);
+  const lk = (k, i) => (o.locks[k] || {})[String(i)];
+  const sw = (k, list) => `<div class="swatches" data-k="${k}">${list.map((c, i) => `<button class="sw ${cur[k] === i ? "on" : ""}${lk(k, i) ? " locked" : ""}" data-v="${i}" style="background:${c}" aria-label="${esc(lk(k, i) || k + " " + (i + 1))}">${lk(k, i) ? ic("lock", 12) : ""}</button>`).join("")}</div>`;
+  const chips = (k, list) => `<div class="chips" data-k="${k}">${list.map((t, i) => `<button class="chip ${cur[k] === i ? "on" : ""}${lk(k, i) ? " locked" : ""}" data-v="${i}">${lk(k, i) ? ic("lock", 11) : ""}${esc(t)}</button>`).join("")}</div>`;
+  sheet(`<h2>${ic("brush", 22)}Wygląd</h2>${cTabs("me")}<div class="muted small">Wygląd nie zmienia statystyk ani danych treningowych.</div>
+    <div class="rprev small-prev ${prevCls(cur)}" id="cprev">${charSvg(call("rpg_preview", JSON.stringify(cur)))}</div>
     <div class="small"><b>Skóra</b></div>${sw("skin", o.skin)}
     <div class="small"><b>Kolor włosów</b></div>${sw("hairColor", o.hairColor)}
     <div class="small"><b>Fryzura</b></div>${chips("hair", o.hair)}
     <div class="small"><b>Ubranie</b></div>${chips("outfit", o.outfit)}
     <div class="small"><b>Akcent</b></div>${sw("accent", o.accent)}
+    <div class="small" style="margin-top:6px"><b>Tło</b></div>${chips("bg", o.bg)}
+    <div class="small"><b>Ramka</b></div>${chips("frame", o.frame)}
+    <div class="muted small">${ic("lock", 11)} - nagroda Kolekcji, jeszcze zablokowana (dotknij, żeby zobaczyć wymaganie).</div>
+    <div class="btns"><button id="cdef">Domyślny wygląd</button></div>
     <div class="btns"><button id="cx">Anuluj</button><button class="primary" id="cok">Zapisz wygląd</button></div>`, s => {
     s.onclick = e => {
+      const t = e.target.closest("[data-ct]");
+      if (t) return t.dataset.ct === "gear" ? transmogSheet() : null;
       const b = e.target.closest("[data-v]"); if (!b) return;
-      const k = b.parentElement.dataset.k; cur[k] = +b.dataset.v;
+      const k = b.parentElement.dataset.k;
+      if (lk(k, b.dataset.v)) return toast("Zablokowane - " + lk(k, b.dataset.v) + ".", 3500);
+      cur[k] = +b.dataset.v;
       b.parentElement.querySelectorAll("[data-v]").forEach(x => x.classList.toggle("on", x === b));
-      $("#cprev", s).innerHTML = charSvg(call("rpg_preview", JSON.stringify(cur)));
+      const p = $("#cprev", s);
+      p.className = `rprev small-prev ${prevCls(cur)}`;
+      p.innerHTML = charSvg(call("rpg_preview", JSON.stringify(cur)));
     };
+    $("#cdef", s).onclick = () => customSheet(Object.assign({}, o.defaults));
     $("#cx", s).onclick = closeSheet;
-    $("#cok", s).onclick = () => { call("rpg_cosmetic", JSON.stringify(cur)); closeSheet(); toast("Wygląd zapisany."); render(); };
+    $("#cok", s).onclick = () => {
+      const r = call("rpg_cosmetic", JSON.stringify(cur));
+      if (!r.ok) return toast(r.error, 4000);
+      closeSheet(); toast("Wygląd zapisany."); rpgAfter();
+    };
   });
+}
+/* v3.0 Beta 1.9 (P2, rozdz. 11): transmog - każdy slot osobno: „Założony” (prawdziwy przedmiot) i „Wygląd na postaci” */
+function transmogSheet() {
+  betaInfo("rpg_transmog", "Wygląd wyposażenia (transmog)", () => {
+    const x = call("rpg_transmog");
+    rpgIcons(x.rows.flatMap(r => [r.real && r.real.def_id, r.look && r.look.def_id]).filter(Boolean));
+    sheet(`<h2>${ic("brush", 22)}Wygląd</h2>${cTabs("gear")}
+      <div class="card small tmhead"><b>WYGLĄD – nie zmienia statystyk</b><div class="muted">Zmienia tylko rysunek postaci. Sloty, statystyki, Moc bojowa i zestawy zawsze pochodzą z założonych przedmiotów. Wygląd wybierasz spośród przedmiotów odkrytych choć raz - także sprzedanych.</div></div>
+      <div class="rprev small-prev ${prevCls(RPG.st ? RPG.st.cosmetics : {})}" id="cprev">${charSvg(call("rpg_preview", "{}"))}</div>
+      <div class="list">${x.rows.map(r => `<div class="item${r.real ? " tap" : ""}" data-ts="${r.slot}">${r.real ? itemIcon(r.real.def_id, r.real.q, { lvl: r.real.lvl, cls: "tiny" }) : `<span class="tinyc muted">${ic("close", 14)}</span>`}
+        <div class="nm"><b>${esc(r.slot_name)}</b><span class="small blk">Założony: ${r.real ? `${esc(r.real.name)} <span class="muted">(${esc(r.real.qname)}, poziom ${r.real.lvl})</span>` : `<span class="muted">pusto - wygląd działa tylko na założonym przedmiocie</span>`}</span>
+        <span class="small blk ${r.look ? "gold" : "muted"}">${r.look ? `${ic("brush", 12)}Wygląd na postaci: ${esc(r.look.name)}` : "Wygląd na postaci: jak założony"}</span></div>${r.real ? `<span class="muted">›</span>` : ""}</div>`).join("")}</div>
+      <div class="muted small">Biżuterii nie widać na postaci, więc nie ma dla niej wyglądu.</div>
+      <div class="btns"><button id="tclr">Przywróć wygląd z wyposażenia</button></div>
+      <div class="btns"><button class="primary" id="tx">Gotowe</button></div>`, s => {
+      s.onclick = e => {
+        const t = e.target.closest("[data-ct]");
+        if (t) return t.dataset.ct === "me" ? customSheet() : null;
+        const r = e.target.closest("[data-ts]");
+        if (r && x.rows.find(y => y.slot === r.dataset.ts).real) transmogPick(r.dataset.ts);
+      };
+      $("#tclr", s).onclick = () => { call("rpg_transmog_clear"); FX.play("tap"); toast("Wygląd przywrócony z wyposażenia."); transmogSheet(); };
+      $("#tx", s).onclick = () => { closeSheet(); rpgAfter(); };
+    });
+  });
+}
+function transmogPick(slot) {
+  let text = "";
+  const first = call("rpg_transmog_options", slot, "");
+  sheet(`<h2>${ic("brush", 22)}${esc(first.slot_name)} - wygląd</h2>
+    <div class="muted small">Założony: <b>${esc(first.real || "")}</b>. Wybierz rysunek spośród odkrytych przedmiotów - statystyki zostają z założonego.</div>
+    <input id="tmq" type="search" placeholder="Szukaj…">
+    <div class="list" id="tml" style="max-height:46vh;overflow:auto"></div>
+    <div class="btns"><button id="tm0">Wróć</button><button id="tm1">Jak założony</button></div>`, s => {
+    const fill = x => {
+      rpgIcons(x.items.map(i => i.def_id));
+      $("#tml", s).innerHTML = x.items.map(i => `<div class="item tap" data-td="${esc(i.def_id)}">${itemIcon(i.def_id, i.q, { nosym: true, cls: "tiny" })}
+        <div class="nm"><b>${esc(i.name)}</b><span class="muted small">${esc(i.head)}${i.legacy ? " · archiwalny" : ""}</span></div></div>`).join("") ||
+        `<div class="item muted">Brak odkrytych wyglądów pasujących do tego przedmiotu.</div>`;
+    };
+    fill(first);
+    let t = 0;
+    $("#tmq", s).oninput = e => { text = e.target.value; clearTimeout(t); t = setTimeout(() => fill(call("rpg_transmog_options", slot, text)), 150); };
+    const set = def => { const r = call("rpg_transmog_set", slot, def); if (!r.ok) return toast(r.error, 4000); FX.play("tap"); transmogSheet(); };
+    $("#tml", s).onclick = e => { const d = e.target.closest("[data-td]"); if (d) set(d.dataset.td); };
+    $("#tm1", s).onclick = () => set("");
+    $("#tm0", s).onclick = transmogSheet;
+  });
+}
+/* v3.0 Beta 1.9 (P2, rozdz. 12): okno „Nowo odblokowano” - nagrody Kolekcji (tylko wygląd), każda pokazana raz */
+function colNewCheck(tries = 0) {
+  if (S.tab !== "rpg" || !["char", "collection"].includes(S.rsub)) return;
+  if (!$("#modal").hidden) {                          // inne okno (np. „Funkcja eksperymentalna”) - spróbuj po jego zamknięciu
+    if (tries < 40) setTimeout(() => colNewCheck(tries + 1), 1500);
+    return;
+  }
+  const n = call("rpg_col_new").items;
+  if (!n.length) return;
+  call("rpg_col_seen", JSON.stringify(n.map(m => m.id)));
+  sheet(`<h2>${ic("sparkle", 22)}Nowo odblokowano!</h2><div class="muted small">Nagrody Kolekcji - tylko wygląd, bez wpływu na statystyki.</div>
+    <div class="list">${n.map(m => `<div class="item">${ic("star", 22)}<div class="nm"><b>${esc(m.reward)}</b><span class="muted small blk">za: ${esc(m.name)}</span></div></div>`).join("")}</div>
+    <div class="btns"><button id="nu0">Później</button><button class="primary" id="nu1">${ic("brush", 15)}Wypróbuj w wyglądzie</button></div>`, s => {
+    $("#nu0", s).onclick = closeSheet;
+    $("#nu1", s).onclick = () => customSheet();
+  });
+  FX.play("badge2");
 }
 
 /* ---------------- v3.0 Beta 1.6: CEL ULEPSZANIA I LISTA POSZUKIWANYCH (rebalans) ----------------
@@ -683,6 +773,7 @@ function renderCollection() {
     ${sm.cats.map(x => `<div class="row small" style="margin-top:4px"><span class="grow">${esc(x.name)}</span><span class="muted">${x.q_found}/${x.q}</span></div><div class="pbar thin"><i style="width:${x.q ? 100 * x.q_found / x.q : 0}%"></i></div>`).join("")}
     <input id="cq" type="search" placeholder="Szukaj w kolekcji…" value="${esc(f.text)}" style="margin-top:8px">
     <div class="chips" id="cchips">${colChips()}</div></div>
+    ${colMilestones()}
     <div class="vgrid" id="cgrid"></div>`;
   /* v3.0 Beta 1.7: wspólna wirtualizacja (vlist) - wcześniej własne odbiorniki przewijania tej strony */
   const cell = (x, i, pos) => {
@@ -699,6 +790,7 @@ function renderCollection() {
   const chips = () => { $("#cchips").innerHTML = colChips(); };
   $("#cq").oninput = e => { f.text = e.target.value; filt(true); };
   main().onclick = e => {
+    if (e.target.closest("#cmsgo")) return customSheet();
     const cc = e.target.closest("[data-cc]");
     if (cc) { f.cat = cc.dataset.cc; chips(); return filt(true); }
     if (e.target.closest("#conly")) { f.only = !f.only; chips(); return filt(true); }
@@ -706,6 +798,14 @@ function renderCollection() {
     if (d) return d.dataset.def.startsWith("pet_") ? petDefSheet(d.dataset.def.slice(4), null, 0) : defSheet(d.dataset.def, null, 0);
   };
   filt(false);
+}
+/* v3.0 Beta 1.9 (P2, rozdz. 12): kamienie milowe Kolekcji (z odkryć, bez zdarzeń) - nagrody wyłącznie kosmetyczne */
+function colMilestones() {
+  const m = call("rpg_col_milestones"), done = m.items.filter(x => x.done).length;
+  return `<details class="card" id="cms"><summary><b>${ic("star", 15)}Nagrody Kolekcji</b> <span class="muted small">${done}/${m.items.length} · tylko wygląd</span></summary>
+    ${m.items.map(x => `<div class="row small cms"><span class="grow">${x.done ? `<span class="pos">${ic("check", 13)}</span>` : ic("lock", 12)} ${esc(x.name)}<span class="muted blk">${esc(x.reward)}</span></span><b class="${x.done ? "pos" : "muted"}">${x.have}/${x.need}</b></div>`).join("")}
+    <div class="muted small">Postęp liczy się z odkryć (przedmiot zdobyty choć raz - sprzedaż go nie zabiera). Nagrody nie dają statystyk, monet ani przedmiotów.</div>
+    <div class="btns"><button id="cmsgo">${ic("brush", 15)}Wygląd postaci</button></div></details>`;
 }
 const colChips = () => { const f = RPG.col; return [...INV_CATS, ["pet", "Pety"]].map(([k, l]) => `<button class="chip ${f.cat === k ? "on" : ""}" data-cc="${k}">${l}</button>`).join("") +
   `<button class="chip ${f.only ? "on" : ""}" id="conly">Tylko odkryte</button>`; };
@@ -718,7 +818,8 @@ function defSheet(id, q, lvl) {
       <div class="small"><b style="color:${x.qcolor}">${x.qsym} · ${esc(x.qname)}</b>${x.equip ? ` · poziom ${x.lvl}/10 · mnożnik ×${x.m}` : ""}</div>
       <div class="muted small">${esc(x.head)}${gray ? " · jeszcze nie zdobyty w tej jakości" : ""}</div></div></div>
     ${x.legacy ? `<div class="card small archive">${ic("lock", 13)}${x.alias ? esc(x.alias) : "Archiwalny przedmiot - nie wypada już z łupu, skrzyń ani u handlarza. Zdobyte egzemplarze możesz nosić, ulepszać, zaklinać i sprzedać."}</div>` : ""}
-    ${x.can_wish ? `<div class="btns"><button id="dws" class="${x.wish ? "" : "primary"}">${ic(x.wish ? "star" : "star0", 15)}${x.wish ? "Już nie szukam" : "Szukam takiego"}</button></div>` : ""}
+    ${x.craft ? `<div class="small ${x.craft.unlocked ? "pos" : "muted"}">${ic(x.craft.unlocked ? "hammer" : "lock", 13)}${x.craft.ok ? "Receptura odblokowana - możesz wytworzyć u kowala (jakość I)" : esc(x.craft.why || "")}</div>` : ""}
+    ${x.can_wish || (x.craft && x.craft.ok) ? `<div class="btns">${x.can_wish ? `<button id="dws" class="${x.wish ? "" : "primary"}">${ic(x.wish ? "star" : "star0", 15)}${x.wish ? "Już nie szukam" : "Szukam takiego"}</button>` : ""}${x.craft && x.craft.ok ? `<button id="dcr">${ic("hammer", 15)}Wytwórz u kowala</button>` : ""}</div>` : ""}
     <div class="chips">${x.qualities.map(qq => `<button class="chip ${qq === x.q ? "on" : ""}" data-q="${qq}" style="--qc:${S.rq[qq]}"><i class="qdot" style="background:${S.rq[qq]}"></i>${["", "I", "II", "III", "IV", "V", "VI"][qq]}</button>`).join("")}</div>
     ${x.equip ? `<div class="setrow"><div class="row"><span class="grow">Poziom</span><b id="dl">${x.lvl}</b></div><input type="range" id="dlv" min="0" max="10" step="1" value="${x.lvl}" style="--v:${x.lvl * 10}%"></div>` : ""}
     ${x.lines ? `<div class="card">${x.lines.map(l => `<div class="small ${l.t === "base" ? "" : l.neg ? "neg" : "pos"}">${esc(l.text)}</div>`).join("")}</div>` : ""}
@@ -729,6 +830,7 @@ function defSheet(id, q, lvl) {
     ${x.pool && x.pool.length ? `<details class="card"><summary class="small"><b>Możliwe zaklęcia</b> (zakresy dla tej jakości)</summary>${x.pool.map(t => `<div class="small">${esc(t)}</div>`).join("")}</details>` : ""}
     <div class="btns"><button id="dx">Zamknij</button></div>`, s => {
     $("#dx", s).onclick = closeSheet;
+    if ($("#dcr", s)) $("#dcr", s).onclick = () => { closeSheet(); S.tab = "rpg"; S.rsub = "smith"; RPG.stab = "craft"; render(); craftSheet(id); };
     if ($("#dws", s)) $("#dws", s).onclick = () => huntWish(id, () => {
       if (S.tab === "rpg" && (S.rsub === "collection" || S.rsub === "dungeons")) render();   // gwiazdka / karta poszukiwanych
       defSheet(id, x.q, x.lvl || 0);
@@ -996,8 +1098,19 @@ const QSYM = ["", "I", "II", "III", "IV", "V", "VI"];
 const matRow = e => `<div class="item tap" data-mq="${e.def_id}">${itemIcon(e.def_id, Math.max(1, e.best ? e.best - 1 : (e.counts.findIndex(n => n > 0) + 1) || 1), { nosym: true })}
       <div class="nm"><b>${esc(e.name)}</b><span class="muted small blk mcount">${e.counts.map((n, i) => `<span class="${n ? "" : "z"}" style="--qc:${S.rq[i + 1]}">${QSYM[i + 1]}:${n}</span>`).join(" ")}${e.alias ? ` · w tym ${e.alias} archiwalnych` : ""}</span>
       <span class="small blk ${e.best ? "pos" : "muted"}">${e.best ? `można wytworzyć jakość ${QSYM[e.best]}` : "brakuje surowca na przemianę"}</span></div><span class="muted">›</span></div>`;
+/* v3.0 Beta 1.9 (P2): Wytwarzanie i Rozkładanie - listy wirtualizowane (rpg_list("craft") / rpg_list("dism")) */
+const CRAFT_C = [["", "Wszystko"], ["weapon", "Broń"], ["armor", "Zbroje"], ["offhand", "Lewa ręka"], ["jewelry", "Biżuteria"]];
+const DISM_F = [["free", "Do rozłożenia"], ["", "Wszystkie"]];
+const DISM_S = [["", "Domyślnie"], ["name", "Nazwa"], ["q", "Jakość"], ["value_desc", "Wartość"]];
+const craftRow = (e, i, pos) => `<div class="item tap vrow${i % 2 ? " odd" : ""}" data-cr="${esc(e.def_id)}" style="${pos}">${itemIcon(e.def_id, 1)}
+      <div class="nm"><b>${esc(e.name)}</b><span class="small blk ${e.can ? "pos" : "muted"}">${e.can ? "możesz wytworzyć" : "brakuje składników"} · ${monet(e.coins)}</span></div><span class="muted">›</span></div>`;
+const dismRow = (e, i, pos) => `<div class="item tap vrow${i % 2 ? " odd" : ""}" data-dz="${esc(e.key)}" style="${pos}">${itemIcon(e.def_id, e.q, { lvl: e.lvl, ench: e.ench })}
+      <div class="nm"><b>${e.lock ? `<span class="lockin">${ic("lock", 12)}</span>` : ""}${esc(e.name)}</b><span class="muted small blk">${esc(e.qname)} · poziom ${e.lvl}${e.equipped ? " · założone" : ""}</span>
+      <span class="small blk ${e.equipped || e.lock ? "muted" : "pos"}">${e.equipped ? "założony - zdejmij, żeby rozłożyć" : e.lock ? "zablokowany (kłódka)" : `odzyskasz ${e.dm_n} szt. surowców`}</span></div><span class="muted">›</span></div>`;
 function smithPanel(k) {
   const seg = RPG.stab || "eq", box = $("#spanel"), f = RPG.sf = RPG.sf || { text: "", f: "", mtext: "" };
+  ["ctext", "ccat", "dtext", "ds"].forEach(x => { if (f[x] === undefined) f[x] = ""; });
+  if (f.df === undefined) f.df = "free";              // rozkładanie: domyślnie tylko niezałożone i bez kłódki
   if (seg === "eq") {
     box.innerHTML = huntCard() + `<input id="sq" type="search" placeholder="Szukaj: nazwa albo typ (miecz, hełm, pierścień…)" value="${esc(f.text)}">
     <div class="chips" id="sfc">${SMITH_F.map(([v, l]) => `<button class="chip ${f.f === v ? "on" : ""}" data-sf="${v}">${l}</button>`).join("")}</div>
@@ -1011,6 +1124,44 @@ function smithPanel(k) {
     let t = 0;
     $("#sq").oninput = e => { f.text = e.target.value; clearTimeout(t); t = setTimeout(() => load(true), 120); };
     $("#sfc").onclick = e => { const c = e.target.closest("[data-sf]"); if (!c) return; e.stopPropagation(); f.f = c.dataset.sf; $("#sfc").querySelectorAll("[data-sf]").forEach(x => x.classList.toggle("on", x === c)); load(true); };
+  } else if (seg === "craft") {                       // v3.0 Beta 1.9 (P2): wytwarzanie z odblokowanych receptur
+    betaInfo("rpg_craft", "Wytwarzanie i rozkładanie u kowala");
+    const ch = () => CRAFT_C.map(([v, l]) => `<button class="chip ${f.ccat === v ? "on" : ""}" data-cc3="${v}">${l}</button>`).join("") +
+      `<button class="chip ${f.cready ? "on" : ""}" data-cc3="!">Możesz wytworzyć</button>`;
+    box.innerHTML = `<input id="scq" type="search" placeholder="Szukaj receptury: nazwa albo typ (miecz, hełm…)" value="${esc(f.ctext)}">
+    <div class="chips" id="scc">${ch()}</div>
+    <div class="list vlist" id="scl"></div>
+    <div class="muted small" style="padding:6px">Receptura odblokowuje się, gdy zdobędziesz dany przedmiot choć raz (w dowolnej jakości) - sprzedaż ani rozłożenie jej nie zamyka. Wytworzony przedmiot ma zawsze jakość I, poziom 0 i nie ma zaklęć - rozwijasz go potem u kowala jak każdy inny. Koszt: surowce jakości I z receptury (archiwalne odpowiedniki też się liczą) i monety. Bez XP.</div>`;
+    const L = vlist($("#scl"), { cols: 1, rowH: 66, cell: craftRow, icons: e => e.def_id,
+      empty: `<div class="item muted">Brak odblokowanych receptur dla tych filtrów. Zdobądź przedmiot w dungeonie, skrzyni albo u handlarza - jego receptura pojawi się tutaj.</div>` });
+    const load = reset => L.set(vPy("craft", { text: f.ctext, cat: f.ccat, f: f.cready ? "ready" : "" }), reset);
+    load(false);
+    let t = 0;
+    $("#scq").oninput = e => { f.ctext = e.target.value; clearTimeout(t); t = setTimeout(() => load(true), 120); };
+    $("#scc").onclick = e => {
+      const c = e.target.closest("[data-cc3]"); if (!c) return; e.stopPropagation();
+      if (c.dataset.cc3 === "!") f.cready = !f.cready; else f.ccat = c.dataset.cc3;
+      $("#scc").innerHTML = ch(); load(true);
+    };
+  } else if (seg === "dism") {                        // v3.0 Beta 1.9 (P2): rozkładanie wybranych egzemplarzy
+    betaInfo("rpg_craft", "Wytwarzanie i rozkładanie u kowala");
+    const ch = () => DISM_F.map(([v, l]) => `<button class="chip ${f.df === v ? "on" : ""}" data-df="${v}">${l}</button>`).join("") +
+      DISM_S.map(([v, l]) => `<button class="chip ${f.ds === v ? "on" : ""}" data-ds="${v}">${l}</button>`).join("");
+    box.innerHTML = `<input id="sdq" type="search" placeholder="Szukaj: nazwa albo typ…" value="${esc(f.dtext)}">
+    <div class="chips" id="sdc">${ch()}</div>
+    <div class="list vlist" id="sdl"></div>
+    <div class="muted small" style="padding:6px">Rozłożenie odzyskuje część surowców z receptury przedmiotu (30% głównych i 20% pomocniczego z kosztu wytworzenia, w jakości przedmiotu, zaokrąglone w dół). Poziom i zaklęcia nic nie dodają; bez monet, Uranitu i esencji. Założonych i zablokowanych (kłódka) przedmiotów nie da się rozłożyć. Każdy przedmiot wybierasz sam.</div>`;
+    const L = vlist($("#sdl"), { cols: 1, rowH: 74, cell: dismRow, icons: e => e.def_id,
+      empty: `<div class="item muted">Brak wyposażenia dla tych filtrów.</div>` });
+    const load = reset => L.set(vPy("dism", { text: f.dtext, f: f.df, sort: f.ds }), reset);
+    load(false);
+    let t = 0;
+    $("#sdq").oninput = e => { f.dtext = e.target.value; clearTimeout(t); t = setTimeout(() => load(true), 120); };
+    $("#sdc").onclick = e => {
+      const a = e.target.closest("[data-df]"), b = e.target.closest("[data-ds]"); if (!a && !b) return; e.stopPropagation();
+      if (a) f.df = a.dataset.df; else f.ds = b.dataset.ds;
+      $("#sdc").innerHTML = ch(); load(true);
+    };
   } else {
     box.innerHTML = `<input id="smq" type="search" placeholder="Szukaj surowca (także dawne nazwy)…" value="${esc(f.mtext)}">
     <div class="list" id="smats"></div>
@@ -1068,7 +1219,7 @@ function matTargetSheet(def, tq, k = 1) {
   <div class="rtop"><span class="coins">${ic("coin", 20)}<b>${k.coins}</b> ${monetW(k.coins)}</span>
     <span class="coins">${itemIcon("mat_URANIT", 3, { nosym: true, cls: "tiny" })}<b class="uran">${k.uranit}</b> Uranit</span></div>
   ${conf}
-  <div class="seg" id="sseg"><button data-sk="eq" class="${seg === "eq" ? "on" : ""}">Wyposażenie</button><button data-sk="mat" class="${seg === "mat" ? "on" : ""}">Surowce</button></div>
+  <div class="seg seg4" id="sseg">${[["eq", "Ulepszanie"], ["mat", "Surowce"], ["craft", "Wytwórz"], ["dism", "Rozłóż"]].map(([v, l]) => `<button data-sk="${v}" class="${seg === v ? "on" : ""}">${l}</button>`).join("")}</div>
   <div id="spanel"></div>`;
   smithPanel(k);
   main().onclick = e => {
@@ -1086,7 +1237,66 @@ function matTargetSheet(def, tq, k = 1) {
     if (um) return smithMatSheet(um.dataset.um, 1);
     const mq = e.target.closest("[data-mq]");               // Beta 1.8: wybór jakości docelowej
     if (mq) return matTargetSheet(mq.dataset.mq);
+    const cr = e.target.closest("[data-cr]");               // Beta 1.9: wytwarzanie
+    if (cr) return craftSheet(cr.dataset.cr);
+    const dz = e.target.closest("[data-dz]");               // Beta 1.9: rozkładanie
+    if (dz) return dismSheet(dz.dataset.dz);
   };
+}
+/* ---------------- v3.0 Beta 1.9 (P2): WYTWARZANIE I ROZKŁADANIE (specyfikacja wybranych funkcji, rozdz. 5, 10) ----------------
+   Koszt, zwrot i wszystkie warunki liczy rdzeń (fitrpg_rpg_craft.py); tu podgląd → potwierdzenie → zapis → animacja kuźni.
+   Nieudany zapis wycofuje czynność (smithRun → rpg_smith_rollback). */
+function craftSheet(def) {
+  const x = call("rpg_craft_plan", def);
+  if (!x.ok) return toast(x.why || x.error, 4000);
+  rpgIcons([x.def_id, ...x.lines.map(l => l.def_id)]);
+  const token = smithToken();
+  sheet(`<div class="ihead">${itemIcon(x.def_id, x.out.q, { cls: "big" })}<div class="grow"><h2>${esc(x.name)}</h2>
+      <div class="small"><b style="color:${x.out.qcolor}">${x.out.qsym} · ${esc(x.out.qname)}</b> · poziom 0 · bez zaklęć</div><div class="muted small">${esc(x.head)}</div></div></div>
+    <div class="card"><b>${ic("hammer", 16)}Wytwarzanie</b><div class="small muted" style="margin:6px 0 2px">Składniki (masz / potrzeba)</div>${smithLines(x.lines, x.coins, x.coins_have, x.coins_ok)}</div>
+    ${x.rows.length ? `<details class="card"><summary class="small"><b>Statystyki wytworzonego przedmiotu</b></summary>${x.rows.map(l => `<div class="small ${l.t === "base" ? "" : l.neg ? "neg" : "pos"}">${esc(l.text)}</div>`).join("")}</details>` : ""}
+    <div class="muted small">Wytwarzanie zużywa surowce i monety i blokuje cofnięcie wpisów, z których pochodzą. Nie daje XP.</div>
+    ${!x.can ? `<div class="small neg" style="margin-top:6px">${esc(x.why)}</div>` : ""}
+    <div class="btns"><button id="c0">Zamknij</button><button class="primary" id="c1" ${x.can ? "" : "disabled"}>${ic("hammer", 15)}Wytwórz</button></div>`, s => {
+    $("#c0", s).onclick = closeSheet;
+    $("#c1", s).onclick = () => {
+      if (!x.can) return;
+      confirmSheet("Wytworzyć?", `${x.name} (${x.out.qname}, poziom 0)\n\nZużyjesz:\n${x.lines.map(l => `• ${l.name} (${l.qname}) ×${l.need}`).join("\n")}\n• ${monet(x.coins)}`, "Wytwórz", () =>
+        smithRun(() => call("rpg_craft_do", def, token), craftDone), false);
+    };
+  });
+}
+function craftDone(r) {
+  sheet(`<h2>${ic("hammer", 22)}Wytworzono!</h2>
+    <div class="ihead">${itemIcon(r.def_id, r.q, { cls: "big upq" })}<div class="grow"><b style="color:${r.qcolor}">${esc(r.name)}</b>
+      <div class="small"><b style="color:${r.qcolor}">${r.qsym} · ${esc(r.qname)}</b> · poziom 0</div><div class="small muted">Przedmiot jest w ekwipunku.</div></div></div>
+    <div class="btns"><button id="w0">Zamknij</button><button id="w2">Pokaż</button><button class="primary" id="w1">${ic("hammer", 15)}Ulepsz</button></div>`, s => {
+    $("#w0", s).onclick = () => { closeSheet(); render(); };
+    $("#w2", s).onclick = () => { render(); itemSheet(r.iid); };
+    $("#w1", s).onclick = () => { render(); smithSheet(r.iid); };
+  });
+  FX.vibrate([20, 40, 20]);
+}
+function dismSheet(iid) {
+  const x = call("rpg_dismantle_plan", iid);
+  if (!x.ok) return toast(x.error, 4500);
+  rpgIcons([x.def_id, ...x.out.map(o => o.def_id)]);
+  const token = smithToken();
+  sheet(`<div class="ihead">${itemIcon(x.def_id, x.q, { lvl: x.lvl, ench: x.ench, cls: "big" })}<div class="grow"><h2 style="color:${x.qcolor}">${esc(x.name)}</h2>
+      <div class="small"><b style="color:${x.qcolor}">${x.qsym} · ${esc(x.qname)}</b> · poziom ${x.lvl}</div><div class="muted small">${esc(x.head)}</div></div></div>
+    <div class="card"><b>${ic("hammer", 16)}Odzyskasz</b>${x.out.map(o => `<div class="row small sline">${itemIcon(o.def_id, o.q, { nosym: true, cls: "tiny" })}<span class="grow">${esc(o.name)} <span style="color:${o.qcolor}">${o.qsym}</span></span><b>×${o.n}</b></div>`).join("")}</div>
+    <div class="muted small">Przedmiot zniknie na zawsze. ${x.lvl || x.ench ? "Poziom i zaklęcia nic nie dodają (bez esencji i zwojów). " : ""}Dla porównania: u handlarza dostałbyś ${monet(x.value)}. Rozłożenie blokuje cofnięcie wpisu, z którego masz ten przedmiot.</div>
+    <div class="btns"><button id="z0">Zamknij</button><button class="primary" id="z1">${ic("hammer", 15)}Rozłóż</button></div>`, s => {
+    $("#z0", s).onclick = closeSheet;
+    $("#z1", s).onclick = () => confirmSheet("Rozłożyć przedmiot?", `${x.name} (${x.qname}, poziom ${x.lvl}) zniknie na zawsze.\n\nOdzyskasz:\n${x.out.map(o => `• ${o.name} (${o.qname}) ×${o.n}`).join("\n")}`, "Rozłóż",
+      () => smithRun(() => call("rpg_dismantle_do", iid, token), dismDone));
+  });
+}
+function dismDone(r) {
+  sheet(`<h2>${ic("hammer", 22)}Rozłożono</h2>
+    <div class="list">${r.out.map(o => `<div class="item">${itemIcon(o.def_id, o.q, { nosym: true })}<div class="nm"><b style="color:${o.qcolor}">${esc(o.name)} ×${o.n}</b><span class="muted small blk">${esc(o.qname)}</span></div></div>`).join("")}</div>
+    <div class="btns"><button class="primary" id="z9">Dalej</button></div>`, s => { $("#z9", s).onclick = () => { closeSheet(); render(); }; });
+  FX.play("coin");
 }function smithLines(lines, coins, coinsHave, coinsOk) {
   return lines.map(l => `<div class="row small sline ${l.ok ? "" : "miss"}">${itemIcon(l.def_id, l.q, { nosym: true, cls: "tiny" })}
       <span class="grow">${esc(l.name)} <span style="color:${l.qcolor}">${l.qsym}</span>${l.alias ? ` <span class="muted">(w tym ${l.alias} archiwalnych)</span>` : ""}</span><b>${l.have} / ${l.need}</b></div>`).join("") +
@@ -1125,7 +1335,7 @@ async function smithRun(doCall, done) {
   try { await S.saving; } catch (e) { S.saveFailed = true; }
   if (S.saveFailed) {                                  // zapis w pamięci telefonu nieudany - wycofanie (nic nie zużyte)
     call("rpg_smith_rollback", r.id);
-    return infoSheet("Nie udało się zapisać", "Ulepszenie zostało anulowane - nic nie zostało zużyte. Spróbuj ponownie albo pobierz kopię danych (Ustawienia → Kopie zapasowe).");
+    return infoSheet("Nie udało się zapisać", "Czynność u kowala została anulowana - nic nie zostało zużyte ani utracone. Spróbuj ponownie albo pobierz kopię danych (Ustawienia → Kopie zapasowe).");
   }
   forgeAnim(r.def_id, r.q, () => done(r));
 }
@@ -1828,8 +2038,9 @@ function renderDuel() {
   const item = (k, icn, t, sub) => `<div class="item tap" data-dg="${k}"><span class="mic">${ic(icn, 24)}</span><div class="nm"><b>${t}</b><span class="muted small">${sub}</span></div><span class="muted">›</span></div>`;
   main().innerHTML = rpgNav() + `
   <div class="card duelme"><div class="dme">${charSvg(me.character)}${me.pet ? petSvg(me.pet.art, "dpet", me.pet.name) : ""}</div>
-    <div class="grow"><b>${esc(me.name)}</b><div class="small">Moc bojowa <b class="cyan">${me.cp}</b> · HP ${me.hp} · DPS ${me.dps}</div>
-      <div class="muted small">${me.pet ? `Pet: ${esc(me.pet.name)} - ${esc(me.pet.ability)}` : "Bez peta (zdolność peta niedostępna)"}</div></div></div>
+    <div class="grow"><b>${esc(me.name)}</b><div class="small">Moc bojowa <b class="cyan">${me.cp}</b> · HP ${me.hp} · DPS ${me.dps}${me.duel_dps !== me.dps ? ` · <span class="gold">w pojedynku ${me.duel_dps}</span>` : ""}</div>
+      <div class="muted small">${me.pet ? `Pet: ${esc(me.pet.name)} - ${esc(me.pet.ability)}` : "Bez peta (zdolność peta niedostępna)"}</div>
+      ${(me.duel_notes || []).length ? `<div class="muted small">W pojedynku: ${esc(me.duel_notes.join("; "))}. Statystyki postaci się nie zmieniają.</div>` : ""}</div></div>
   <div class="card"><h3>NOWY POJEDYNEK</h3>
     <div class="seg"><button data-dm="rank" class="${mode === "rank" ? "on" : ""}">Rankingowy</button><button data-dm="friend" class="${mode === "friend" ? "on" : ""}">Towarzyski</button></div>
     <div class="muted small">${mode === "friend" ? "Bez nagród - tylko dla zabawy." : `Wygrana ${d.rewards.win}, przegrana ${d.rewards.loss}, remis ${d.rewards.draw} monet. Nagradzane dziś: ${d.today}/${d.per_day}; z tym samym rywalem nagroda raz dziennie.`}</div>
@@ -1846,7 +2057,8 @@ function renderDuel() {
     ${d.actions.filter(a => a.info).map(a => `<div>• <b>${esc(a.name)}</b> - ${esc(a.info)}.</div>`).join("")}
     <div>• <b>Skupienie</b> - na start ${(d.focus || {}).start || 2}, maks. ${(d.focus || {}).max || 4}, +1 po każdej rundzie. Koszty: ${d.actions.filter(a => a.cost).map(a => `${esc(a.name)} ${a.cost}`).join(", ")}; pozostałe akcje są darmowe. Akcja, na którą nie stać, zamienia się w Obronę.</div>
     <div>• <b>Zdolność peta</b> - zależna od gatunku, koszt 2 Skupienia, potem odnowienie 3-4 rundy.</div>
-    <div>• Obrażenia w rundzie = DPS broni za 1 sekundę; liczą się krytyk, unik, blok, pancerz i odporności. Po ${d.rounds} rundach wygrywa ten, komu zostało więcej % HP.</div>
+    <div>• Obrażenia w rundzie = DPS broni za 1 sekundę; liczą się krytyk, unik, blok, pancerz i odporności. Walka kończy się, gdy komuś skończy się HP; po ${d.rounds} rundach wygrywa ten, komu zostało więcej % HP.</div>
+    <div>• Przy wyposażeniu legendarnym i elitarnym (średnia jakość powyżej IV, pełna korekta od V) bardzo mocne pojedyncze trafienie jest łagodzone, a druga broń w lewej ręce daje mniej obrażeń niż w statystykach - żeby walka nie kończyła się jednym ciosem.</div>
     <div>• Pojedynek nie zmienia XP, rekordów ani ekwipunku. Wymieniane są tylko dane do walki (pseudonim, wygląd, wyposażenie, pet, premie drzewka).</div></details>`;
   main().onclick = e => {
     const m = e.target.closest("[data-dm]"); if (m) { RPG.dmode = m.dataset.dm; return renderDuel(); }
@@ -1914,7 +2126,8 @@ function duelWire(dc) {
   dc.onclose = () => { if (DU.active && DU.st && !DU.st.done && !DU.ending) { duelClose(); infoSheet("Pojedynek", "Połączenie zostało przerwane. Pojedynek nie został zapisany."); render(); } };
   DU.send = (r, a) => { try { dc.send(JSON.stringify({ t: "act", r, a })); } catch (e) { toast("Brak połączenia z rywalem.", 3000); } };
 }
-function duelExpire() { DU.expire = setTimeout(() => { if (!DU.active) duelErr(`Połączenie nie zostało zestawione w ${90} s. Spróbujcie jeszcze raz (oba telefony w tej samej sieci Wi-Fi) albo użyjcie pojedynku przez kody QR.`); }, 90000); }
+/* tylko zestawienie połączenia (DUEL_SESSION_SECONDS) - trwającej walki (DU.active) ten limit nie przerywa */
+function duelExpire() { const s = (RPG.duel || {}).session || 90; DU.expire = setTimeout(() => { if (!DU.active) duelErr(`Połączenie nie zostało zestawione w ${s} s. Spróbujcie jeszcze raz (oba telefony w tej samej sieci Wi-Fi) albo użyjcie pojedynku przez kody QR.`); }, s * 1000); }
 function duelPC() {
   if (!window.RTCPeerConnection) { duelErr("Ta przeglądarka nie obsługuje połączenia WebRTC - użyj pojedynku przez kody QR."); return null; }
   return new RTCPeerConnection({ iceServers: [] });
@@ -2042,7 +2255,8 @@ const DACT = ["atk", "quick", "heavy", "feint", "guard", "def", "counter", "parr
 function duelMeta() {
   if (!DU.meta) {
     const d = RPG.duel || call("duel_info", meName());
-    DU.meta = { act: Object.fromEntries(d.actions.map(a => [a.id, a])), focus: d.focus || { start: 2, max: 4 } };
+    DU.meta = { act: Object.fromEntries(d.actions.map(a => [a.id, a])), focus: d.focus || { start: 2, max: 4 },
+                rounds: d.rounds, secs: d.secs };     // Beta 1.9: limit rund i czas na ruch z Pythona (bez liczb na sztywno)
   }
   return DU.meta;
 }
@@ -2061,7 +2275,8 @@ function duelArena() {
     <div class="small center dfoc">${focusPips(foc[i], fmax)}${buff[i] ? `<span class="gold" title="Przygotowany atak">${ic("sparkle", 12)}</span>` : ""}</div>
     <div class="dfig">${charSvg(c[i].character)}${c[i].pet ? petSvg(c[i].pet.art, "dpet", c[i].pet.name) : ""}<span class="dfloat" id="df${i}"></span></div></div>`;
   main().innerHTML = `<div class="arena">
-    <div class="dtop"><b>Runda ${Math.min(st.r + 1, 8)} / 8</b><span class="muted small">${DU.kind === "bot" ? "trening z cieniem" : DU.kind === "qr" ? "kody QR" : "Wi-Fi"}${st.mode === "friend" ? " · towarzyski" : ""}</span><span id="dtime" class="gold"></span></div>
+    <div class="dtop"><b>Runda ${Math.min(st.r + 1, M.rounds)} / ${M.rounds}</b><span class="muted small">${DU.kind === "bot" ? "trening z cieniem" : DU.kind === "qr" ? "kody QR" : "Wi-Fi"}${st.mode === "friend" ? " · towarzyski" : ""}</span><span id="dtime" class="gold"></span></div>
+    <div class="pbar thin dround" title="Postęp walki (limit ${M.rounds} rund)"><i style="width:${Math.min(100, 100 * st.r / M.rounds)}%"></i></div>
     <div class="dfield">${side(me, "me")}<div class="dvs">VS</div>${side(op, "opp")}</div>
     <div class="dlog" id="dlog">${(DU.lines || []).map(l => `<div>${esc(l)}</div>`).join("")}</div>
     <div class="row small dfocrow"><span class="grow">Skupienie: <b>${foc[me]}</b> / ${fmax} (+1 po rundzie)${buff[me] ? ` · <span class="gold">przygotowany atak (${buff[me]} ${buff[me] === 1 ? "runda" : "rundy"})</span>` : ""}</span><button class="ghost icbtn" id="dhelp" aria-label="Akcje i koszty">${ic("info", 16)}</button></div>
@@ -2086,7 +2301,7 @@ function duelTurn() {
   DU.my = null;
   duelArena();
   if (DU.kind === "qr") return;                        // w trybie kodów QR bez limitu czasu (skanowanie trwa)
-  let left = 20;
+  let left = duelMeta().secs || 20;
   const tick = () => { const el = $("#dtime"); if (el) el.textContent = `${left} s`; };
   tick();
   DU.timer = setInterval(() => { left--; tick(); if (left <= 0) { clearInterval(DU.timer); duelChoose("def"); } }, 1000);

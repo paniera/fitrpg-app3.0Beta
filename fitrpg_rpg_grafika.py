@@ -833,7 +833,8 @@ def pet_icon(species):
 #  POSTAĆ (rozdz. 2.2 element 12, 20.3-20.5): warstwy w polu 160 x 240
 # ------------------------------------------------------------------------------------------------
 _OUTFIT_COLORS = [("#c9b48e", "#7a5a3a"), ("#5a6b4a", "#3a2f25"), ("#8a3b2e", "#3a3a40"), ("#4f6b3a", "#5a4632"),
-                  ("#3e5a8a", "#2b2b38"), ("#6b4f3a", "#2f2f2f"), ("#4a4f58", "#2a2e35"), ("#9a8f7a", "#5a4b3a")]
+                  ("#3e5a8a", "#2b2b38"), ("#6b4f3a", "#2f2f2f"), ("#4a4f58", "#2a2e35"), ("#9a8f7a", "#5a4b3a"),
+                  ("#6a3f8f", "#d9b44a"), ("#1f2b3d", "#c9a04a")]     # Beta 1.9: kolekcjonera, mistrza (z Kolekcji)
 
 
 CX = 80.0                                                       # oś symetrii postaci (pole 160 x 220)
@@ -1009,10 +1010,14 @@ def _weapon_on_hand(d, out, hx, hy, mirror=False):
     _weapon(d["cls"], d["palette"], out, T, tilt=-0.12 if d["cls"].startswith(("luk", "kusza")) else -0.05)
 
 
-def character(cos, equipped):
+def character(cos, equipped, appearance=None):
     """Warstwy postaci: [{"g": grupa, "p": [...], "c": kolor}] - grupy body, main (broń w prawej ręce), off (lewa
     ręka). cos - wygląd (indeksy z balansu), equipped - {slot: definicja przedmiotu}.
-    v3.0 Beta 1.0.1: bez animacji, biżuteria nie jest rysowana na postaci (widać ją w miejscach wyposażenia)."""
+    v3.0 Beta 1.0.1: bez animacji, biżuteria nie jest rysowana na postaci (widać ją w miejscach wyposażenia).
+    v3.0 Beta 1.9 (transmog): appearance - {slot: definicja wyglądu} zastępuje TYLKO rysunek zajętego slotu; statystyki
+    zawsze liczy się z prawdziwego wyposażenia (RI.char_stats go nie dostaje)."""
+    if appearance:
+        equipped = dict(equipped, **{s: d for s, d in appearance.items() if d and equipped.get(s)})
     layers = {"body": [], "main": [], "off": []}
     skin = B.SKIN_TONES[int(cos.get("skin", 2)) % len(B.SKIN_TONES)]
     hair = B.HAIR_COLORS[int(cos.get("hairColor", 2)) % len(B.HAIR_COLORS)]

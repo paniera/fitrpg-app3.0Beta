@@ -25,6 +25,7 @@ import fitrpg_rpg_balans as RB
 import fitrpg_rpg_blacksmith as RK
 import fitrpg_rpg_builds as RBD
 import fitrpg_rpg_chests as RC
+import fitrpg_rpg_craft as RCR
 import fitrpg_rpg_dev as RD
 import fitrpg_rpg_duel as RV
 import fitrpg_rpg_economy as RE
@@ -34,6 +35,7 @@ import fitrpg_rpg_items as RI
 import fitrpg_rpg_pets as RP
 import fitrpg_rpg_skills as RT
 import fitrpg_rpg_storage as RS
+import fitrpg_rpg_style as RST
 import fitrpg_sync as SY
 
 GREEN, GOLD, CYAN, MUTED, TEXT, RED = "#4fd88a", "#f6bd47", "#5ccfee", "#8e95ad", "#eceef5", "#f26d6d"
@@ -1397,6 +1399,12 @@ def _equipped_defs(st):
     return {slot: RI.DEFS[st["items"][iid]["def"]] for slot, iid in st["equipment"].items() if iid in st["items"]}
 
 
+def _look(r, st):
+    """Beta 1.9: (wygląd do rysowania - tylko odblokowane opcje, {slot: definicja wyglądu z transmogu}). Raz na wersję
+    stanu (odkrycia zmieniają się tylko ze zdarzeniami)."""
+    return _memo(("look", RS.version(r)), lambda: (RST.effective_cos(r, st), RST.appearance(r, st)))
+
+
 def _smith_items(r, st):
     """Lista kowala: wyposażenie z następnym krokiem. Beta 1.7: stosy surowców liczone raz dla całej listy (wcześniej
     dwa razy na każdy przedmiot - przy 3000 przedmiotach ok. 0,3 s w CPythonie)."""
@@ -1424,6 +1432,27 @@ def _list_all(kind):
             rows = [_ench_entry(it, slot_of) for it in RS.owned_items(st).values()
                     if not it.get("scroll") and RI.enchantable(RI.DEFS[it["def"]])]
             rows.sort(key=lambda e: (not e["equipped"], -e["q"], -e["ench"], e["name"]))
+        elif kind == "craft":                            # Beta 1.9 (P2): odblokowane receptury wyposażenia
+            stk = RK.stocks(st)
+            rows = []
+            for d in RI.DEFS.values():
+                if not RI.is_equipment(d) or not RCR.craftable(d, st["discovered"])[0]:
+                    continue
+                p = RCR.craft_plan(r, d["id"], stk, st)
+                rows.append(dict(key=d["id"], def_id=d["id"], name=d["name"], cat=d["category"], fits=RI.slots_for(d),
+                                 can=p["can"], coins=p["coins"], value=p["coins"], **_qinfo(RB.CRAFT_MAT_Q)))
+            rows.sort(key=lambda e: (not e["can"], e["name"]))
+        elif kind == "dism":                             # Beta 1.9 (P2): wyposażenie do rozłożenia
+            slot_of = {iid: s for s, iid in st["equipment"].items()}
+            rows = []
+            for it in RS.owned_items(st).values():
+                d = RI.DEFS[it["def"]]
+                if not RI.is_equipment(d) or d.get("nosell"):
+                    continue
+                e = _inv_entry_item(it, slot_of)
+                e["dm_n"] = sum(n for *_, n in RI.dismantle_out(d["id"], it["q"]))
+                rows.append(e)
+            rows.sort(key=lambda e: (bool(e["equipped"]), bool(e.get("lock")), e["q"], e["name"]))
         else:
             rows = _smith_items(r, st) if kind == "smith" else _inventory(st)
         if kind == "sell":
@@ -1460,6 +1489,8 @@ def _keep(e, cat, slot, flt):
         return bool(e.get("equipped"))
     if flt == "uneq":
         return not e.get("equipped")
+    if flt == "free":                                    # Beta 1.9: rozkładanie - niezałożone i bez kłódki
+        return not e.get("equipped") and not e.get("lock")
     return True
 
 
@@ -1538,14 +1569,15 @@ def rpg_state():
         slots[s] = _inv_entry_item(it, slot_of) if it else None
     lock = RS.two_handed_lock(r)
     ap = RP.active(st)
+    cos, look = _look(r, st)                             # Beta 1.9: odblokowany wygląd i transmog (tylko rysunek)
     return _j(dict(coins=st["coins"], crystals=st["crystals"], activated=r.get("activatedAt", ""), flags=r.get("flags", {}),
                    pet=_pet_entry(ap, st) if ap else None,
                    pets_n=sum(1 for p in st["pets"].values() if p["state"] == "ok"),
                    eggs_ready=sum(1 for it in RS.owned_items(st).values() if RP.egg_ready(it)),
-                   cosmetics={k: r["cosmetics"].get(k, v) for k, v in RB.COSMETIC_DEFAULT.items()},
+                   cosmetics=cos, transmog={s: d["name"] for s, d in look.items()},
                    slots=slots, slot_names=RB.SLOT_NAMES, lock2h=lock,
                    stats=RI.panel_rows(cs["final"]), cp=int(round(cs["final"]["cp"])), effects=cs["effects"],
-                   character=RG.character(r["cosmetics"], _equipped_defs(st)),
+                   character=RG.character(cos, _equipped_defs(st), look),
                    inv_total=len(_list_all("inv")),     # Beta 1.7: sam ekwipunek porcjami - rpg_list("inv", …)
                    conflicts=r.get("conflicts", []) + [
                        dict(src=c["src"], why=c["why"], text="cofnięcie nagrody z drugiego telefonu nie zostało wykonane, "
@@ -1669,6 +1701,7 @@ def rpg_item(key):
               "Zaklinacz - zaklęcie wyciągnięte z przedmiotu" if s0.startswith("en:") else
               "Zakup za kryształy" if s0.startswith("cb:") else
               "Zawartość skrzyni" if s0.startswith("co:") else
+              "Wytworzony u kowala" if s0.startswith("cf:") else
               "Tryb developerski" if s0.startswith("dv:") else "nagroda RPG")
     allowed = RI.slots_for(d)
     target = slot_of.get(key) or (allowed[0] if allowed else None)
@@ -1945,28 +1978,154 @@ def rpg_stat_info(key):
 
 
 def rpg_cosmetic(vals_json):
+    """Zapis wyglądu postaci. Beta 1.9: opcje z Kolekcji tylko po odblokowaniu (sprawdza rdzeń, nie interfejs)."""
     r = _rpg()
-    v = json.loads(vals_json or "{}")
-    lim = dict(skin=len(RB.SKIN_TONES), hairColor=len(RB.HAIR_COLORS), hair=len(RB.HAIR_STYLES), outfit=len(RB.OUTFITS),
-               accent=len(RB.ACCENTS))
-    for k, n in lim.items():
-        if k in v:
-            r["cosmetics"][k] = max(0, min(n - 1, int(v[k])))
-    r["cosmetics"]["at"] = RS.now_iso()
-    RS.touch(r)
+    ok, why = RST.set_cos(r, json.loads(vals_json or "{}"))
+    if ok:
+        S["store"].save()
+    return _j(dict(ok=ok, error=why))
+
+
+def rpg_cosmetic_options():
+    """Opcje wyglądu; Beta 1.9: tło i ramka podglądu oraz blokady opcji z Kolekcji ({pole: {indeks: wymaganie}})."""
+    r = _rpg()
+    done = RST.done_ids(r)
+    locks = {}
+    for (k, i) in RST.LOCKS:
+        if not RST.is_unlocked(k, i, done):
+            locks.setdefault(k, {})[str(i)] = RST.lock_label(k, i)
+    names = {f"{k}:{i}": RST.reward_label(k, i) for (k, i) in RST.LOCKS}
+    return _j(dict(skin=RB.SKIN_TONES, hairColor=RB.HAIR_COLORS, hair=RB.HAIR_STYLES, outfit=RB.OUTFITS, accent=RB.ACCENTS,
+                   bg=RB.HERO_BACKGROUNDS, frame=RB.HERO_FRAMES, locks=locks, names=names,
+                   defaults=RST.DEFAULTS, current=RST.effective_cos(r, None, done)))
+
+
+def rpg_preview(cos_json):
+    """Postać z podanym wyglądem i obecnym wyposażeniem (podgląd w personalizacji, bez zapisu). Beta 1.9: z transmogiem."""
+    r = _rpg()
+    st = RS.state(r)
+    cos = dict(_look(r, st)[0], **json.loads(cos_json or "{}"))
+    return _j(RG.character(cos, _equipped_defs(st), _look(r, st)[1]))
+
+
+# --------------------------------------------------------------------------------------
+#  v3.0 Beta 1.9 (P2) - TRANSMOG (specyfikacja wybranych funkcji, rozdz. 11). Tylko rysunek postaci - statystyki, Moc
+#  bojowa, zestawy i sloty wyposażenia liczy się zawsze z prawdziwych przedmiotów. Logika: fitrpg_rpg_style.py.
+# --------------------------------------------------------------------------------------
+def rpg_transmog():
+    r = _rpg()
+    st = RS.state(r)
+    real, look = _equipped_defs(st), _look(r, st)[1]
+    eq = RS.equipped_map(r)
+    rows = []
+    for s in RB.TRANSMOG_SLOTS:
+        it = eq.get(s)
+        rows.append(dict(slot=s, slot_name=RB.SLOT_NAMES[s],
+                         real=dict(def_id=it["def"], name=real[s]["name"], lvl=it.get("lvl", 0), **_qinfo(it["q"])) if it else None,
+                         look=dict(def_id=look[s]["id"], name=look[s]["name"]) if s in look else None))
+    return _j(dict(rows=rows))
+
+
+def rpg_transmog_options(slot, text=""):
+    r = _rpg()
+    real, opts = RST.options(r, str(slot), text)
+    return _j(dict(slot=slot, slot_name=RB.SLOT_NAMES.get(slot, slot), real=real["name"] if real else None,
+                   items=[dict(def_id=d["id"], name=d["name"], head=_def_head(d), legacy=bool(d.get("legacy")),
+                               q=max(q for q in d["qualities"] if (d["id"], q) in RS.state(r)["discovered"]))
+                          for d in opts[:200]], total=len(opts)))
+
+
+def rpg_transmog_set(slot, def_id=""):
+    r = _rpg()
+    ok, why = RST.set_look(r, str(slot), str(def_id or ""))
+    if ok:
+        S["store"].save()
+    return _j(dict(ok=ok, error=why))
+
+
+def rpg_transmog_clear():
+    r = _rpg()
+    RST.clear_all(r)
     S["store"].save()
     return _j(dict(ok=True))
 
 
-def rpg_cosmetic_options():
-    return _j(dict(skin=RB.SKIN_TONES, hairColor=RB.HAIR_COLORS, hair=RB.HAIR_STYLES, outfit=RB.OUTFITS, accent=RB.ACCENTS))
-
-
-def rpg_preview(cos_json):
-    """Postać z podanym wyglądem i obecnym wyposażeniem (podgląd w personalizacji, bez zapisu)."""
+# --------------------------------------------------------------------------------------
+#  v3.0 Beta 1.9 (P2) - NAGRODY KOLEKCJI (rozdz. 12): kamienie milowe z odkryć, nagrody tylko kosmetyczne
+# --------------------------------------------------------------------------------------
+def rpg_col_milestones():
     r = _rpg()
-    cos = dict(r["cosmetics"], **json.loads(cos_json or "{}"))
-    return _j(RG.character(cos, _equipped_defs(RS.state(r))))
+    ms, p = RST.milestones(r)
+    return _j(dict(items=ms, progress=p))
+
+
+def rpg_col_new():
+    return _j(dict(items=RST.new_unlocks(_rpg())))
+
+
+def rpg_col_seen(ids_json):
+    r = _rpg()
+    RST.mark_seen(r, json.loads(ids_json or "[]"))
+    S["store"].save()
+    return _j(dict(ok=True))
+
+
+# --------------------------------------------------------------------------------------
+#  v3.0 Beta 1.9 (P2) - WYTWARZANIE I ROZKŁADANIE (rozdz. 5, 10). Logika: fitrpg_rpg_craft.py
+# --------------------------------------------------------------------------------------
+def rpg_craft_plan(def_id):
+    r = _rpg()
+    d = RI.DEFS.get(str(def_id))
+    if not d:
+        return _j(dict(ok=False, error="Nieznany przedmiot."))
+    p = RCR.craft_plan(r, d["id"])
+    return _j(dict(ok=p["ok"], can=p["can"], why=p.get("why"), def_id=d["id"], name=d["name"], head=_def_head(d),
+                   lines=_smith_lines(p), coins=p.get("coins", 0), coins_have=RS.state(r)["coins"],
+                   coins_ok=p.get("coins_ok", False), out=_qinfo(RB.CRAFT_MAT_Q),
+                   rows=RI.item_lines(d["id"], RB.CRAFT_MAT_Q, 0)))
+
+
+def rpg_craft_do(def_id, token):
+    """Wytworzenie (po potwierdzeniu). Zwraca id zdarzenia - JavaScript wycofa je (rpg_smith_rollback), gdy zapis w
+    pamięci telefonu się nie uda."""
+    r = _rpg()
+    ok, res = RCR.craft(r, str(def_id), token)
+    if not ok:
+        return _j(dict(ok=False, error=res))
+    try:
+        S["store"].save()
+    except Exception as e:                              # zapis nieudany - nic nie zostaje zużyte
+        RK.rollback(r, res["id"])
+        return _j(dict(ok=False, error=f"Nie udało się zapisać danych - wytwarzanie anulowane, nic nie zostało zużyte ({e})."))
+    d = RI.DEFS[res["def"]]
+    return _j(dict(ok=True, id=res["id"], iid=res["iid"], def_id=d["id"], name=d["name"], lvl=0, **_qinfo(res["q"])))
+
+
+def rpg_dismantle_plan(iid):
+    r = _rpg()
+    p = RCR.dismantle_plan(r, str(iid))
+    if not p["ok"]:
+        return _j(dict(ok=False, error=p["why"]))
+    d = RI.DEFS[p["def_id"]]
+    return _j(dict(ok=True, iid=p["iid"], def_id=d["id"], name=d["name"], head=_def_head(d), lvl=p["lvl"], ench=p["ench"],
+                   out=[dict(def_id=x["def_id"], name=RI.DEFS[x["def_id"]]["name"], n=x["n"], **_qinfo(x["q"]))
+                        for x in p["out"]],
+                   value=RE.item_sell_value(RS.state(r)["items"][p["iid"]]), **_qinfo(p["q"])))
+
+
+def rpg_dismantle_do(iid, token):
+    r = _rpg()
+    ok, res = RCR.dismantle(r, str(iid), token)
+    if not ok:
+        return _j(dict(ok=False, error=res))
+    try:
+        S["store"].save()
+    except Exception as e:
+        RK.rollback(r, res["id"])
+        return _j(dict(ok=False, error=f"Nie udało się zapisać danych - rozkładanie anulowane, przedmiot został ({e})."))
+    it = RS.state(r)["items"][res["iid"]]               # rozłożony egzemplarz (do animacji kuźni)
+    return _j(dict(ok=True, id=res["id"], def_id=it["def"], q=int(it["q"]),
+                   out=[dict(def_id=x["def"], name=RI.DEFS[x["def"]]["name"], n=x["n"], **_qinfo(x["q"])) for x in res["out"]]))
 
 
 def rpg_flag(name, value=True):
@@ -2028,6 +2187,8 @@ def rpg_def(def_id, q=1, lvl=0):
         rec = d.get("recipe") or {}
         out["recipe"] = [f"{RI.DEFS['mat_' + m]['name']} {int(round(r_ * 100))}%" for m, r_ in rec.get("primary", [])] + \
             ([f"pomocniczo: {RI.DEFS['mat_' + rec['support']]['name']}"] if rec.get("support") else [])
+        cr_ok, cr_why = RCR.craftable(d, disc)           # Beta 1.9 (P2): receptura u kowala
+        out["craft"] = dict(ok=cr_ok, unlocked=RCR.recipe_unlocked(d, disc), why=cr_why)
         pool = []
         for eid in RI.pool_of(d):
             stat, pos, neg = RI.enchant_range(eid, q)
@@ -2119,6 +2280,15 @@ def _smith_conflicts(r):
             what = (RI.DEFS[it["def"]]["name"] if it else "przedmiot") + f" ({_smith_label(dict(kind=u['kind'], frm=u['frm'], to=u['to']))})"
         out.append(dict(id=u["id"], text=f"{what} z {str(u.get('at', ''))[:16].replace('T', ' ')} nie zostało wykonane: "
                                          f"{u['why']}. Monety i surowce z tego ulepszenia zostały w ekwipunku."))
+    st = RS.state(r)
+    for x in RCR.conflicts(r):                           # Beta 1.9: wytworzenie / rozłożenie z drugiego telefonu
+        if x["t"] == "craft":
+            what, rest = f"wytworzenie: {RI.DEFS.get(x.get('def'), {}).get('name', 'przedmiot')}", "Monety i surowce zostały w ekwipunku."
+        else:
+            it = st["items"].get(x.get("iid"))
+            what, rest = f"rozłożenie: {RI.DEFS[it['def']]['name'] if it else 'przedmiot'}", "Nic nie zostało odzyskane ani zużyte."
+        out.append(dict(id=x["id"], text=f"{what} z {str(x.get('at', ''))[:16].replace('T', ' ')} nie zostało wykonane: "
+                                         f"{x['why']}. {rest}"))
     return out
 
 
@@ -2768,8 +2938,17 @@ def _duel_card(snap):
         pet = dict(name=name, spname=RP.INFO[sp]["name"], lvl=lvl, art=RG.pet_icon(sp),
                    ability=RB.PET_ABILITY[sp][0], **_qinfo(q))
     f = RV.fighter(snap)
+    # Beta 1.9: obrażenia użyte w pojedynku (druga broń Q5-Q6 słabsza tylko tutaj) i normalizacja trafień - z wyjaśnieniem
+    notes = []
+    if f.get("dual") is not None and f["dual"] < RB.OFFHAND_WEAPON_DPS - 1e-9:
+        notes.append(f"druga broń daje w pojedynku {int(round(f['dual'] * 100))}% swojego DPS (w statystykach postaci "
+                     f"{int(round(RB.OFFHAND_WEAPON_DPS * 100))}%)")
+    if f.get("qf", 0) > 0:
+        notes.append(f"pojedyncze trafienie powyżej {int(RB.DUEL_NORM_FREE * 100)}% HP rywala jest łagodzone "
+                     f"(siła {int(round(f['qf'] * 100))}% - średnia jakość wyposażenia {f['qavg']:.1f})")
     return dict(name=snap["name"], uid=snap.get("uid", ""), cp=int(round(f["cp"])), hp=int(round(f["hp"])),
-                dps=round(f["dps"], 1), character=RG.character(snap["cos"], eq), pet=pet,
+                dps=round(f["dps"], 1), duel_dps=round(f["duel_dps"], 1), duel_notes=notes,
+                character=RG.character(snap["cos"], eq), pet=pet,
                 gear=[f"{RI.DEFS[v[0]]['name']} {RB.QUALITY_SYMBOL[v[1]]}" + (f" +{v[2]}" if v[2] else "") for v in snap["eq"].values()])
 
 
@@ -2783,7 +2962,7 @@ def duel_info(name=""):
     today = date.today().isoformat()
     names = {"win": "Wygrana", "loss": "Przegrana", "draw": "Remis"}
     return _j(dict(me=_duel_card(_my_snap(name)), today=RV.rewarded_today(r, today), per_day=RB.DUEL_REWARDED_PER_DAY,
-                   rewards=RB.DUEL_REWARD, rounds=RB.DUEL_ROUNDS, secs=RB.DUEL_ACTION_SECONDS,
+                   rewards=RB.DUEL_REWARD, rounds=RB.DUEL_ROUNDS, secs=RB.DUEL_ACTION_SECONDS, session=RB.DUEL_SESSION_SECONDS,
                    actions=[dict(id=a, name=RV.ACTION_NAMES[a], info=RV.ACTION_INFO[a], cost=RB.DUEL_COST[a])
                             for a in RV.ACTIONS],
                    focus=dict(start=RB.DUEL_FOCUS_START, max=RB.DUEL_FOCUS_MAX, regen=RB.DUEL_FOCUS_REGEN),

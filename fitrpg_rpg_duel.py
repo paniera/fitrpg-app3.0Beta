@@ -25,6 +25,7 @@ import fitrpg_rpg_items as I
 import fitrpg_rpg_pets as P
 import fitrpg_rpg_skills as SK
 import fitrpg_rpg_storage as R
+import fitrpg_rpg_style as ST
 
 ACTIONS = ["atk", "heavy", "quick", "def", "counter", "parry", "feint", "guard", "focus", "pet"]
 ACTION_NAMES = {"atk": "Atak", "heavy": "Mocny cios", "quick": "Szybki atak", "def": "Obrona", "counter": "Kontratak",
@@ -55,8 +56,9 @@ def snapshot(data, rpg, name):
     eq = {slot: [it["def"], int(it["q"]), int(it.get("lvl", 0)), [[x["e"], round(float(x["v"]), 5)] for x in it.get("ench", [])]]
           for slot, it in R.equipped_map(rpg).items()}
     p = P.active(st)
+    cos = ST.effective_cos(rpg, st)                      # Beta 1.9: opcje z Kolekcji tylko, gdy odblokowane
     return dict(name=R.clean_name(name) or "Gracz", uid=R.h12("duel", rpg.get("uid", "")),
-                cos={k: int((rpg.get("cosmetics") or {}).get(k, v)) for k, v in B.COSMETIC_DEFAULT.items()},
+                cos={k: int(cos.get(k, v)) for k, v in B.COSMETIC_DEFAULT.items()},
                 eq=eq, pet=[p["species"], int(p["q"]), int(p["lvl"]), p["name"]] if p else None,
                 tree=[[k, v] for k, v in SK.state(data, rpg)["bonus"]])
 
@@ -141,10 +143,62 @@ def fighter(snap):
     return f
 
 
+def _clamp(x, lo, hi):
+    return max(lo, min(hi, x))
+
+
+def equip_quality(snap):
+    """Średnia jakość faktycznie założonych części wyposażenia (sloty B.SLOTS; puste sloty się nie liczą)."""
+    qs = [int(v[1]) for s, v in (snap.get("eq") or {}).items() if s in B.SLOTS]
+    return sum(qs) / len(qs) if qs else 1.0
+
+
+def norm_factor(snap):
+    """Siła normalizacji trafień (Beta 1.9): 0 do średniej Q4,0, płynnie do 1 przy Q5,0 i wyżej."""
+    return _clamp((equip_quality(snap) - B.DUEL_NORM_Q0) / (B.DUEL_NORM_Q1 - B.DUEL_NORM_Q0), 0.0, 1.0)
+
+
+def dual_factor(snap):
+    """Wkład DPS drugiej broni w pojedynku (Beta 1.9) albo None, gdy w lewej ręce nie ma broni (tarcza, katalizator,
+    pusto, broń dwuręczna). Q1-Q4: jak w statystykach (0,45), Q5: 0,375, Q6: 0,30 - wg średniej jakości obu broni."""
+    eq = snap.get("eq") or {}
+    m, o = eq.get("mainHand"), eq.get("offHand")
+    if not m or not o or I.DEFS[o[0]]["category"] != "weapon":
+        return None
+    return B.OFFHAND_WEAPON_DPS - B.DUEL_DUAL_STEP * _clamp((int(m[1]) + int(o[1])) / 2 - 4, 0.0, 2.0)
+
+
+def norm_hit(dmg, max_hp, qf):
+    """Obrażenia pojedynczego trafienia po normalizacji (Beta 1.9). Zawsze liczba >= 0. Część do DUEL_NORM_FREE maks.
+    HP celu bez zmian, nadwyżka x DUEL_NORM_SLOPE, najwyżej DUEL_NORM_MAX; qf (0-1) płynnie od braku do pełnej korekty."""
+    try:
+        dmg = float(dmg)
+    except (TypeError, ValueError):
+        return 0.0
+    if not dmg > 0 or dmg != dmg or dmg == float("inf"):
+        return 0.0
+    if qf <= 0 or not max_hp > 0:
+        return dmg
+    ratio = dmg / max_hp
+    if ratio <= B.DUEL_NORM_FREE:
+        return dmg
+    n = min(B.DUEL_NORM_MAX, B.DUEL_NORM_FREE + (ratio - B.DUEL_NORM_FREE) * B.DUEL_NORM_SLOPE)
+    return (ratio + min(1.0, qf) * (n - ratio)) * max_hp
+
+
 def _fighter(snap):
     cs = _stats(snap)
     f, raw = cs["final"], cs["raw"]
     phys, elem_total = f["dpsPhys"], max(0.0, f["dps"] - f["dpsPhys"])
+    dual = dual_factor(snap)
+    if dual is not None and dual < B.OFFHAND_WEAPON_DPS and phys > 0:   # Beta 1.9: mniejszy wkład drugiej broni Q5-Q6
+        o = snap["eq"]["offHand"]
+        od = I.item_stats(o[0], int(o[1]), int(o[2]), [{"e": e, "v": x} for e, x in o[3]])["flat"]
+        aps_b = _clamp(raw.get("apsTotal", 0.0), -0.5, B.CAPS["apsBonus"])
+        off = od["dmg"] * od["aps"] * (1 + aps_b) * (1 + f["atk"])          # jak w RI.char_stats (bez współczynnika)
+        duel_phys = max(0.0, phys - (B.OFFHAND_WEAPON_DPS - dual) * off)
+        elem_total *= duel_phys / phys                    # żywioły to procent obrażeń fizycznych - maleją razem z nimi
+        phys = duel_phys
     sh = {"resFire": raw.get("dmgFire", 0.0), "resIce": raw.get("dmgIce", 0.0), "resPoison": raw.get("dmgPoison", 0.0),
           "resLight": raw.get("dmgLight", 0.0), "resMagic": raw.get("dmgMagic", 0.0)}
     for k in B.ELEM_RES:
@@ -153,7 +207,8 @@ def _fighter(snap):
     elem = {k: elem_total * max(0.0, v) / tot for k, v in sh.items()} if tot > 0 and elem_total > 0 else {}
     return dict(hp=f["hp"], phys=phys, elem=elem, crit=f["crit"], critDmg=f["critDmg"], dodge=f["dodge"], block=f["block"],
                 blockRed=f["blockRed"], armor=f["armor"], res={k: f[k] for k in B.RES_KEYS}, lifesteal=f["lifesteal"],
-                cp=f["cp"], dps=f["dps"], pet=snap["pet"][0] if snap.get("pet") else None)
+                cp=f["cp"], dps=f["dps"], pet=snap["pet"][0] if snap.get("pet") else None,
+                duel_dps=phys + elem_total, dual=dual, qavg=equip_quality(snap), qf=norm_factor(snap))
 
 
 def cp_of(snap):
@@ -221,7 +276,8 @@ def _strike(rng, X, Y, mult, crit_bonus, dodge_bonus, ign, fire, block_mult=1.0)
     block = Y["block"] > 0 and r_block < Y["block"]
     if block:
         dmg *= 1 - Y["blockRed"] * block_mult
-    return dict(dmg=dmg, dodge=False, crit=crit, block=block)
+    # Beta 1.9: każde trafienie (atak, mocny, szybki, zdolność peta z ogniem, kontra, parowanie) przechodzi tędy raz
+    return dict(dmg=norm_hit(dmg, Y["hp"], X.get("qf", 0.0)), dodge=False, crit=crit, block=block)
 
 
 def _reduction(act_i, act_j, plan_j):

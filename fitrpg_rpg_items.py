@@ -410,6 +410,40 @@ def upgrade_cost(def_id, q, level):
     return dict(kind="max")
 
 
+def craft_base(def_id):
+    """v3.0 Beta 1.9 (P2, rozdz. 10.5): koszt wytworzenia z istniejącej receptury - ceil(units x CRAFT_MAIN) materiałów
+    głównych wg udziałów (split_units), ceil(units x CRAFT_SUP) pomocniczego, ceil(units x CRAFT_COINS) monet; wszystko
+    jakości CRAFT_MAT_Q. Osobna funkcja - upgrade_cost (poziom / jakość) się nie zmienia. None bez receptury."""
+    d = DEFS.get(def_id)
+    r = (d or {}).get("recipe")
+    if not r:
+        return None
+    up = lambda x: int(math.ceil(x - 1e-9))              # noqa: E731
+    u = r["units"]
+    prim = [("mat_" + m, n) for m, n in split_units(up(u * B.CRAFT_MAIN), r["primary"]) if n > 0]
+    return dict(primary=prim, support=("mat_" + r["support"], up(u * B.CRAFT_SUP)), coins=up(u * B.CRAFT_COINS),
+                q=B.CRAFT_MAT_Q)
+
+
+def dismantle_out(def_id, q):
+    """v3.0 Beta 1.9 (P2, rozdz. 5.3): zwrot z rozłożenia - floor(DISMANTLE_MAIN x ilość materiału głównego) i
+    floor(DISMANTLE_SUP x ilość pomocniczego z kosztu wytworzenia (craft_base), w jakości przedmiotu. Poziom i zaklęcia
+    nic nie dodają; bez losowania. Gdy wszystko wyjdzie 0 - 1 sztuka pierwszego materiału głównego.
+    [(id surowca z "mat_", jakość, sztuk)] - te same pozycje zsumowane."""
+    b = craft_base(def_id)
+    if not b:
+        return []
+    down = lambda x: int(math.floor(x + 1e-9))           # noqa: E731
+    out = {}
+    for m, n in [(m, down(n * B.DISMANTLE_MAIN)) for m, n in b["primary"]] + \
+            [(b["support"][0], down(b["support"][1] * B.DISMANTLE_SUP))]:
+        if n > 0:
+            out[m] = out.get(m, 0) + n
+    if not out and b["primary"]:
+        out[b["primary"][0][0]] = 1
+    return [(m, int(q), n) for m, n in out.items()]
+
+
 def material_upgrade_cost(def_id, q):
     """Przemiana surowca Q -> Q+1 (rozdz. 12.5; Beta 1.6: 3 + (Q-1) sztuk jakości Q, bez Uranitu, 20 x Q monet).
     Archiwalny surowiec przetwarza się w swój aktywny odpowiednik (def - wynik), a do kosztu liczą się też inne

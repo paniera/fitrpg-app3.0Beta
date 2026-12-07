@@ -5,12 +5,12 @@
    (animowany kod QR - fitrpg_przekaz.py, odczyt aparatem: BarcodeDetector albo jsqr.js). Trwający dungeon jest
    zapamiętany osobno (można go dokończyć po zamknięciu aplikacji). */
 "use strict";
-const APP_VERSION = "3.0-beta-1.8-mobile-20261206-5844204b";            // podmieniane przez zbuduj_mobile.py
+const APP_VERSION = "3.0-beta-1.9-mobile-20261206-09d7a0b9";            // podmieniane przez zbuduj_mobile.py
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/";
 const PY_FILES = ["fitrpg_core.py", "fitrpg_sync.py", "fitrpg_qrkod.py", "fitrpg_przekaz.py", "fitrpg_rpg_balans.py",
                   "fitrpg_rpg_katalog.py", "fitrpg_rpg_items.py", "fitrpg_rpg_grafika.py", "fitrpg_rpg_storage.py",
                   "fitrpg_rpg_economy.py", "fitrpg_rpg_blacksmith.py", "fitrpg_rpg_enchanting.py", "fitrpg_rpg_chests.py",
-                  "fitrpg_rpg_dev.py", "fitrpg_rpg_pets.py", "fitrpg_rpg_skills.py", "fitrpg_rpg_duel.py", "fitrpg_rpg_builds.py", "fitrpg_web.py"];
+                  "fitrpg_rpg_dev.py", "fitrpg_rpg_pets.py", "fitrpg_rpg_skills.py", "fitrpg_rpg_duel.py", "fitrpg_rpg_builds.py", "fitrpg_rpg_style.py", "fitrpg_rpg_craft.py", "fitrpg_web.py"];
 /* v3.0 Beta: OSOBNA PRZESTRZEŃ DANYCH. Beta działa pod tym samym adresem co stabilna 2.3.3 (paniera.github.io), a
    przeglądarka dzieli pamięć (IndexedDB, localStorage, Cache) w obrębie adresu - dlatego beta ma własną bazę, własny
    magazyn, prefiks wszystkich kluczy i własny kanał między kartami. Nigdy nie czyta ani nie zmienia danych 2.3.3. */
@@ -954,11 +954,11 @@ const MORE = () => [
                     ...(PC_LINK ? [["pc", "monitor", "Komputer", "dane na komputer i z powrotem (kod QR)"]] : [])]],
   ["POLEĆ I WESPRZYJ", [["share", "share", "Poleć aplikację", "kod QR do zainstalowania FitRPG"],
                     ["support", "heart", "Wesprzyj twórcę", "pomóż w rozwoju aplikacji"]]],
-  ["USTAWIENIA", [["settings", "gear", "Ustawienia", "dźwięki i wibracje, kopie zapasowe, wersja i aktualizacje"]]]];
+  ["USTAWIENIA", [["settings", "gear", "Ustawienia", "dźwięki i wibracje, grafika, kopie zapasowe, wersja i aktualizacje"]]]];
 function renderMore() {
   if (S.sub) return ({ hero: renderHero, pc: renderPC, body: renderBody, records: renderRecords, badges: renderBadges, stats: renderStats,
                        data: renderData, about: renderAbout, profiles: renderProfiles, transfer: renderTransfer, notes: renderNotes,
-                       settings: renderSettings, sound: renderSound, dev: renderDev })[S.sub]();
+                       settings: renderSettings, sound: renderSound, gfx: renderGfx, dev: renderDev })[S.sub]();
   main().innerHTML = MORE().map(([title, items]) => `<div class="dayhead"><span>${title}</span></div><div class="list menu">
     ${items.map(([k, icn, t, sub]) => `<div class="item tap" data-sub="${k}"><span class="mic">${ic(icn, 26)}</span><div class="nm"><b>${t}</b><span class="muted small">${esc(sub)}</span></div><span class="muted">›</span></div>`).join("")}</div>`).join("");
   main().onclick = e => {
@@ -998,7 +998,7 @@ function welcomeSheet() {
   });
 }
 /* v2.3: ekrany w Ustawieniach wracają do Ustawień (przycisk „‹” i strzałka „wstecz” telefonu) */
-const SUB_PARENT = { sound: "settings", data: "settings", about: "settings", dev: "settings" };
+const SUB_PARENT = { sound: "settings", gfx: "settings", data: "settings", about: "settings", dev: "settings" };
 const backBtn = () => `<button class="ghost back" id="mback">‹ ${SUB_PARENT[S.sub] ? "Ustawienia" : "Więcej"}</button>`;
 function bindBack() { $("#mback").onclick = () => { S.sub = SUB_PARENT[S.sub] || null; render(); window.scrollTo(0, 0); }; main().onclick = null; }
 
@@ -1007,6 +1007,7 @@ function bindBack() { $("#mback").onclick = () => { S.sub = SUB_PARENT[S.sub] ||
 function renderSettings() {
   const c = FX.cfg();
   const items = [["sound", "sound", "Dźwięki i wibracje", `dźwięki ${c.vol ? c.vol + "%" : "wyłączone"} · wibracje ${c.vib ? "wł." : "wył."} · stoper osobno`],
+                 ["gfx", "sparkle", "Grafika i animacje", `animacje ${c.anim ? "wł." : "wył."} · RPG: ${({ full: "pełne", limited: "ograniczone", perf: "wydajność" })[FX.rpgMode()] || "pełne"}`],
                  ["data", "disk", "Kopie zapasowe", "zapisz dane w pliku albo je wczytaj"],
                  ["about", "info", "Aplikacja", "nazwa telefonu, wersja, aktualizacje, instalacja"],
                  ["dev", "dev", "Tryb developerski", devOn() ? "WŁĄCZONY · dodawanie przedmiotów, symulacja dungeonów" : "wyłączony · narzędzia do testów RPG"]];
@@ -1032,10 +1033,6 @@ function renderSound() {
     ${slider("swVol", "Głośność stopera", c.swVol)}
     ${toggle("swVib", "Wibracje stopera", "", c.swVib)}
     <div class="btns"><button id="tsw">Próbka odliczania</button></div></div>
-  <div class="card"><h3>${ic("sparkle", 18)}EFEKTY</h3>
-    ${toggle("anim", "Animacje i efekty", "cząsteczki przy nowych odznakach, rekordach i awansie, połysk medali, płynne przejścia", c.anim)}
-    <div class="setrow"><div class="row"><span class="grow"><b>Animacje RPG</b><span class="muted small">Pełne - wszystkie efekty; Ograniczone - bez ciągłego blasku przedmiotów i ruchu petów; Wydajność - bez animacji ciągłych, kuźnia i skrzynie od razu z wynikiem (postać jest zawsze nieruchoma)</span></span></div>
-      <div class="seg" id="rpgmode">${[["full", "Pełne"], ["limited", "Ograniczone"], ["perf", "Wydajność"]].map(([k, l]) => `<button data-rm="${k}" class="${FX.rpgMode() === k ? "on" : ""}">${l}</button>`).join("")}</div></div></div>
   <div class="muted small" style="padding:4px 6px">${IS_IOS ? "iPhone: przełącznik wyciszenia z boku telefonu wycisza dźwięki aplikacji. Safari nie obsługuje wibracji." : "Ustawienia dotyczą tego telefonu i wszystkich profili."}</div>`;
   bindBack();
   main().querySelectorAll("input[type=range]").forEach(r => {
@@ -1044,15 +1041,28 @@ function renderSound() {
   });
   main().querySelectorAll("input[type=checkbox]").forEach(b => (b.onchange = () => {
     FX.set(b.dataset.k, b.checked);
-    if (b.checked && b.dataset.k !== "anim") FX.vibrate(60, b.dataset.k === "swVib");
+    if (b.checked) FX.vibrate(60, b.dataset.k === "swVib");
   }));
+  $("#tvol").onclick = () => { FX.play("record"); FX.vibrate([40, 40, 90]); FX.burst("record", { y: innerHeight * .3 }); };
+  $("#tsw").onclick = () => { [0, 1, 2].forEach(i => setTimeout(() => { FX.play("swCount"); FX.vibrate(40, true); }, i * 1000)); setTimeout(() => { FX.play("swGo"); FX.vibrate(200, true); }, 3000); };
+}
+
+/* v3.0 Beta 1.9: jakość animacji i efektów osobno od dźwięków i wibracji (prośba użytkownika) */
+function renderGfx() {
+  const c = FX.cfg();
+  main().innerHTML = backBtn() + `<div class="card"><h3>${ic("sparkle", 18)}GRAFIKA I ANIMACJE</h3>
+    <label class="setrow switch"><span class="grow"><b>Animacje i efekty</b><span class="muted small">cząsteczki przy nowych odznakach, rekordach i awansie, połysk medali, płynne przejścia</span></span>
+      <input type="checkbox" id="g_anim" ${c.anim ? "checked" : ""}><i aria-hidden="true"></i></label>
+    <div class="setrow"><div class="row"><span class="grow"><b>Animacje RPG</b><span class="muted small">Pełne - wszystkie efekty; Ograniczone - bez ciągłego blasku przedmiotów i ruchu petów; Wydajność - bez animacji ciągłych, kuźnia i skrzynie od razu z wynikiem (postać jest zawsze nieruchoma)</span></span></div>
+      <div class="seg" id="rpgmode">${[["full", "Pełne"], ["limited", "Ograniczone"], ["perf", "Wydajność"]].map(([k, l]) => `<button data-rm="${k}" class="${FX.rpgMode() === k ? "on" : ""}">${l}</button>`).join("")}</div></div></div>
+  <div class="muted small" style="padding:4px 6px">Na słabszym telefonie wybierz „Wydajność”. Ustawienia dotyczą tego telefonu i wszystkich profili.</div>`;
+  bindBack();
+  $("#g_anim").onchange = e => FX.set("anim", e.target.checked);
   $("#rpgmode").onclick = e => {                      // v3.0 Beta 1.7: tryb animacji RPG
     const b = e.target.closest("[data-rm]"); if (!b) return;
     FX.set("rpgMode", b.dataset.rm);
     $("#rpgmode").querySelectorAll("[data-rm]").forEach(x => x.classList.toggle("on", x === b));
   };
-  $("#tvol").onclick = () => { FX.play("record"); FX.vibrate([40, 40, 90]); FX.burst("record", { y: innerHeight * .3 }); };
-  $("#tsw").onclick = () => { [0, 1, 2].forEach(i => setTimeout(() => { FX.play("swCount"); FX.vibrate(40, true); }, i * 1000)); setTimeout(() => { FX.play("swGo"); FX.vibrate(200, true); }, 3000); };
 }
 
 /* ---------------- TRYB DEVELOPERSKI (v3.0 Beta 1.3) ----------------

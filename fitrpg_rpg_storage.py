@@ -16,7 +16,9 @@ Dane RPG są w osobnym obiekcie data["rpg"] - dotychczasowe pola profilu (histor
              z symulacji dungeonów - bez związku z historią treningów (nie cofają się i nie blokują cofania),
   pet      - pety (Beta 1.4, rozdz. 13): wyklucie jajka (jajko zużyte i nowy pet w jednym zdarzeniu), imię, usunięcie,
   tree     - drzewko umiejętności (Beta 1.5, rozdz. 18): aktywacja węzła (kolejność ma znaczenie), reset za monety,
-  duel     - wynik pojedynku (Beta 1.5, rozdz. 19.6): historia walk i nagroda w monetach (limity dzienne pilnuje dziennik).
+  duel     - wynik pojedynku (Beta 1.5, rozdz. 19.6): historia walk i nagroda w monetach (limity dzienne pilnuje dziennik),
+  craft    - wytworzenie u kowala (Beta 1.9, P2): surowce jakości I i monety (FIFO) -> nowy egzemplarz Q1, poziom 0,
+  dismantle- rozłożenie (Beta 1.9, P2): egzemplarz zużyty (stan „consumed”) -> nowe partie surowców jakości przedmiotu.
 Kryształy (Beta 1.3) to nagroda "reward" za dzień (src = "day:RRRR-MM-DD", rozdz. 31.3) w osobnej partii "cr-".
 XP peta (Beta 1.4, rozdz. 31.1) to pole "petxp" nagrody - partia "px-" przypisana do peta aktywnego w chwili zdarzenia
 (limit 50 dziennie, nic ponad poziom 30). Awans peta zużywa partie FIFO od razu, gdy XP wystarcza; zużyta partia
@@ -78,7 +80,8 @@ def ensure(data, now=None):
     for k, v in (("events", []), ("equipment", {}), ("cosmetics", dict(B.COSMETIC_DEFAULT, at="")), ("flags", {}),
                  ("merchant", {"lastDate": ""}), ("conflicts", []), ("pet", {"id": None, "at": ""}),
                  ("wish", {"ids": [], "at": ""}), ("target", {"iid": None, "at": ""}),
-                 ("itemMeta", {}), ("builds", {})):           # Beta 1.8: ulubione / blokady, buildy
+                 ("itemMeta", {}), ("builds", {}),            # Beta 1.8: ulubione / blokady, buildy
+                 ("transmog", {})):                           # Beta 1.9: wygląd wyposażenia {slot: {"def", "at"}}
         r.setdefault(k, copy.deepcopy(v))
     return r
 
@@ -196,8 +199,9 @@ def _rebuild(rpg):
     pets, pet_evs, pets_found, egg_c, daypx = {}, [], set(), {}, {}         # v3.0 Beta 1.4
     tree, tree_evs, duels, dday = {"on": [], "resets": 0}, [], [], {}        # v3.0 Beta 1.5
     events = sorted(rpg.get("events", []), key=_ev_key)
-    used_iids = {x for e in events if e.get("t") in ("sale", "upgrade", "enchant", "chest", "pet")
+    used_iids = {x for e in events if e.get("t") in ("sale", "upgrade", "enchant", "chest", "pet", "dismantle")
                  for x in (e.get("iid"), e.get("scroll"), e.get("egg")) if isinstance(x, str) and x}
+    crafts, dismantles = [], []                          # v3.0 Beta 1.9 (P2)
     used_iids |= {x.get("iid") for e in events if e.get("t") == "sale" for x in e.get("batch") or [] if x.get("iid")}
     hatch_need = {}                                      # jajko -> wpisy, które telefon wyklucia uznał za potrzebne
     for e in events:
@@ -254,6 +258,12 @@ def _rebuild(rpg):
         elif t == "enchant":
             ok, why = _apply_enchant(e, o, items, lots, debt, discovered)
             enchants.append(dict(e, ok=ok, why=why))
+        elif t == "craft":                               # v3.0 Beta 1.9 (P2): wytworzenie
+            ok, why = _apply_craft(e, o, items, lots, debt, discovered)
+            crafts.append(dict(e, ok=ok, why=why))
+        elif t == "dismantle":                           # v3.0 Beta 1.9 (P2): rozłożenie
+            ok, why = _apply_dismantle(e, o, items, lots, discovered)
+            dismantles.append(dict(e, ok=ok, why=why))
         elif t == "sale":
             ok = False
             if e.get("iid"):
@@ -310,7 +320,9 @@ def _rebuild(rpg):
                 enchants=enchants, enchant_conflicts=[x for x in enchants if not x["ok"]],
                 crystals=crystals, chests=chests, chest_conflicts=[x for x in chests if not x["ok"]], devs=devs,
                 pets=pets, pet_active=pet_active, pet_events=pet_evs, pet_conflicts=[x for x in pet_evs if not x["ok"]],
-                pets_found=pets_found, petxp_day=daypx, tree=tree, tree_events=tree_evs, duels=duels, luck=luck)
+                pets_found=pets_found, petxp_day=daypx, tree=tree, tree_events=tree_evs, duels=duels, luck=luck,
+                crafts=crafts, dismantles=dismantles,
+                craft_conflicts=[x for x in crafts + dismantles if not x["ok"]])
 
 
 # ------------------------------------------------------------------------------------------------
@@ -694,6 +706,63 @@ def _apply_upgrade(e, o, items, lots, debt, discovered):
     return True, None
 
 
+def _apply_craft(e, o, items, lots, debt, discovered):
+    """Wytworzenie (Beta 1.9, P2, rozdz. 10.7) - wszystko albo nic: koszt zgodny ze wzorem (I.craft_base) z wersji
+    zapisanej w zdarzeniu, surowce i monety dostępne (FIFO, z archiwalnymi odpowiednikami); nowy egzemplarz jakości I,
+    poziom 0, bez zaklęć. Id egzemplarza nadaje rdzeń (z klucza czynności), więc drugie dotknięcie nic nie tworzy."""
+    d, iid = I.DEFS.get(e.get("def")), e.get("iid")
+    if not d or not I.is_equipment(d) or int(e.get("q", 0) or 0) != B.CRAFT_MAT_Q or not isinstance(iid, str) \
+            or not iid or iid in items:
+        return False, "nieprawidłowe wytworzenie"
+    need = {}
+    for dd, q, n in e.get("mats", []):
+        need[(dd, int(q))] = need.get((dd, int(q)), 0) + int(n)
+    b = I.craft_base(d["id"]) if int(e.get("v", 1) or 1) == B.CRAFT_VERSION else None
+    if b:                                                # wzór z tej wersji - koszt musi się zgadzać (bez taniego obejścia)
+        want = {}
+        for m, n in b["primary"] + [b["support"]]:
+            want[(m, b["q"])] = want.get((m, b["q"]), 0) + n
+        if want != need or int(e.get("coins", 0) or 0) != b["coins"]:
+            return False, "nieprawidłowy koszt wytworzenia"
+    alias, coins = bool(e.get("alias")), int(e.get("coins", 0) or 0)
+    if _avail(lots, "coin") - debt < coins:
+        return False, "zabrakło monet (wydane na innym urządzeniu)"
+    for (dd, q), n in need.items():
+        if _avail(lots, "stack", dd, q, alias) < n:
+            return False, "zabrakło surowców (zużyte na innym urządzeniu)"
+    _consume(lots, "coin", coins, e["id"])
+    for (dd, q), n in need.items():
+        _consume(lots, "stack", n, e["id"], def_=dd, q=q, alias=alias)
+    items[iid] = dict(iid=iid, **{"def": d["id"]}, q=B.CRAFT_MAT_Q, lvl=0, ench=[], src=e["id"], at=e.get("at", ""),
+                      state="inventory", hist=[], crafted=True)
+    discovered.add((d["id"], B.CRAFT_MAT_Q))
+    return True, None
+
+
+def _apply_dismantle(e, o, items, lots, discovered):
+    """Rozłożenie (Beta 1.9, P2, rozdz. 5.5) - wszystko albo nic: egzemplarz wyposażenia w ekwipunku (nie sprzedany,
+    nie rozłożony wcześniej, także na drugim telefonie), zwrot zgodny ze wzorem (I.dismantle_out) jego jakości. Przedmiot
+    dostaje stan „consumed” (jego nagroda źródłowa nie da się już cofnąć), surowce to nowe partie z pochodzeniem z tego
+    zdarzenia."""
+    it = items.get(e.get("iid"))
+    if not it or it["state"] != "inventory":
+        return False, "przedmiotu nie ma już w ekwipunku (sprzedany albo rozłożony na innym urządzeniu)"
+    d = I.DEFS.get(it["def"])
+    if not d or not I.is_equipment(d):
+        return False, "rozkładać można tylko wyposażenie"
+    out = e.get("out") or []
+    got = sorted((x.get("def"), int(x.get("q", 0) or 0), int(x.get("n", 0) or 0)) for x in out)
+    if int(e.get("v", 1) or 1) == B.DISMANTLE_VERSION and got != sorted(I.dismantle_out(d["id"], it["q"])):
+        return False, "jakość przedmiotu zmieniła się na innym urządzeniu"
+    if any(not isinstance(x.get("lot"), str) or x["lot"] in lots for x in out):
+        return False, "nieprawidłowe rozłożenie"
+    it["state"], it["consumedBy"] = "consumed", e["id"]
+    for x in out:
+        _lot(lots, x["lot"], "stack", x["n"], e["id"], e.get("at", ""), o, x["def"], x["q"])
+        discovered.add((x["def"], int(x["q"])))
+    return True, None
+
+
 ESSENCE = ("special_ESSENCE", B.ESSENCE_QUALITY)
 
 
@@ -1034,6 +1103,7 @@ def merge(local, remote):
             out[key] = copy.deepcopy(lp)
     out["itemMeta"] = _merge_meta(local.get("itemMeta"), out.get("itemMeta"))     # Beta 1.8: per pole
     out["builds"] = _merge_builds(local.get("builds"), out.get("builds"))          # Beta 1.8: per build (z usunięciami)
+    out["transmog"] = _merge_builds(local.get("transmog"), out.get("transmog"))    # Beta 1.9: per slot, nowszy wygrywa
     out["flags"] = {**(local.get("flags") or {}), **{k: v for k, v in (out.get("flags") or {}).items() if v}}
     lm, rm = local.get("merchant") or {}, out["merchant"]
     if lm.get("day", "") > rm.get("day", ""):           # Beta 1.6: zapamiętane oferty dnia - nowszy dzień wygrywa
