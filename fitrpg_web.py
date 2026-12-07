@@ -980,8 +980,8 @@ def dungeon(dg_id):
             f"Pełne nagrody za dungeony dziś: {min(full, cap)}/{cap}" + (" - kolejne przejścia dziś bez premii i łupu"
                                                                           if full >= cap else ""),
             "Zasady: 1 podejście dziennie; poddanie się zachowuje zwykłe XP za ukończone etapy, ale bez mnożnika.",
-            "Czas mierzy aplikacja: zaznaczaj etapy na bieżąco i nie wygaszaj ekranu - przejście zbyt szybkie albo "
-            "z niepotwierdzonym czasem nie daje premii ukończenia."]
+            "Czas mierzy aplikacja: zaznaczaj etapy na bieżąco - przejście zbyt szybkie albo z niepotwierdzonym czasem "
+            "nie daje premii ukończenia, a etapy technicznie niemożliwe tracą też rekordy i nagrody RPG."]
     return _j(dict(ok=True, id=dg["id"], name=dg["name"], cat=dg["cat"], gear=dg["gear"], tier=dg["tier"],
                    tname=C.TIER_NAMES[dg["tier"]], color=_tier_color(dg["tier"]), stages=_dg_stages_ui(d, en, dg),
                    info=info, used=used, fav=dg["id"] in d["dungeons"].get("favs", [])))
@@ -3292,6 +3292,12 @@ def _duel_card(snap):
         kind = "broń dwuręczna" if (snap["eq"].get("mainHand") and RI.DEFS[snap["eq"]["mainHand"][0]].get("hands") == 2) else "broń z katalizatorem"
         notes.append(f"{kind} zadaje w pojedynku +{int(round((f['wf'] - 1) * 100))}% obrażeń (wyrównanie z dwiema "
                      f"broniami i tarczą)")
+    if f.get("fx"):                                                     # Beta 1.14: efekty specjalne
+        t = RV.FX_INFO[f["fx"]].rstrip(".")
+        notes.append(f"efekt kompletu 5/5 „{RV.FX_NAMES[f['fx']]}”: {t[0].lower()}{t[1:]}")
+    for k, v in (f.get("sp") or {}).items():
+        if v > 1e-9:
+            notes.append(f"{RV.SPECIAL_INFO[k]} ({RI.fmt_stat(k, v)})")
     return dict(name=snap["name"], uid=snap.get("uid", ""), cp=int(round(f["cp"])), hp=int(round(f["hp"])), unrel=bool(snap.get("u")),
                 dps=round(f["dps"], 1), duel_dps=round(f["duel_dps"], 1), duel_notes=notes,
                 character=RG.character(snap["cos"], eq), pet=pet,
@@ -3376,11 +3382,17 @@ def _side_lines(state, i, o, who):
         h = o.get(key)
         if not h:
             continue
+        if h.get("fx"):                                  # Beta 1.14: efekty specjalne napastnika
+            L.append("efekt: " + ", ".join(h["fx"]))
         if h["dodge"]:
             L.append(f"{label}cios chybia - unik!")
         else:
             L.append(f"{label}{'Krytyczne trafienie! ' if h['crit'] else ''}{int(round(h['dmg']))} obrażeń"
                      + (" (tarcza zablokowała część)" if h["block"] else ""))
+        if h.get("dfx"):                                 # efekty obrońcy przy tym trafieniu
+            L.append("rywal: " + ", ".join(h["dfx"]))
+    if o.get("fx"):
+        L.append("efekt: " + ", ".join(o["fx"]))
     if o.get("heal"):
         L.append(f"odzyskuje {int(round(o['heal']))} HP")
     return L

@@ -565,7 +565,7 @@ def char_stats(equipped, pet=None, tree=None):
             _add(pct, k, v)
             _add(contrib, k, v)
         if n >= 5:
-            effects.append(dict(name=st_["b5"]["name"], text=st_["b5"]["text"], set=st_["name"]))
+            effects.append(dict(id=st_["b5"]["id"], name=st_["b5"]["name"], text=st_["b5"]["text"], set=st_["name"]))
         sources.append(dict(src="Zestaw", name=f"{st_['name']} ({n}/5)", stats=contrib))
     if pet:                                              # v3.0 Beta 1.4: aktywny pet (rozdz. 13.6)
         contrib = {}
@@ -641,7 +641,8 @@ def char_stats(equipped, pet=None, tree=None):
     for k in B.RES_KEYS:
         if pct.get(k, 0.0) > caps["res"] + 1e-9:
             capped[k] = (pct[k], caps["res"])
-    return dict(final=final, raw=raw, flat=flat, sources=sources, effects=effects, specials=specials, capped=capped)
+    return dict(final=final, raw=raw, flat=flat, sources=sources, effects=effects, specials=specials, capped=capped,
+                arch=dict(arch_count))
 
 
 # ------------------------------------------------------------------------------------------------

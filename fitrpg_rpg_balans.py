@@ -10,7 +10,7 @@ punkty procentowe ("pp", np. szansa krytyczna), mnożnik procentowy ("pct", np. 
 czy mnożnik krytyka ("mult"). Warstwa RPG NIE wpływa na XP, poziomy, rekordy, progres ani odznaki.
 """
 
-BALANCE_VERSION = "3.0-beta-1.13"   # zapisywana w każdej nowej nagrodzie (pole "bal"); sprawdzana przed pojedynkiem
+BALANCE_VERSION = "3.0-beta-1.14"   # zapisywana w każdej nowej nagrodzie (pole "bal"); sprawdzana przed pojedynkiem
 # v3.0 Beta 1.13 (specyfikacja naprawcza): dzienne limity surowców i nagród za dungeony, schematy kowala, walidacja
 # zestawu i drzewka w pojedynku (protokół 3) - telefony z 1.12 nie zaczną walki z 1.13.
 # v3.0 Beta 1.9: zmiana tylko wzorów pojedynku (16 rund, ograniczenie burstu Q5-Q6) - telefony z 1.6-1.8 nie zaczną
@@ -194,13 +194,16 @@ EXERCISE_MAT_QUALITY = [0.82, 0.16, 0.02]
 # 250 XP, maks. 3 dziennie, bez losowania liczby (podział sesji na wiele wpisów nic nie zmienia). Każda sztuka to
 # osobna nagroda dnia ("mats:RRRR-MM-DD:k"), cofana, gdy po cofnięciu wpisu dzień przestaje na nią zasługiwać.
 EXERCISE_MAT_DAILY_MAX = 3
-QUEST_MAT_DAILY_MAX = 3             # surowce z zadań: osobna pula, maks. 3 dziennie (dzienne i tygodniowe razem)
+# Beta 1.14 (decyzja użytkownika): surowce z zadań BEZ dziennego limitu (w 1.13 maks. 3 dziennie) - każde zadanie daje
+# swoje surowce, nie trzeba rozkładać zadań na kilka dni
 QUEST_MAX_QUALITY = 3
-# v3.0 Beta 1.13 (A2, B4, C2, E4): nagrody za dungeony. Pełna nagroda (premia ukończenia + łup) maks. 2 razy dziennie
-# łącznie (wbudowane + własne), z tego maks. 1 własny. Przejście „do sprawdzenia” albo z niezweryfikowanym czasem -
-# bez premii ukończenia, tylko podstawowe surowce (25% zwykłej liczby), bez wyposażenia, jajek, zaklęć, esencji,
-# Uranitu i skarbów. Własny dungeon: część łupu wg czasu przejścia (< 10 min 25%, < 20 min 50%, < 35 min 75%).
-DG_DAILY_FULL_REWARD_CAP = 2
+# v3.0 Beta 1.13 (A2, B4, C2, E4): nagrody za dungeony. Pełna nagroda (premia ukończenia + łup) maks. 5 razy dziennie
+# łącznie (wbudowane + własne; Beta 1.14 - decyzja użytkownika, w 1.13 były 2), z tego maks. 1 własny. Przejście
+# „do sprawdzenia” albo z niezweryfikowanym czasem - bez premii ukończenia, tylko podstawowe surowce (25% zwykłej
+# liczby), bez wyposażenia, jajek, zaklęć, esencji, Uranitu i skarbów. „Technicznie niemożliwe” (invalid) - bez premii
+# i łupu, a etapy bez rekordów, progresu i nagród RPG (Beta 1.14). Własny dungeon: część łupu wg czasu przejścia
+# (< 10 min 25%, < 20 min 50%, < 35 min 75%).
+DG_DAILY_FULL_REWARD_CAP = 5
 CUSTOM_DG_DAILY_FULL_REWARD_CAP = 1
 DG_REVIEW_LOOT = 0.25
 CUSTOM_DG_LOOT_BY_TIME = ((10 * 60, 0.25), (20 * 60, 0.50), (35 * 60, 0.75))
@@ -345,6 +348,9 @@ DUEL_SESSION_SECONDS = 90           # tylko zestawienie połączenia Wi-Fi (nie 
 #    / Parowaniem obrońcy - one nadal działają w pełni): część ponad DUEL_NORM_FREE maks. HP celu x DUEL_NORM_SLOPE,
 #    najwyżej DUEL_NORM_MAX. Siła wg średniej jakości wyposażenia atakującego: do Q4,0 brak, od Q5,0 pełna.
 DUEL_DUAL_STEP = 0.075
+# Beta 1.14: wkład drugiej broni w pojedynku jako tabela Q1-Q6 (wg średniej jakości obu broni, płynnie pomiędzy) -
+# wyrównanie dwóch broni z tarczą, bronią dwuręczną i katalizatorem przy Q1-Q4 (kalibracja niżej, przy tabelach)
+DUEL_DUAL_DPS = (0.436, 0.432, 0.437, 0.44, 0.375, 0.30)
 DUEL_NORM_Q0, DUEL_NORM_Q1 = 4.0, 5.0
 # Kalibracja (symulacje 14 scenariuszy noty, bot kontra bot): start z noty 22% / x0,30 / 35% dawał przy Q5-Q6 medianę
 # 6-7 rund (cel 4-6); 25% / x0,40 / 40% - mediana 5 (2H, pety, zaklęcia 5-6), 0% walk jednorundowych, 0% do limitu.
@@ -358,7 +364,8 @@ DUEL_NORM_FREE, DUEL_NORM_SLOPE, DUEL_NORM_MAX = 0.25, 0.40, 0.40
 # Kalibracja (bot kontra bot, 6000 losowych par „ta sama zbroja, biżuteria, broń w prawej ręce, jakość i poziom 0/5/10”
 # na jakość, 10 walk na parę, strony na zmianę): bez premii tarcza wygrywała 5% / 8% / 13% / 17% / 33% / 41% walk
 # (Q1-Q6) przy 91-41% porażek; z tabelą poniżej wygrane / porażki 46/46, 44/43, 42/43, 41/43, 41/41, 41/41 (reszta remisy).
-DUEL_SHIELD_BLOCK = (0.58, 0.48, 0.42, 0.37, 0.14, 0.0)
+# Beta 1.14: Q4 0,37 -> 0,40 (kalibracja razem z efektami specjalnymi - patrz DUEL_2H_DMG)
+DUEL_SHIELD_BLOCK = (0.58, 0.48, 0.42, 0.40, 0.14, 0.0)
 DUEL_SHIELD_BLOCK_RED = 0.15
 DUEL_BLOCK_MAX, DUEL_BLOCK_RED_MAX = 0.75, 0.70
 # v3.0 Beta 1.11 - BROŃ DWURĘCZNA I KATALIZATOR W POJEDYNKU (prośba użytkownika: każde zestawienie dwie bronie / broń
@@ -369,8 +376,13 @@ DUEL_BLOCK_MAX, DUEL_BLOCK_RED_MAX = 0.75, 0.70
 # i poziomem 0/5/10; konfiguracje jednoręczne z tą samą bronią w prawej ręce): bez mnożnika broń dwuręczna przegrywała
 # z dwiema broniami 13/78 (Q1) ... 32/48 (Q6), katalizator 5/90 ... 33/47. Po kalibracji każde z 6 zestawień przy każdej
 # jakości: różnica wygranych i porażek najwyżej 3,7 pp (reszta to remisy - obaj padają w tej samej rundzie).
-DUEL_2H_DMG = (1.32, 1.32, 1.33, 1.37, 1.30, 1.33)
-DUEL_CAT_DMG = (1.51, 1.49, 1.48, 1.47, 1.37, 1.27)
+# Beta 1.14 - ponowna kalibracja z efektami specjalnymi (komplety 5/5 i cechy specjalne działają w pojedynku), ten sam
+# test: 20 000 walk na zestawienie i jakość. Przed: dwie bronie wygrywały częściej przy Q1-Q4 (z tarczą +3,3 / +4,6 /
+# +2,2 / +4,0 pp, z katalizatorem do +4,6 pp). Zmiany: druga broń w pojedynku 0,45 -> DUEL_DUAL_DPS przy Q1-Q4,
+# katalizator Q2-Q4 +0,01..0,02, broń dwuręczna Q4 1,37 -> 1,355, blok tarczy Q4 0,37 -> 0,40. Po kalibracji każde
+# z 6 zestawień przy Q1-Q6: różnica wygranych i porażek najwyżej ok. 2,5 pp (błąd próby ok. ±1,3 pp).
+DUEL_2H_DMG = (1.32, 1.32, 1.33, 1.355, 1.30, 1.33)
+DUEL_CAT_DMG = (1.51, 1.50, 1.50, 1.48, 1.37, 1.27)
 DUEL_MULT ={"atk": 1.00, "heavy": 1.45, "quick": 0.75, "feint": 0.55, "guard": 1.05}
 # v3.0 Beta 1.6 - Skupienie (Focus): start 2, maks. 4, +1 po każdej rundzie (= na początku następnej), koszt pobierany
 # przy rozstrzygnięciu; akcja za droga albo niedostępna = Obrona (saldo nigdy ujemne).
@@ -395,6 +407,43 @@ DUEL_HIT_SPREAD = (0.90, 1.10)
 DUEL_REWARD = {"win": 30, "loss": 10, "draw": 15}
 DUEL_REWARDED_PER_DAY = 3
 DUEL_CP_WARN = 0.25
+# v3.0 Beta 1.14 - EFEKTY SPECJALNE W POJEDYNKU (dotąd tylko opis): efekty kompletów zbroi 5/5 (rozdz. 5.4) i cechy
+# specjalne broni, biżuterii i zaklęć (rozdz. 6.2). Działają WYŁĄCZNIE w pojedynku - statystyki postaci, Moc bojowa,
+# dungeony i rekomendator bez zmian. Wartości z opisu zestawów; jeden komplet 5/5 naraz (rozdz. 5.3).
+DUEL_SET_FX = {
+    "lekki_krok": 0.08,              # po udanym uniku następny atak +8% obrażeń
+    "instynkt_lowcy": 0.10,          # pierwsze trafienie w pojedynku +10 pp szansy krytycznej
+    "znikniecie": 0.15,              # raz na pojedynek: pierwszy otrzymany cios - 15% szansy na całkowite uniknięcie
+    "prad_powietrza": 1.0,           # krytyczny Szybki atak bez kary ×0,75 (pełne obrażenia ataku)
+    "zarzacy_slad": 0.10,            # Atak: 10% obrażeń fizycznych zamienia się w ogień
+    "celownik_ksiezyca": 0.10,       # Mocny cios z łuku lub kuszy +10%
+    "wyladowanie": (4, 0.08),        # co 4. atak + 8% obrażeń od błyskawic
+    "popiol_odrodzenia": 0.08,       # raz: po spadku HP do zera odzyskuje 8% maks. HP (cios z większym zapasem zabija)
+    "postawa_straznika": 0.10,       # Obrona: dodatkowe -10% otrzymanych obrażeń
+    "zaprawiony": 0.10,              # po otrzymaniu krytyka następny atak +10%
+    "srebrna_pieczec": 0.08,         # obrażenia żywiołów i magii przeciwnika -8%
+    "runiczny_rezonans": 0.08,       # własne obrażenia ognia, lodu, błyskawic i trucizny +8%
+    "serce_smoka": (3, 0.12),        # Mocny cios raz na 3 rundy: + ogień 12% obrażeń
+    "krysztalowa_bariera": 0.20,     # pierwszy otrzymany cios z obrażeniami magicznymi/żywiołów -20%
+    "rownowaga": 0.08,               # po Obronie następny atak +8%
+    "zielona_regeneracja": (3, 0.03),  # po każdej 3. rundzie +3% maks. HP
+    "miedziany_mur": 0.08,           # Obrona: dodatkowe -8% otrzymanych obrażeń
+    "nieugiety": 0.20,               # pierwsze otrzymane trafienie -20%
+    "tytanowa_sila": 0.12,           # Mocny cios +12%
+    "czarna_skala": 0.15,            # przy Obronie krytyki przeciwnika -15%
+    "koscianny_kolos": (0.30, 0.08),  # raz: poniżej 30% HP tarcza 8% maks. HP
+    "aegis": (0.10, 0.20),           # raz: pierwsze trafienie za min. 10% maks. HP -20%
+    "mistrzowskie_nitowanie": 0.10,  # blok tarczą zatrzymuje dodatkowe 10% obrażeń
+    "zar_otchlani": 0.02,            # po krytyku +2% maks. HP (raz na rundę)
+}
+# Kalibracja efektów (bot kontra bot, identyczne wyposażenie, 3600 walk na efekt; wartość = wynik z efektem minus wynik
+# tych samych walk z efektem wyłączonym obu stronom): walka lustrzana bardzo wzmacnia każdą przewagę (+1% HP to ok.
+# +3-4 pp). Wartości z opisu zestawów dają od ok. 0 pp (sytuacyjne, np. Postawa strażnika tylko przy Obronie) do ok.
+# +13 pp (Zielona regeneracja, Kościany kolos) - poza jednym: Popiół odrodzenia +42 pp (postać zostawała z 8% HP nawet
+# po ciosie z dużym zapasem), dlatego w pojedynku działa jako jednorazowa rezerwa 8% HP (po zmianie +13 pp).
+# Cechy specjalne (suma z wyposażenia, zaklęć i drzewka) - limity w pojedynku
+DUEL_SPECIAL_MAX = {"dmgHeavy": 0.30, "fastDmg": 0.30, "fastCrit": 0.15, "firstAtk": 0.30, "vsHeavy": 0.30,
+                    "armorPen": 0.30, "accuracy": 0.10, "dmgShield": 0.30, "regen": 0.03}
 
 PET_ABILITY = {                     # aktywna zdolność w pojedynkach (rozdz. 13.6a)
     "P01": ("Zasadzka", "atak ×1,20 i +20 pp szansy krytycznej", 3),

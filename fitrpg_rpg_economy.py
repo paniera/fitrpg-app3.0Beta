@@ -427,9 +427,11 @@ def _quest_diff(data, h):
 def mat_budget(data, rpg):
     """{dzień: liczba należnych sztuk} z sumy XP serii wpisów ćwiczeń (od rpg["dailyMatsFrom"])."""
     since = max(rpg.get("dailyMatsFrom") or "", rpg.get("activatedAt") or "")
-    xp = {}
+    arid = (((data.get("dungeons") or {}).get("active") or {}).get("id") or None)   # Beta 1.14: etapy trwającej
+    xp = {}                                                                           # wyprawy - dopiero po rozliczeniu
     for h in data.get("history", []):
-        if _kind(h) == "exercise" and R.after(h.get("ts"), since):
+        if _kind(h) == "exercise" and R.after(h.get("ts"), since) and not h.get("dg_void") and \
+                not (arid and h.get("run") == arid):
             d = h.get("date", "")
             xp[d] = xp.get(d, 0.0) + max(0.0, float(h.get("xp", 0) or 0))
     return {d: min(B.EXERCISE_MAT_DAILY_MAX, int(math.floor(x / B.EXERCISE_MAT_XP + 1e-9))) for d, x in xp.items()}
@@ -527,6 +529,8 @@ def _entry_invalid(data, h):
     """Wpis technicznie niemożliwy (Beta 1.13, F3: nie liczy się do dni aktywnych): wartości ponad próg „niemożliwe”
     albo etap wyprawy rozliczonej jako invalid / unieważnionej."""
     import fitrpg_rzetelnosc as REL
+    if h.get("dg_void"):                                     # Beta 1.14: etap przejścia rozliczonego jako invalid
+        return True
     ex = C.EX_BY_ID.get(h.get("ex"))
     if ex is not None:
         ref, bw = REL._ref_engine(data.get("profile") or {})
@@ -618,6 +622,13 @@ def make_reward(data, rpg, h, kind, st):
     tid = target_iid(st, rpg)
     if tid:
         ev["target"] = tid                                   # Beta 1.6: cel ulepszania w chwili nagrody (do wglądu)
+    if (kind == "exercise" and h.get("dg_void")) or (kind == "dungeon" and h.get("dg_status") == "invalid"):
+        # Beta 1.14: etap albo ukończenie przejścia rozliczonego jako „technicznie niemożliwe” - pusta nagroda (bez
+        # monet, schematu, XP peta i postępu jajek); zapisana, żeby wpis nie był rozpatrywany ponownie
+        ev.update(void=1, xp=float(h.get("xp", 0) or 0))
+        if kind == "dungeon":
+            ev.update(tier=0, dungeon=h.get("dungeon"), rw=0.0, rare=0)
+        return ev
     if kind == "exercise":
         ev["xp"] = float(h.get("xp", 0) or 0)
         ev["coins"] = coins_for_xp(ev["xp"], rng)
@@ -628,10 +639,7 @@ def make_reward(data, rpg, h, kind, st):
         diff = max(1, min(3, _quest_diff(data, h)))
         coins, (lo, hi), table = B.QUEST_REWARDS["weekly" if period == "weekly" else "daily"][diff]
         ev.update(coins=coins, period=period, diff=diff)
-        n = rng.randint(lo, hi)
-        given = sum(int(m.get("n", 0)) for e in st["rewards"].values() if e.get("stype") == "quest" and e.get("day") == day
-                    and int(e.get("rs", 0) or 0) >= 3 for m in e.get("mats", []))
-        n = max(0, min(n, B.QUEST_MAT_DAILY_MAX - given))   # Beta 1.13 (C1): maks. 3 surowce z zadań dziennie
+        n = rng.randint(lo, hi)                              # Beta 1.14: bez dziennego limitu surowców z zadań (był 3)
         ev["mats"] = _mats(rng, src, n, table, B.QUEST_MAX_QUALITY, mat_weights(st, rpg, B.QUEST_MAX_QUALITY))
         rolled = any(e.get("stype") == "quest" and e.get("day") == day for e in st["rewards"].values())
         if not rolled:                                       # jeden rzut na jajko z zadań dziennie
@@ -817,7 +825,10 @@ def sync_rewards(data, now=None):
     st = R.state(rpg)
     known = set(st["rewards"]) | {e["src"] for e in rpg["events"] if e.get("t") == "reward"}
     new = []
-    for h in sorted((h for h in hist if h.get("eid") and R.after(h.get("ts"), act) and h["eid"] not in known),
+    # Beta 1.14: nagrody za etapy trwającej wyprawy dopiero po jej rozliczeniu (wynik kontroli czasu decyduje o nagrodach)
+    arid = (((data.get("dungeons") or {}).get("active") or {}).get("id") or None)
+    for h in sorted((h for h in hist if h.get("eid") and R.after(h.get("ts"), act) and h["eid"] not in known
+                     and not (arid and h.get("run") == arid)),
                     key=lambda h: (h.get("ts", ""), h["eid"])):
         k = _kind(h)
         if k is None:

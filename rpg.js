@@ -285,7 +285,7 @@ const charFig = st => `<div class="rslots">${RSLOTS_L.map(s => slotBtn(st, s)).j
 const charStats = st => `<h3>STATYSTYKI BOJOWE</h3>
     <div class="muted small">Tylko do walki w RPG - nie wpływają na XP ani na trening.</div>
     <div class="rstats">${st.stats.map(r => `<div class="row small"><span class="grow">${esc(r.label)}</span><b>${esc(r.value)}</b><button class="ghost icbtn rinfo" data-k="${r.key}" data-l="${esc(r.label)}" aria-label="Jak to liczone?">${ic("info", 15)}</button></div>`).join("")}</div>
-    ${st.effects.length ? `<div class="small gold" style="margin-top:6px">${st.effects.map(x => `${esc(x.name)} (${esc(x.set)}): ${esc(x.text)}`).join("<br>")}</div>` : ""}
+    ${st.effects.length ? `<div class="small gold" style="margin-top:6px">${st.effects.map(x => `${esc(x.name)} (${esc(x.set)}, komplet 5/5 - działa w pojedynkach): ${esc(x.text)}`).join("<br>")}</div>` : ""}
     <div class="btns"><button id="rsrc">Skąd pochodzą statystyki?</button><button id="rreco">${ic("star", 15)}Znajdź najlepszy zestaw</button></div>`;
 const INV_CHIPS = [INV_CATS[0], ["fav", "Ulubione"], ...INV_CATS.slice(1)];   // Beta 1.8: filtr Ulubione
 const charChips = st => { const f = RPG.inv; return INV_CHIPS.map(([k, l]) => `<button class="chip ${f.cat === k && !f.slot ? "on" : ""}" data-ic2="${k}">${l}</button>`).join("") +
@@ -434,7 +434,7 @@ function sourcesSheet() {
   const r = call("rpg_sources");
   sheet(`<h2>Skąd pochodzą statystyki?</h2><div class="muted small">${esc(r.base)}</div>
     ${r.sources.map(x => `<div class="card"><b class="small">${esc(x.src)}: ${esc(x.name)}</b>${x.stats.map(t => `<div class="small">${esc(t)}</div>`).join("")}</div>`).join("") || `<div class="muted small" style="margin:8px 0">Nic nie jest założone.</div>`}
-    ${r.specials.length ? `<div class="card"><b class="small">Efekty specjalne</b><div class="muted small">Obrażenia od żywiołów, obrażenia dystansowe i blok tarczą są wliczone w statystyki. Pozostałe efekty nie zmieniają statystyk ani pojedynków.</div>${r.specials.map(t => `<div class="small">${esc(t)}</div>`).join("")}</div>` : ""}
+    ${r.specials.length ? `<div class="card"><b class="small">Efekty specjalne</b><div class="muted small">Obrażenia od żywiołów, obrażenia dystansowe i blok tarczą są wliczone w statystyki. Pozostałe efekty (Beta 1.14) działają w pojedynkach: mocny i szybki cios, pierwsza runda, obrażenia przeciw pancerzowi i ciężkiej zbroi, pewność ataku, obrażenia mimo bloku, regeneracja po rundzie. Regeneracja po walce nie działa w pojedynku.</div><div class="small gold" style="margin:6px 0">${ic("flask", 14)} Funkcja eksperymentalna - efekty specjalne w pojedynkach są nowe w tej wersji beta. Jeśli wolisz pewne działanie, poczekaj na pełną wersję.</div>${r.specials.map(t => `<div class="small">${esc(t)}</div>`).join("")}</div>` : ""}
     ${r.capped.length ? `<div class="card"><b class="small">Ograniczone limitem</b>${r.capped.map(t => `<div class="small neg">${esc(t)}</div>`).join("")}</div>` : ""}
     <div class="btns"><button id="sx">Zamknij</button></div>`, s => ($("#sx", s).onclick = closeSheet));
 }
@@ -2816,8 +2816,9 @@ function duelNum(box, h, counter) {
   const n = box.querySelectorAll(".dnum").length, el = document.createElement("span");
   el.className = "dnum" + (h.dodge ? " dodge" : h.crit ? " crit" : h.block ? " block" : "");
   el.style.top = `calc(20% - ${n * 30}px)`;
-  const tag = counter ? "KONTRA" : h.crit ? "KRYTYK!" : h.block ? "BLOK" : "";
-  el.innerHTML = (tag ? `<small>${tag}</small>` : "") + (h.dodge ? "UNIK" : `−${Math.round(h.dmg)}`);
+  const fx = [...(h.fx || []), ...(h.dfx || [])].join(" · ");          // Beta 1.14: efekty specjalne przy trafieniu
+  const tag = [counter ? "KONTRA" : h.crit ? "KRYTYK!" : h.block ? "BLOK" : "", fx].filter(Boolean).join(" · ");
+  el.innerHTML = (tag ? `<small>${esc(tag)}</small>` : "") + (h.dodge ? "UNIK" : `−${Math.round(h.dmg)}`);
   box.appendChild(el);
   const a = el.animate([{ opacity: 0, transform: "translate(-50%, 10px) scale(1.9)" }, { opacity: 1, transform: "translate(-50%, 0) scale(1)", offset: .07 },
                         { opacity: 1, transform: "translate(-50%, -8px) scale(1)", offset: .75 }, { opacity: 0, transform: "translate(-50%, -36px) scale(.92)" }],

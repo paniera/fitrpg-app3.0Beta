@@ -210,7 +210,7 @@ def dual_factor(snap):
     m, o = eq.get("mainHand"), eq.get("offHand")
     if not m or not o or I.DEFS[o[0]]["category"] != "weapon":
         return None
-    return B.OFFHAND_WEAPON_DPS - B.DUEL_DUAL_STEP * _clamp((int(m[1]) + int(o[1])) / 2 - 4, 0.0, 2.0)
+    return _qtab(B.DUEL_DUAL_DPS, (int(m[1]) + int(o[1])) / 2)     # Beta 1.14: tabela Q1-Q6 (płynnie pomiędzy)
 
 
 def shield_bonus(snap):
@@ -291,11 +291,21 @@ def _fighter(snap):
     if shb is not None:                                  # Beta 1.10: tarcza w pojedynku (tylko tu, statystyki bez zmian)
         block = max(block, min(B.DUEL_BLOCK_MAX, block + shb[0]))
         block_red = max(block_red, min(B.DUEL_BLOCK_RED_MAX, block_red + shb[1]))
+    # Beta 1.14: efekt kompletu 5/5 i cechy specjalne (tylko pojedynek)
+    fx = next((e["id"] for e in cs.get("effects", []) if e.get("id") in B.DUEL_SET_FX), None)
+    sp = {k: _clamp(raw.get(k, 0.0), 0.0, mx) for k, mx in B.DUEL_SPECIAL_MAX.items()}
+    if fx == "runiczny_rezonans":
+        elem = {k: v * (1 + B.DUEL_SET_FX[fx]) for k, v in elem.items()}
+        elem_total = sum(elem.values())
+    if fx == "mistrzowskie_nitowanie" and shb is not None and block > 0:
+        block_red = min(B.DUEL_BLOCK_RED_MAX + B.DUEL_SET_FX[fx], block_red + B.DUEL_SET_FX[fx])
     return dict(hp=f["hp"], phys=phys, elem=elem, crit=f["crit"], critDmg=f["critDmg"], dodge=f["dodge"], block=block,
                 blockRed=block_red, armor=f["armor"], res={k: f[k] for k in B.RES_KEYS}, lifesteal=f["lifesteal"],
                 cp=f["cp"], dps=f["dps"], pet=snap["pet"][0] if snap.get("pet") else None,
                 duel_dps=phys + elem_total, dual=dual, qavg=equip_quality(snap), qf=norm_factor(snap),
-                shield=shb is not None, block0=f["block"], blockRed0=f["blockRed"], wf=wf)
+                shield=shb is not None, block0=f["block"], blockRed0=f["blockRed"], wf=wf,
+                fx=fx, sp=sp, ranged=bool(f.get("ranged")),
+                heavyArmor=(cs.get("arch") or {}).get("heavy", 0) >= B.ARCHETYPE_MIN_PIECES)
 
 
 def cp_of(snap):
@@ -345,31 +355,49 @@ def _plan(act, species):
     return p
 
 
-def _strike(rng, X, Y, mult, crit_bonus, dodge_bonus, ign, fire, block_mult=1.0):
+def _strike(rng, X, Y, mult, crit_bonus, dodge_bonus, ign, fire, block_mult=1.0, opt=None):
+    """Jedno trafienie X w Y. opt (Beta 1.14, efekty specjalne): conv - część obrażeń fizycznych zamieniona w ogień,
+    light - dodatkowe obrażenia od błyskawic (część obrażeń fizycznych), quick_full - krytyczny Szybki atak bez kary.
+    Cechy specjalne X (sp): armorPen (obrażenia fizyczne przeciw pancerzowi), accuracy (mniej uniku Y), dmgShield
+    (obrażenia mimo bloku); Srebrna pieczęć Y osłabia obrażenia żywiołów i magii X."""
+    o = opt or {}
+    sp, fy = X.get("sp") or {}, Y.get("fx")
     r_dodge, r_var, r_crit, r_block = rng.random(), rng.random(), rng.random(), rng.random()
-    if r_dodge < min(B.DUEL_DODGE_MAX, Y["dodge"] + dodge_bonus):
-        return dict(dmg=0.0, dodge=True, crit=False, block=False)
+    if r_dodge < min(B.DUEL_DODGE_MAX, max(0.0, Y["dodge"] + dodge_bonus - sp.get("accuracy", 0.0))):
+        return dict(dmg=0.0, dodge=True, crit=False, block=False, magic=False)
     lo, hi = B.DUEL_HIT_SPREAD
     crit = r_crit < min(B.DUEL_CRIT_MAX, X["crit"] + crit_bonus)
+    if crit and o.get("quick_full"):                     # Prąd powietrza: krytyczny Szybki atak bez kary ×0,75
+        mult /= B.DUEL_MULT["quick"]
     k = mult * (lo + (hi - lo) * r_var) * (X["critDmg"] if crit else 1.0)
     a = Y["armor"] * (1 - ign)
     armor_red = min(B.ARMOR_RED_MAX, B.ARMOR_RED_MAX * a / (a + B.ARMOR_RED_K)) if a > 0 else 0.0
     cap = B.CAPS["totalRed"]
-    dmg = X["phys"] * k * (1 - min(cap, 1 - (1 - armor_red) * (1 - max(0.0, Y["res"]["resPhys"]))))
+    phys = X["phys"] * (1 + (sp.get("armorPen", 0.0) if Y["armor"] > 0 else 0.0))
+    conv = _clamp(o.get("conv", 0.0), 0.0, 1.0)
+    emul = 1 - (B.DUEL_SET_FX["srebrna_pieczec"] if fy == "srebrna_pieczec" else 0.0)
+    dmg = phys * (1 - conv) * k * (1 - min(cap, 1 - (1 - armor_red) * (1 - max(0.0, Y["res"]["resPhys"]))))
     for rk, v in X["elem"].items():
-        dmg += v * k * (1 - min(cap, max(0.0, Y["res"][rk])))
-    if fire:
-        dmg += X["phys"] * fire * k * (1 - min(cap, max(0.0, Y["res"]["resFire"])))
+        dmg += v * k * (1 - min(cap, max(0.0, Y["res"][rk]))) * emul
+    fire_all = fire + conv * (1 + (sp.get("armorPen", 0.0) if Y["armor"] > 0 else 0.0))
+    if fire_all:
+        dmg += X["phys"] * fire_all * k * (1 - min(cap, max(0.0, Y["res"]["resFire"]))) * emul
+    if o.get("light"):
+        dmg += X["phys"] * o["light"] * k * (1 - min(cap, max(0.0, Y["res"]["resLight"]))) * emul
+    magic = bool(X["elem"]) or fire_all > 0 or bool(o.get("light"))
     block = Y["block"] > 0 and r_block < Y["block"]
     if block:
-        dmg *= 1 - Y["blockRed"] * block_mult
+        dmg *= min(1.0, (1 - Y["blockRed"] * block_mult) * (1 + sp.get("dmgShield", 0.0)))
     # Beta 1.9: każde trafienie (atak, mocny, szybki, zdolność peta z ogniem, kontra, parowanie) przechodzi tędy raz
-    return dict(dmg=norm_hit(dmg, Y["hp"], X.get("qf", 0.0)), dodge=False, crit=crit, block=block)
+    return dict(dmg=norm_hit(dmg, Y["hp"], X.get("qf", 0.0)), dodge=False, crit=crit, block=block, magic=magic)
 
 
-def _reduction(act_i, act_j, plan_j):
-    """Osłona obrońcy j przed akcją napastnika i (Beta 1.6: Parowanie, Zwód omija połowę Obrony / Kontrataku)."""
+def _reduction(act_i, act_j, plan_j, fx_j=None):
+    """Osłona obrońcy j przed akcją napastnika i (Beta 1.6: Parowanie, Zwód omija połowę Obrony / Kontrataku).
+    Beta 1.14: Postawa strażnika / Miedziany mur wzmacniają Obronę."""
     red = plan_j["red"]
+    if act_j == "def" and fx_j in ("postawa_straznika", "miedziany_mur"):
+        red = min(0.90, red + B.DUEL_SET_FX[fx_j])
     if act_j == "counter":
         red = B.DUEL_COUNTER_RED if act_i == "heavy" else B.DUEL_COUNTER_ELSE
     elif act_j == "parry":
@@ -377,6 +405,147 @@ def _reduction(act_i, act_j, plan_j):
     if act_i == "feint" and act_j in ("def", "counter"):
         red *= 1 - B.DUEL_FEINT_IGNORE
     return red
+
+
+# ------------------------------------------------------------------------------------------------
+#  Beta 1.14: EFEKTY SPECJALNE (komplety 5/5, cechy specjalne broni, biżuterii i zaklęć) - tylko pojedynek.
+#  Stan efektów jest częścią stanu meczu (s["fx"][strona]), więc oba telefony liczą to samo.
+# ------------------------------------------------------------------------------------------------
+FX = B.DUEL_SET_FX
+FX_NAMES = {st["b5"]["id"]: st["b5"]["name"] for st in I.SETS.values()}
+FX_INFO = {st["b5"]["id"]: st["b5"]["text"] for st in I.SETS.values()}
+SPECIAL_INFO = {
+    "dmgHeavy": "mocny cios zadaje więcej obrażeń",
+    "fastDmg": "szybki atak zadaje więcej obrażeń",
+    "fastCrit": "szybki atak ma większą szansę krytyczną",
+    "firstAtk": "ataki w pierwszej rundzie zadają więcej obrażeń",
+    "vsHeavy": "więcej obrażeń przeciw rywalowi w ciężkiej zbroi (min. 3 części)",
+    "armorPen": "więcej obrażeń fizycznych przeciw rywalowi z pancerzem",
+    "accuracy": "rywal ma mniejszą szansę uniku",
+    "dmgShield": "zablokowany cios traci mniej obrażeń",
+    "regen": "po każdej rundzie odzyskujesz część maks. HP",
+}
+
+
+def _arm(x, fid):
+    """Premia do następnego ataku (Lekki krok, Zaprawiony w boju, Równowaga) - nie sumuje się, liczy się większa."""
+    if FX[fid] >= x.get("nx", 0.0):
+        x["nx"], x["nxf"] = FX[fid], fid
+
+
+def _attack_fx(s, x, Fi, Fj, act, p):
+    """Mnożnik, premia krytyka, ogień, opcje trafienia i lista wyzwolonych efektów napastnika."""
+    fid, sp = Fi.get("fx"), Fi.get("sp") or {}
+    m, crit_b, fire, opt, got = p["mult"], p["crit"], p["fire"], {}, []
+    if act == "heavy":
+        m *= 1 + sp.get("dmgHeavy", 0.0)
+        if fid == "tytanowa_sila" or (fid == "celownik_ksiezyca" and Fi.get("ranged")):
+            m *= 1 + FX[fid]
+            got.append(fid)
+        if fid == "serce_smoka" and int(x.get("smok", 0)) <= 0:
+            fire += FX[fid][1]
+            x["smok"] = FX[fid][0]
+            got.append(fid)
+    if act == "quick":
+        m *= 1 + sp.get("fastDmg", 0.0)
+        crit_b += sp.get("fastCrit", 0.0)
+        if fid == "prad_powietrza":
+            opt["quick_full"] = True
+    if s["r"] == 0:
+        m *= 1 + sp.get("firstAtk", 0.0)
+    if Fj.get("heavyArmor"):
+        m *= 1 + sp.get("vsHeavy", 0.0)
+    if x.get("nx"):                                      # przygotowana premia z poprzedniej rundy
+        m *= 1 + float(x["nx"])
+        got.append(x.get("nxf", ""))
+        x["nx"], x["nxf"] = 0.0, ""
+    if fid == "instynkt_lowcy" and not x.get("h1"):
+        crit_b += FX[fid]
+        got.append(fid)
+    x["h1"] = 1
+    if fid == "zarzacy_slad" and act == "atk":
+        opt["conv"] = FX[fid]
+        got.append(fid)
+    if fid == "wyladowanie":
+        x["n"] = int(x.get("n", 0)) + 1
+        if x["n"] % FX[fid][0] == 0:
+            opt["light"] = FX[fid][1]
+            got.append(fid)
+    return m, crit_b, fire, opt, [g for g in got if g]
+
+
+def _defend_fx(rng, x, Fj, act_j, hit, max_hp):
+    """Efekty obrońcy przy otrzymanym trafieniu (także kontrze) - zmieniają hit na miejscu; zwracają wyzwolone."""
+    fid, got = Fj.get("fx"), []
+    if hit["dodge"]:
+        if fid == "lekki_krok":
+            _arm(x, fid)
+            got.append(fid)
+        return got
+    if fid == "znikniecie" and not x.get("zn"):
+        x["zn"] = 1
+        if rng.random() < FX[fid]:
+            hit.update(dmg=0.0, dodge=True, crit=False, block=False)
+            return [fid]
+    if fid == "nieugiety" and not x.get("nu"):
+        x["nu"] = 1
+        hit["dmg"] *= 1 - FX[fid]
+        got.append(fid)
+    if fid == "aegis" and not x.get("ae") and hit["dmg"] >= FX[fid][0] * max_hp:
+        x["ae"] = 1
+        hit["dmg"] *= 1 - FX[fid][1]
+        got.append(fid)
+    if fid == "krysztalowa_bariera" and not x.get("kb") and hit.get("magic"):
+        x["kb"] = 1
+        hit["dmg"] *= 1 - FX[fid]
+        got.append(fid)
+    if fid == "czarna_skala" and act_j == "def" and hit["crit"]:
+        hit["dmg"] *= 1 - FX[fid]
+        got.append(fid)
+    if fid == "zaprawiony" and hit["crit"]:
+        _arm(x, fid)
+        got.append(fid)
+    return got
+
+
+def _passive_fx(Fj, act_j, hit):
+    """Stałe efekty obrońcy, które zadziałały przy tym trafieniu (tylko do opisu rundy - liczone w _strike/_reduction)."""
+    fid = Fj.get("fx")
+    if hit["dodge"] or not fid:
+        return []
+    if (fid in ("postawa_straznika", "miedziany_mur") and act_j == "def") or \
+            (fid == "srebrna_pieczec" and hit.get("magic")) or (fid == "mistrzowskie_nitowanie" and hit["block"]):
+        return [fid]
+    return []
+
+
+def _after_hit_fx(s, x, Fi, i):
+    """Po odjęciu obrażeń: Popiół odrodzenia (raz, HP do zera -> 8%), Kościany kolos (raz, poniżej 30% -> tarcza)."""
+    fid, mx = Fi.get("fx"), s["max"][i]
+    if fid == "popiol_odrodzenia" and s["hp"][i] <= 0 and not x.get("po"):
+        x["po"] = 1                                      # jednorazowa rezerwa: cios z większym zapasem nadal zabija
+        s["hp"][i] += FX[fid] * mx
+        return [FX_NAMES[fid]] if s["hp"][i] > 0 else []
+    if fid == "koscianny_kolos" and 0 < s["hp"][i] < FX[fid][0] * mx and not x.get("ko"):
+        x["ko"] = 1
+        s["shield"][i] += FX[fid][1] * mx
+        return [FX_NAMES[fid]]
+    return []
+
+
+def _heal_fx(s, Fi, act, crit, x):
+    """Koniec rundy: leczenie z efektów (część maks. HP) i Równowaga po Obronie. Zwraca (część HP, nazwy)."""
+    fid, sp = Fi.get("fx"), Fi.get("sp") or {}
+    heal, got = sp.get("regen", 0.0), []
+    if fid == "zar_otchlani" and crit:
+        heal += FX[fid]
+        got.append(FX_NAMES[fid])
+    if fid == "zielona_regeneracja" and (s["r"] + 1) % FX[fid][0] == 0:
+        heal += FX[fid][1]
+        got.append(FX_NAMES[fid])
+    if fid == "rownowaga" and act == "def":
+        _arm(x, fid)
+    return heal, got
 
 
 def resolve(state, act_a, act_b):
@@ -410,17 +579,29 @@ def resolve(state, act_a, act_b):
     out = [dict(act=acts[i], hit=None, counter=None, taken=0.0, heal=0.0, f0=f0[i], f1=s["focus"][i], boost=used[i],
                 req=req[i] if req[i] in ACTIONS and req[i] != acts[i] else None) for i in (0, 1)]
     dmg, dealt = [0.0, 0.0], [0.0, 0.0]
+    X = s.setdefault("fx", [{}, {}])                     # Beta 1.14: stan efektów specjalnych (liczniki, jednorazowe)
+    crit_by = [False, False]
     for i in (0, 1):                                     # tarcza Wiernej osłony działa już w tej rundzie
         s["shield"][i] += plans[i]["shield"] * s["max"][i]
     for i in (0, 1):
         j, p = 1 - i, plans[i]
         if p["mult"] <= 0:
             continue
-        hit = _strike(rng, F[i], F[j], p["mult"] * (0.9 if slow[i] else 1.0), p["crit"],
+        mult, crit_b, fire, opt, hfx = _attack_fx(s, X[i], F[i], F[j], acts[i], p)
+        hit = _strike(rng, F[i], F[j], mult * (0.9 if slow[i] else 1.0), crit_b,
                       (B.DUEL_HEAVY_DODGE if acts[i] == "heavy" else 0.0) + (0.20 if s["evade"][j] else 0.0), p["ign"],
-                      p["fire"], (1 - B.DUEL_GUARD_BLOCK) if acts[i] == "guard" else 1.0)
+                      fire, (1 - B.DUEL_GUARD_BLOCK) if acts[i] == "guard" else 1.0, opt)
         s["evade"][j] = 0                                # Akrobacja (pet) działa do najbliższego otrzymanego ataku
-        hit["dmg"] *= 1 - _reduction(acts[i], acts[j], plans[j])
+        hit["dmg"] *= 1 - _reduction(acts[i], acts[j], plans[j], F[j].get("fx"))
+        dfx = _defend_fx(rng, X[j], F[j], acts[j], hit, s["max"][j]) + _passive_fx(F[j], acts[j], hit)
+        if not hit["dodge"] and ((opt.get("quick_full") and hit["crit"]) or
+                                 (F[i].get("fx") == "runiczny_rezonans" and F[i]["elem"])):
+            hfx.append(F[i]["fx"])
+        if hfx:                                          # efekty napastnika / obrońcy (do opisu rundy)
+            hit["fx"] = [FX_NAMES.get(x, x) for x in hfx]
+        if dfx:
+            hit["dfx"] = [FX_NAMES.get(x, x) for x in dfx]
+        crit_by[i] = crit_by[i] or hit["crit"]
         dmg[j] += hit["dmg"]
         dealt[i] += hit["dmg"]
         out[i]["hit"] = hit
@@ -430,6 +611,10 @@ def resolve(state, act_a, act_b):
              B.DUEL_PARRY_HIT if acts[j] == "parry" and acts[i] in ("atk", "heavy") else 0.0)
         if k > 0:
             hit = _strike(rng, F[j], F[i], k, 0.0, 0.0, 0.0, 0.0)
+            dfx = _defend_fx(rng, X[i], F[i], acts[i], hit, s["max"][i]) + _passive_fx(F[i], acts[i], hit)
+            if dfx:
+                hit["dfx"] = [FX_NAMES.get(x, x) for x in dfx]
+            crit_by[j] = crit_by[j] or hit["crit"]
             dmg[i] += hit["dmg"]
             dealt[j] += hit["dmg"]
             out[j]["counter"] = hit
@@ -441,13 +626,21 @@ def resolve(state, act_a, act_b):
             d -= a
         s["hp"][i] -= d
         out[i]["taken"] = round(d, 2)
+        rfx = _after_hit_fx(s, X[i], F[i], i)            # Popiół odrodzenia, Kościany kolos
+        if rfx:
+            out[i]["fx"] = out[i].get("fx", []) + rfx
     for i in (0, 1):
         if s["hp"][i] > 0:
             heal = plans[i]["heal"] * s["max"][i] + F[i]["lifesteal"] * dealt[i]
+            heal_fx, names = _heal_fx(s, F[i], acts[i], crit_by[i], X[i])
+            heal += heal_fx * s["max"][i]
+            if names:
+                out[i]["fx"] = out[i].get("fx", []) + names
             if heal > 0:
                 before = s["hp"][i]
                 s["hp"][i] = min(s["max"][i], s["hp"][i] + heal)
                 out[i]["heal"] = round(s["hp"][i] - before, 2)
+        X[i]["smok"] = max(0, int(X[i].get("smok", 0)) - 1)
         if acts[i] == "pet":
             sp = F[i]["pet"]
             s["cd"][i] = B.PET_ABILITY[sp][2]

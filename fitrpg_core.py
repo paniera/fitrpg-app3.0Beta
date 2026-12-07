@@ -66,7 +66,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 APP_VERSION = "3.0"
-APP_VERSION_NAME = "3.0 Beta 1.13"   # nazwa wersji w tytule okna, panelu bocznym i w aplikacji na telefon
+APP_VERSION_NAME = "3.0 Beta 1.14"   # nazwa wersji w tytule okna, panelu bocznym i w aplikacji na telefon
 MAX_PROFILES = 3                   # v2.2: limit profili (telefon i komputer) - przygotowanie pod wersję Pro
 NOTES_MAX = 20000                  # v2.2: maks. długość notatnika profilu (znaki)
 GREEN = "#4fd88a"            # kolor komunikatu o wykonanym zadaniu (paleta interfejsu: fitrpg.py)
@@ -2288,8 +2288,8 @@ class Engine:
         wc, pw = {}, float(self.s.data["profile"]["weight"])
         for h in hist[start:]:
             ex = EX_BY_ID.get(h.get("ex"))
-            if ex is None or ex.mode not in ("R", "H") or not h.get("sets"):
-                continue
+            if ex is None or ex.mode not in ("R", "H") or not h.get("sets") or h.get("dg_void"):
+                continue                                 # Beta 1.14: etap przejścia „niemożliwego” nie jest obserwacją
             day = h["date"]
             bw = pw if self._bw_now else wc.get(day)
             if bw is None:
@@ -2931,7 +2931,7 @@ class Engine:
         ledger = d.get("xp_ledger") or {}
         for L, lu in zip(later, lus):
             sets = norm_sets(L.get("sets"))
-            if not sets:
+            if not sets or L.get("dg_void"):           # Beta 1.14: etap przejścia „technicznie niemożliwego” - bez rekordów
                 continue
             self.bw_override = self.weight_at(commit_day(L))
             try:
@@ -3170,7 +3170,7 @@ class Engine:
             if ex is None or ex.mode != "R" or ex.f <= 0 or "e1rm" not in recs or ex.load_semantics == "band":
                 continue
             best = max([epley(ex.f * bw + (s.get("kg", 0) or 0), s.get("reps", 0) or 0)
-                        for h in d["history"] if h.get("ex") == ex.id for s in h.get("sets", [])
+                        for h in d["history"] if h.get("ex") == ex.id and not h.get("dg_void") for s in h.get("sets", [])
                         if (s.get("kg", 0) or 0) > 0] or [0.0])
             r = recs["e1rm"]
             if best > r.get("paid", r["value"]) + 1e-9:
@@ -3949,6 +3949,36 @@ def custom_loot_fraction(took_s):
     return 1.0
 
 
+_VOID_KEEP = ("date", "ts", "ex", "name", "sets", "xp", "bonus", "records", "undo", "eid", "xp_src", "events")
+
+
+def _void_stage_bonuses(engine, ents):
+    """Beta 1.14: etapy wyprawy, której kontrola czasu i wartości dała wynik „technicznie niemożliwe” (invalid) - zostaje
+    samo XP serii; premie za rekordy, progres i odkrycie z tych etapów nie są zaliczane, a rekordy i drabina progresu
+    wracają do stanu sprzed wyprawy (jak przy cofnięciu wpisu). Wpisy zostają w historii (ten sam eid, czas i serie)
+    z oznaczeniem dg_void=1: bez nagród RPG i bez udziału w dziennej puli surowców. Zwraca odjęte XP."""
+    d = engine.s.data
+    hist = d["history"]
+    todo = [h for h in ents if not h.get("dg_void") and h.get("ex") in EX_BY_ID]
+    if not todo:
+        return 0.0
+    pos = {id(h): k for k, h in enumerate(hist)}
+    keep = [(h, _entry_base(h)) for h in sorted(todo, key=lambda x: pos[id(x)])]
+    out = dict(entries=[], quests=[], badges=[], records=[], dungeon=[], adjusted=[], xp=0.0)
+    for h, _ in reversed(keep):                         # od najpóźniejszego - jak cofanie wpisów
+        engine._remove_one(h, out)
+    added = 0.0
+    for h, base in keep:
+        extra = {k: v for k, v in h.items() if k not in _VOID_KEEP}
+        extra.update(ts=h.get("ts"), eid=h["eid"], dg_void=1)
+        res = dict(base=base, rec_bonus=0, discovery=0, records=[], progress=engine._no_progress(), sets=[])
+        engine.commit(EX_BY_ID[h["ex"]], [dict(s) for s in h.get("sets", [])], date.fromisoformat(h["date"]), res,
+                      extra=extra, save=False)
+        added += base
+    engine._reset_caches()
+    return max(0.0, out["xp"] - added)
+
+
 def dungeon_finish(engine, run, cleared, elapsed=None):
     """Rozliczenie wyprawy (jednorazowe). Z obiektu run brany jest tylko run_id; etapy, XP do premii i czas - z historii
     i stanu wyprawy. cleared=True tylko przy komplecie etapów 0..N-1 (każdy raz) - inaczej InputError i nic się nie
@@ -3978,11 +4008,25 @@ def dungeon_finish(engine, run, cleared, elapsed=None):
         raise InputError(f"Ukończono {len(set(i for i in idx if isinstance(i, int)))} z {n} etapów - premię można "
                          f"odebrać dopiero po ukończeniu wszystkich etapów.")
     took, meas = _dg_measure(a)
-    view = run_view(d, a)
     day = date.fromisoformat(a["day"])
     lines, bonus = [list(x) for x in a.get("lines", [])], 0
     key = "dungeon_finish:" + rid
     settle = dict(at=datetime.now().isoformat(timespec="seconds"), id="st:" + rid, dg=a["dg"], day=a["day"], reward=None)
+    chk = None
+    if hash_ok and ents:
+        import fitrpg_rzetelnosc as _REL                  # ocena czasu i wartości etapów (także przy poddaniu się)
+        chk = _REL.run_check(d, ents, meas, took)
+    if chk and chk["status"] == "invalid":               # Beta 1.14: bez rekordów, progresu i nagród RPG z etapów
+        void_xp = _void_stage_bonuses(engine, ents)
+        ents = sorted((h for h in d["history"] if h.get("run") == rid and h.get("ex")),
+                      key=lambda h: int(h.get("stage", -1) if isinstance(h.get("stage"), int) else -1))
+        lines = [[f"Etap {int(h['stage']) + 1}: {h.get('name', '')} +{_entry_base(h):.0f} XP (samo XP serii)", DG_TEXT]
+                 for h in ents if isinstance(h.get("stage"), int)]
+        lines.append(["Kontrola czasu i wartości: etapy technicznie niemożliwe - rekordy, progres i odkrycia z etapów nie "
+                      "zostały zaliczone" + (f" (−{void_xp:.0f} XP)" if void_xp >= 0.5 else "") + ", a etapy nie dają "
+                      "nagród RPG (monet, surowców, schematów). Zostaje samo XP serii.", DG_MUTED])
+        settle["void"] = 1
+    view = run_view(d, a)
     a["status"] = "settled"
     if not hash_ok:
         settle.update(outcome="void", status="invalid")
@@ -3992,8 +4036,6 @@ def dungeon_finish(engine, run, cleared, elapsed=None):
         settle.update(outcome="abandoned", status="")
         lines.insert(0, [f"Poddano się - zachowano XP za {len(ents)}/{n} etapów (bez premii i łupu).", DG_MUTED])
     else:
-        import fitrpg_rzetelnosc as _REL                  # ocena czasu i wartości etapów (bez kar za XP etapów)
-        chk = _REL.run_check(d, ents, meas, took)
         status = chk["status"]
         if meas.get("dg_long"):
             status = "unverified" if status not in ("invalid", "review") else status
@@ -4006,8 +4048,8 @@ def dungeon_finish(engine, run, cleared, elapsed=None):
             why = ("Przejście wymaga sprawdzenia (" + ("pomiar czasu niepewny" if status == "unverified" else
                    "nietypowy czas albo wartości") + ") - premia ukończenia i rzadki łup wstrzymane, tylko podstawowe "
                    "surowce.")
-        elif dg_full_rewards(d, a["day"]) >= int(_bal("DG_DAILY_FULL_REWARD_CAP", 2)):
-            why = (f"Dzienny limit pełnych nagród za dungeony ({int(_bal('DG_DAILY_FULL_REWARD_CAP', 2))}) wykorzystany - "
+        elif dg_full_rewards(d, a["day"]) >= int(_bal("DG_DAILY_FULL_REWARD_CAP", 5)):
+            why = (f"Dzienny limit pełnych nagród za dungeony ({int(_bal('DG_DAILY_FULL_REWARD_CAP', 5))}) wykorzystany - "
                    f"etapy zapisane jako trening, bez premii ukończenia i łupu.")
         elif dg["custom"] and custom_reward_used(d, a["day"]):
             why = ("Dzisiejszą pełną nagrodę za własny dungeon już odebrano (1 dziennie dla wszystkich własnych) - "
