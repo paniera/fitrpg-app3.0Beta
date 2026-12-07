@@ -734,16 +734,17 @@ html.apause *, html.apause *::before, html.apause *::after { animation-play-stat
 .tmhead b { letter-spacing: .02em; color: var(--gold); }
 .cms .blk { display: block; }
 .pbar.thin.dround { margin: 2px 0 8px; }
-/* ---------------- v3.0 Beta 1.11 (P3): własne dungeony - przełącznik źródła, kreator, ocena poziomu ---------------- */
-.seg.seg3 button { padding: 8px 4px; font-size: 13px; }
-.cdtier { margin-top: 10px; padding: 8px 10px; border-radius: 12px; background: #151923; border: 1px solid var(--line); }
-.cdstage { padding: 8px 0; border-bottom: 1px solid #20242f; }
-.cdstage:last-child { border-bottom: 0; }
-.cdstage .row { gap: 4px; align-items: center; }
-.cdstage .icbtn { padding: 4px; min-width: 30px; }
-.cdstage .icbtn:disabled { opacity: .3; }
-.cdctl { margin: 4px 0 2px 24px; }
-.cdctl .cdsets { min-width: 18px; text-align: center; }
-.cdamt { width: 76px; flex: none; text-align: right; padding: 6px 8px; }
-.cdunit { min-width: 30px; }
-#cdd { width: 100%; box-sizing: border-box; resize: vertical; }
+/* ---------------- v3.0 Beta 1.12: ocena rzetelności - nierzetelne wpisy, dni i profil na czerwono ---------------- */
+.ring.unrel { background: conic-gradient(#ff2d3d 100%, #ff2d3d 0) !important; box-shadow: 0 0 12px rgba(255, 45, 61, .7); }
+.ring.unrel span { color: #ff2d3d; background: #2a0d12; text-shadow: 0 0 6px rgba(255, 45, 61, .8); }
+.item.hitem.sus { background: rgba(236, 59, 72, .14); box-shadow: inset 3px 0 0 #ff2d3d; }
+.item.hitem.sus .nm b { color: #ff6b75; }
+.susTag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; color: #fff; background: #c4161c; font-weight: 700; }
+.dayhead.sus span:first-child { color: #ff6b75; }
+.cday.sus { box-shadow: inset 0 0 0 2px #ff2d3d; background: #4a1218 !important; }
+.cday.sus b, .cday.sus small { color: #ffb3b8 !important; }
+.legend i.sus { display: inline-block; width: 12px; height: 12px; border-radius: 3px; background: #4a1218; box-shadow: inset 0 0 0 2px #ff2d3d; vertical-align: -2px; }
+.susbox { margin: 8px 0; padding: 8px 10px; border-radius: 12px; border: 1px solid #ff2d3d; background: rgba(236, 59, 72, .12); color: #ffd0d3; }
+.susbox b { color: #ff6b75; display: block; margin-bottom: 2px; }
+.softbox { margin: 8px 0; padding: 6px 10px; border-radius: 10px; border: 1px dashed #c99a3c; color: #e8cf98; }
+.card.susday { border-color: #ff2d3d; }

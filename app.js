@@ -5,12 +5,12 @@
    (animowany kod QR - fitrpg_przekaz.py, odczyt aparatem: BarcodeDetector albo jsqr.js). Trwający dungeon jest
    zapamiętany osobno (można go dokończyć po zamknięciu aplikacji). */
 "use strict";
-const APP_VERSION = "3.0-beta-1.11-mobile-20261207-aca5d21f";            // podmieniane przez zbuduj_mobile.py
+const APP_VERSION = "3.0-beta-1.12-mobile-20261207-079c2b19";            // podmieniane przez zbuduj_mobile.py
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/";
 const PY_FILES = ["fitrpg_core.py", "fitrpg_sync.py", "fitrpg_qrkod.py", "fitrpg_przekaz.py", "fitrpg_rpg_balans.py",
                   "fitrpg_rpg_katalog.py", "fitrpg_rpg_items.py", "fitrpg_rpg_grafika.py", "fitrpg_rpg_storage.py",
                   "fitrpg_rpg_economy.py", "fitrpg_rpg_blacksmith.py", "fitrpg_rpg_enchanting.py", "fitrpg_rpg_chests.py",
-                  "fitrpg_rpg_dev.py", "fitrpg_rpg_pets.py", "fitrpg_rpg_skills.py", "fitrpg_rpg_duel.py", "fitrpg_rpg_builds.py", "fitrpg_rpg_style.py", "fitrpg_rpg_craft.py", "fitrpg_rpg_dungeons.py", "fitrpg_web.py"];
+                  "fitrpg_rpg_dev.py", "fitrpg_rpg_pets.py", "fitrpg_rpg_skills.py", "fitrpg_rpg_duel.py", "fitrpg_rpg_builds.py", "fitrpg_rpg_style.py", "fitrpg_rpg_craft.py", "fitrpg_rzetelnosc.py", "fitrpg_web.py"];
 /* v3.0 Beta: OSOBNA PRZESTRZEŃ DANYCH. Beta działa pod tym samym adresem co stabilna 2.3.3 (paniera.github.io), a
    przeglądarka dzieli pamięć (IndexedDB, localStorage, Cache) w obrębie adresu - dlatego beta ma własną bazę, własny
    magazyn, prefiks wszystkich kluczy i własny kanał między kartami. Nigdy nie czyta ani nie zmienia danych 2.3.3. */
@@ -147,6 +147,10 @@ async function switchProfile(id) {
     S.pending = JSON.parse(localStorage.getItem(pk(KEY_PEND)) || "{}");
     Object.assign(S, { link: null, ex: null, dg: null, calSel: "", calMonth: "", bodySel: null });
     call("switch", json);
+    refreshHeader(); updateNavRun();
+    const h = call("header");                      // v3.0 Beta 1.12: informacja o nierzetelnych wpisach profilu
+    if (h.unrel) setTimeout(() => infoSheet("Profil z nierzetelnymi wpisami", `Profil „${h.name}” ma wpisy oznaczone jako nierzetelne (${h.unrel_n}, dni: ${h.unrel_days}) - wyniki ponad ludzkie możliwości albo dungeony przechodzone szybciej, niż da się je wykonać.\n\nCzerwone dni i wpisy znajdziesz w Historii. Oznaczenie zniknie po cofnięciu wszystkich podejrzanych wpisów.`), 300);
+    return;
   }
   refreshHeader(); updateNavRun();
 }
@@ -284,11 +288,21 @@ function refreshHeader() {
   if (S.lastTotal != null && h.total > S.lastTotal && S.lastProfile === P.active)   // v2.3: przybyło XP - błysk paska i pierścienia
     ["#hbar", "#ring"].forEach(s => { const el = s === "#hbar" ? $(s).parentElement : $(s); el.classList.remove("gain"); void el.offsetWidth; el.classList.add("gain"); });
   S.lastTotal = h.total; S.lastProfile = P.active;
+  // v3.0 Beta 1.12: profil z nierzetelnymi wpisami - numer poziomu mocno czerwony (ukryta ocena, z historii)
+  $("#ring").classList.toggle("unrel", !!h.unrel);
+  $("#ring").title = h.unrel ? `Nierzetelne wpisy: ${h.unrel_n} (dni: ${h.unrel_days}) - zobacz czerwone dni w Historii` : "";
   const me = activeProfile();                       // spis profili: nazwa i podsumowanie aktywnego profilu
-  if (me && (me.name !== h.name || me.n !== h.entries || me.xp !== h.total || me.last !== h.last)) {
-    Object.assign(me, { name: h.name, n: h.entries, xp: h.total, last: h.last });
+  if (me && (me.name !== h.name || me.n !== h.entries || me.xp !== h.total || me.last !== h.last || !!me.unrel !== !!h.unrel)) {
+    Object.assign(me, { name: h.name, n: h.entries, xp: h.total, last: h.last, unrel: !!h.unrel });
     saveReg();
   }
+}
+/* v3.0 Beta 1.12: identyfikator tego telefonu (pomiar czasu dungeonów - nakładanie się przejść ocenia się tylko
+   w obrębie jednego urządzenia; ten sam profil na dwóch telefonach to nie oszustwo) */
+function devId() {
+  let v = localStorage.getItem("fitrpg_v3beta_devid");
+  if (!v) { v = newId(); localStorage.setItem("fitrpg_v3beta_devid", v); }
+  return v;
 }
 
 /* ---------------- przycisk „wstecz” telefonu (v2.1.1) ----------------
@@ -302,8 +316,6 @@ function goBack() {
   if (!$("#modal").hidden) { closeSheet(); return true; }
   if (S.tab === "train" && S.ex) { S.ex = null; render(); return true; }
   if (S.tab === "rpg" && S.rsub === "dungeons" && S.dg && !getRun()) { S.dg = null; render(); return true; }
-  if (S.tab === "rpg" && S.rsub === "dungeons" && S.cdgEdit && !getRun()) { cdgEdClose(); return true; }   // Beta 1.11
-  if (S.tab === "rpg" && S.rsub === "dungeons" && S.cdg && !getRun()) { S.cdg = null; render(); return true; }
   if (S.tab === "rpg" && S.rsub && S.rsub !== "char" && !getRun()) { S.rsub = "char"; render(); window.scrollTo(0, 0); return true; }
   if (S.tab === "more" && S.sub) { S.sub = SUB_PARENT[S.sub] || null; render(); window.scrollTo(0, 0); return true; }
   if (S.tab !== "train") { S.tab = "train"; S.sub = null; S.ex = null; S.dg = null; render(); window.scrollTo(0, 0); return true; }
@@ -621,8 +633,9 @@ const HIST_LINES = 5;
 function histItem(x) {
   const ls = x.lines || [], more = ls.length > HIST_LINES ? ls.length - (HIST_LINES - 1) : 0;
   const shown = more ? ls.slice(0, HIST_LINES - 1) : ls;
-  return `<div class="item tap hitem" data-i="${x.i}"><span class="muted small" style="flex:none;width:38px">${x.time || ""}</span>
-    <div class="nm"><b>${x.dungeon ? ic("swords", 15) + " " : ""}${esc(x.name)}</b>
+  const sus = x.sus && x.sus.length;                // v3.0 Beta 1.12: wpis nierzetelny - czerwony
+  return `<div class="item tap hitem${sus ? " sus" : ""}" data-i="${x.i}"><span class="muted small" style="flex:none;width:38px">${x.time || ""}</span>
+    <div class="nm"><b>${x.dungeon ? ic("swords", 15) + " " : ""}${esc(x.name)}</b>${sus ? `<span class="small susTag">nierzetelny wpis</span>` : ""}
     ${shown.length ? `<div class="sets-lines">${shown.map(l => `<span>${esc(l)}</span>`).join("")}${more ? `<span class="muted">+ jeszcze ${more} (dotknij)</span>` : ""}</div>` : ""}
     ${x.recs.length ? `<span class="small gold">${ic("star", 13)} ${esc(x.recs.join(", "))}</span>` : ""}</div>
     <div style="flex:none;text-align:right"><b class="green">+${x.xp + x.bonus}</b>${x.bonus ? `<div class="muted small">bonus ${x.bonus}</div>` : ""}${x.nsets > 1 ? `<div class="muted small">${x.nsets} serii</div>` : ""}</div></div>`;
@@ -630,7 +643,9 @@ function histItem(x) {
 function entrySheet(i, after) {
   const e = call("entry", i);
   if (!e.ok) return infoSheet("Wpis", e.error);
-  sheet(`<h2>${e.dungeon ? ic("swords", 20) : ""}${esc(e.name)}</h2><div class="muted small">${esc(e.date)}${e.time ? ", godz. " + esc(e.time) : ""}</div>
+  sheet(`<h2${e.sus && e.sus.length ? ' class="neg"' : ""}>${e.dungeon ? ic("swords", 20) : ""}${esc(e.name)}</h2><div class="muted small">${esc(e.date)}${e.time ? ", godz. " + esc(e.time) : ""}</div>
+    ${e.sus && e.sus.length ? `<div class="susbox small"><b>Wpis oznaczony jako nierzetelny</b>${e.sus.map(s => `<div>• ${esc(s)}</div>`).join("")}<div class="muted">Oznaczenie (czerwony dzień i czerwony numer poziomu) zniknie po cofnięciu wszystkich podejrzanych wpisów. Jeśli to pomyłka we wpisie - cofnij go i wpisz ponownie.</div></div>` : ""}
+    ${e.soft && e.soft.length ? `<div class="small softbox">${ic("info", 14)}Sprawdź, czy nie ma tu pomyłki: ${esc(e.soft.join(", "))}. To tylko podpowiedź - sama nie oznacza wpisu jako nierzetelnego.</div>` : ""}
     ${e.sets.length ? `<div class="list sets" style="margin-top:10px">${e.sets.map((s, k) => `<div class="item"><span class="muted" style="flex:none;width:26px">${k + 1}.</span><div class="nm">${esc(s)}</div></div>`).join("")}</div>` : ""}
     ${e.summary.map(s => `<div class="small" style="margin-top:6px">${esc(s)}</div>`).join("")}
     <div class="card" style="margin-top:10px"><div class="row"><b class="grow">XP z tego wpisu</b><b class="green" style="flex:none">+${e.xp}</b></div>
@@ -664,7 +679,7 @@ function renderHistList(seg) {
   const days = [];
   h.items.forEach(x => { if (!days.length || days[days.length - 1].date !== x.date) days.push({ date: x.date, items: [], xp: 0 }); const d = days[days.length - 1]; d.items.push(x); d.xp += x.xp + x.bonus; });
   main().innerHTML = seg + `<div class="muted small" style="padding:0 4px 4px">Wpisów: ${h.total}. Dotknij wpisu, aby zobaczyć wszystkie serie (tam też cofniesz wpis).</div>` +
-    days.map(d => `<div class="dayhead"><span>${d.date}</span><span class="green">+${d.xp} XP</span></div><div class="list">` + d.items.map(histItem).join("") + `</div>`).join("");
+    days.map(d => `<div class="dayhead${d.items.some(x => x.sus && x.sus.length) ? " sus" : ""}"><span>${d.date}</span><span class="green">+${d.xp} XP</span></div><div class="list">` + d.items.map(histItem).join("") + `</div>`).join("");
   main().onclick = e => { const it = e.target.closest("[data-i]"); if (it) entrySheet(+it.dataset.i, renderHistory); };
 }
 const CAL_KIND_FG = { train: "var(--green)", light: "#8fd3b0", rest: "#86adff", off: "var(--muted)", future: "var(--muted)" };
@@ -675,7 +690,7 @@ function renderCalendar(seg) {
   const cells = [];
   c.days.forEach((d, k) => {
     const icons = (d.rec ? ic("star", 10) : "") + (d.dg ? ic("swords", 10) : "");
-    cells.push(`<button class="cday k-${d.kind}${d.kind === "train" ? " l" + d.lvl : ""}${d.inm ? "" : " out"}${d.today ? " now" : ""}${d.d === S.calSel ? " sel" : ""}" data-day="${d.d}">
+    cells.push(`<button class="cday k-${d.kind}${d.kind === "train" ? " l" + d.lvl : ""}${d.inm ? "" : " out"}${d.today ? " now" : ""}${d.d === S.calSel ? " sel" : ""}${d.sus ? " sus" : ""}" data-day="${d.d}">
       <b>${d.day}</b>${icons ? `<i>${icons}</i>` : ""}${d.xp > 0 ? `<small>+${d.xp}</small>` : d.kind === "rest" ? `<small class="rg">reg.</small>` : ""}</button>`);
     if (k % 7 === 6) { const n = c.weeks[(k - 6) / 7]; cells.push(`<div class="cweek ${n >= 3 ? "gold" : n ? "" : "muted"}"><b>${n}/7</b><small>tren.</small></div>`); }
   });
@@ -685,7 +700,7 @@ function renderCalendar(seg) {
     <div class="cal">${["Pn", "Wt", "Śr", "Cz", "Pt", "So", "Nd"].map((w, i) => `<span class="${i > 4 ? "we" : ""}">${w}</span>`).join("")}<span>Tydz.</span>${cells.join("")}</div>
     <div class="legend small"><span><i class="k-train l0"></i><i class="k-train l1"></i><i class="k-train l2"></i><i class="k-train l3"></i> trening (jaśniej = więcej XP)</span>
       <span><i class="k-light"></i> lekka aktywność</span><span><i class="k-rest"></i> regeneracja</span><span><i class="k-off"></i> przerwa</span>
-      <span class="gold">${ic("star", 13)} rekord · ${ic("swords", 13)} dungeon · złota ramka = dziś</span></div></div>
+      <span class="gold">${ic("star", 13)} rekord · ${ic("swords", 13)} dungeon · złota ramka = dziś</span>${c.days.some(x => x.sus) ? `<span class="neg"><i class="sus"></i> czerwony dzień = nierzetelne wpisy</span>` : ""}</div></div>
     <div id="cday"></div>`;
   showCalDay();
   main().onclick = e => {
@@ -699,9 +714,10 @@ function renderCalendar(seg) {
 }
 function showCalDay() {
   const d = call("calendar_day", S.calSel);
-  $("#cday").innerHTML = `<div class="card"><h2>${esc(d.title)}</h2>
+  $("#cday").innerHTML = `<div class="card${d.sus && d.sus.length ? " susday" : ""}"><h2>${esc(d.title)}</h2>
     <div style="color:${CAL_KIND_FG[d.kind]};font-weight:700">${esc(d.kind_text)}</div>
-    <pre class="txt muted small" style="margin-top:4px">${esc(d.text)}</pre></div>` +
+    <pre class="txt muted small" style="margin-top:4px">${esc(d.text)}</pre>
+    ${d.sus && d.sus.length ? `<div class="susbox small"><b>Dzień z nierzetelnymi wpisami</b>${d.sus.map(s => `<div>• ${esc(s)}</div>`).join("")}<div class="muted">Czerwone wpisy poniżej - oznaczenie zniknie po ich cofnięciu.</div></div>` : ""}</div>` +
     (d.items.length ? `<div class="list">${d.items.map(histItem).join("")}</div><div class="muted small" style="padding:6px 4px">Dotknij wpisu, aby zobaczyć wszystkie serie albo go cofnąć.</div>` : "") +
     (d.recs.length ? `<div class="card gold small" style="margin-top:10px"><b>${ic("star", 14)} Rekordy tego dnia:</b>${d.recs.map(r => `<div>${esc(r)}</div>`).join("")}</div>` : "");
 }
@@ -758,7 +774,7 @@ function renderDgPreview() {
   $("#dgo").onclick = () => {
     if (p.used) return;
     confirmSheet("Wejść do dungeonu?", `${p.name}\n\nPodejście liczy się od startu (1 dziennie). Czas będzie mierzony. Zaczynamy?`, "Wchodzę!", () => {
-      const r = call("dungeon_start", p.id);
+      const r = call("dungeon_start", p.id, devId());
       if (!r.ok) return toast(r.error, 4000);
       setRun({ run: r.run, xps: [], kg: {}, stages: p.stages, name: p.name, color: p.color, tier: p.tier });
       refreshHeader(); render(); window.scrollTo(0, 0);
@@ -815,7 +831,7 @@ function finishRun(cleared) {
   const R = getRun(); if (!R) return;
   const r = call("dungeon_finish", JSON.stringify(R.run), cleared);
   setRun(null); refreshHeader();
-  if (R.cdg) { S.dg = null; S.cdg = R.cdg; } else S.dg = R.run.dg;    // v3.0 Beta 1.11: własny dungeon - jego podgląd
+  S.dg = R.cdg ? null : R.run.dg;                   // przejście własnego dungeonu z Bety 1.11 - wraca do listy
   if (S.tab === "rpg") render();
   if (r.empty) infoSheet("Dungeon", "Brak ukończonych etapów - brak XP.");
   else {
@@ -1644,7 +1660,7 @@ function renderAbout() {
    Profile są niezależne (np. podopieczni trenera personalnego): każdy ma własne dane, kopie, serie w toku, dungeon
    i wymianę z komputerem. Przekazanie i wymiana z komputerem dotyczą zawsze tylko AKTYWNEGO profilu.
    Przełączanie i zarządzanie: Więcej → Profile (v2.3: przycisk w nagłówku otwiera Ustawienia). */
-const profStats = p => `${p.n ?? "?"} wpisów · ${p.xp ?? 0} XP${p.last ? " · ostatni trening " + p.last : ""}`;
+const profStats = p => `${p.n ?? "?"} wpisów · ${p.xp ?? 0} XP${p.last ? " · ostatni trening " + p.last : ""}${p.unrel ? ` · <b class="neg">nierzetelne wpisy</b>` : ""}`;
 const profRows = (me, attr) => P.list.map(p => `<div class="item tap" ${attr}="${p.id}"><span class="mic">${ic(p.id === me.id ? "check" : "ring", 20)}</span>
   <div class="nm"><b>${esc(p.name)}${p.id === me.id ? ` <span class="pill on">aktywny</span>` : ""}</b><span class="muted small">${profStats(p)}</span></div><span class="muted">›</span></div>`).join("");
 function renderProfiles() {

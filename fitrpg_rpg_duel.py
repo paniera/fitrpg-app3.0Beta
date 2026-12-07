@@ -26,6 +26,7 @@ import fitrpg_rpg_pets as P
 import fitrpg_rpg_skills as SK
 import fitrpg_rpg_storage as R
 import fitrpg_rpg_style as ST
+import fitrpg_rzetelnosc as REL
 
 ACTIONS = ["atk", "heavy", "quick", "def", "counter", "parry", "feint", "guard", "focus", "pet"]
 ACTION_NAMES = {"atk": "Atak", "heavy": "Mocny cios", "quick": "Szybki atak", "def": "Obrona", "counter": "Kontratak",
@@ -60,7 +61,8 @@ def snapshot(data, rpg, name):
     return dict(name=R.clean_name(name) or "Gracz", uid=R.h12("duel", rpg.get("uid", "")),
                 cos={k: int(cos.get(k, v)) for k, v in B.COSMETIC_DEFAULT.items()},
                 eq=eq, pet=[p["species"], int(p["q"]), int(p["lvl"]), p["name"]] if p else None,
-                tree=[[k, v] for k, v in SK.state(data, rpg)["bonus"]])
+                tree=[[k, v] for k, v in SK.state(data, rpg)["bonus"]],
+                u=1 if REL.analyze(data)["unreliable"] else 0)   # Beta 1.12: profil z nierzetelnymi wpisami (ostrzeżenie)
 
 
 def hello(snap, mode="rank"):
@@ -83,7 +85,8 @@ def validate_hello(h):
         if h.get("p") != B.DUEL_PROTOCOL or h.get("b") != B.BALANCE_VERSION or h.get("c") != catalog_hash():
             return False, "Wymagana ta sama wersja gry - zaktualizujcie oba telefony do tej samej wersji beta."
         s = h.get("s") or {}
-        out = dict(name=R.clean_name(s.get("name")) or "Gracz", uid=str(s.get("uid", ""))[:16], cos={}, eq={}, pet=None, tree=[])
+        out = dict(name=R.clean_name(s.get("name")) or "Gracz", uid=str(s.get("uid", ""))[:16], cos={}, eq={}, pet=None, tree=[],
+                   u=1 if s.get("u") else 0)            # Beta 1.12: przeciwnik ma nierzetelne wpisy
         lims = dict(skin=len(B.SKIN_TONES), hairColor=len(B.HAIR_COLORS), hair=len(B.HAIR_STYLES), outfit=len(B.OUTFITS),
                     accent=len(B.ACCENTS))
         for k, n in lims.items():

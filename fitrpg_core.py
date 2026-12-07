@@ -66,7 +66,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 APP_VERSION = "3.0"
-APP_VERSION_NAME = "3.0 Beta 1.11"   # nazwa wersji w tytule okna, panelu bocznym i w aplikacji na telefon
+APP_VERSION_NAME = "3.0 Beta 1.12"   # nazwa wersji w tytule okna, panelu bocznym i w aplikacji na telefon
 MAX_PROFILES = 3                   # v2.2: limit profili (telefon i komputer) - przygotowanie pod wersję Pro
 NOTES_MAX = 20000                  # v2.2: maks. długość notatnika profilu (znaki)
 GREEN = "#4fd88a"            # kolor komunikatu o wykonanym zadaniu (paleta interfejsu: fitrpg.py)
@@ -3600,9 +3600,26 @@ def dg_used_today(data, dg_id, today=None):
     return data.get("dungeons", {}).get("runs", {}).get(dg_id, {}).get("last") == today
 
 
-def dungeon_start(data, dg_id, now=None):
+# v3.0 Beta 1.12 - POMIAR CZASU DUNGEONU W RDZENIU (ocena rzetelności, sygnał A): stan autorytatywny w danych profilu
+# (data["dungeons"]["active"]): run_id, dungeon, skrót definicji, start i czasy ukończenia etapów z zegara procesu
+# Pythona (time.time) oraz zegara monotonicznego - czas z interfejsu nie jest brany na wiarę. Zmiana zegara systemowego
+# albo uszkodzony stan = pomiar niepewny (nie podnosi ryzyka). Wznowienie po zamknięciu aplikacji - czas biegnie dalej.
+BOOT_ID = "%08x" % random.SystemRandom().getrandbits(32)     # to uruchomienie procesu (porównanie zegarów tylko w nim)
+CLOCK_SKEW_S = 120.0
+
+
+def _dg_hash(dg):
+    raw = json.dumps([[s["ex"], s["sets"], s["amt"]] for s in dg["stages"]], separators=(",", ":"))
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
+
+
+def _clock():
+    return round(time.time(), 3), time.monotonic()
+
+
+def dungeon_start(data, dg_id, now=None, dev=""):
     """Wejście do dungeonu: zużywa dzisiejsze podejście (1 dziennie). Zwraca (run, None) albo (None, komunikat).
-    Zapis danych - po stronie wywołującego."""
+    Zapis danych - po stronie wywołującego. Beta 1.12: run_id i stan autorytatywny przejścia w danych profilu."""
     dg = DUNGEON_BY_ID[dg_id]
     if not data["profile"].get("configured"):
         return None, "Najpierw zapisz swój profil (zakładka Postać)."
@@ -3612,27 +3629,56 @@ def dungeon_start(data, dg_id, now=None):
         return None, "To podejście wykorzystano już dziś. Reset o północy."
     runs["last"] = today
     runs["attempts"] = runs.get("attempts", 0) + 1
-    run = dict(dg=dg["id"], start=time.time() if now is None else float(now), done=0, base=0.0, total=0.0, lines=[],
-               groups={}, day=today, lvl0=level_info(data["total_xp"])[0])
+    t0, m0 = (float(now), None) if now is not None else _clock()
+    rid = "%012x" % random.SystemRandom().getrandbits(48)
+    data["dungeons"]["active"] = dict(id=rid, dg=dg["id"], h=_dg_hash(dg), t0=t0, m0=m0, boot=BOOT_ID, dev=str(dev or "")[:24],
+                                      st=[], status="active")
+    run = dict(dg=dg["id"], start=t0, done=0, base=0.0, total=0.0, lines=[], groups={}, day=today,
+               lvl0=level_info(data["total_xp"])[0], rid=rid)
     return run, None
 
 
-def custom_dungeon_start(data, cdg, now=None):
-    """v3.0 Beta 1.11: wejście do WŁASNEGO dungeonu (cdg - kopia szablonu z poziomem obliczonym na starcie dla tego
-    profilu, fitrpg_rpg_dungeons.run_def). Ten sam szablon - 1 podejście dziennie (jak wbudowane); snapshot poziomu
-    zapisany też w danych podejścia (runs), więc premia nie zależy od stanu przechowywanego w interfejsie."""
-    if not data["profile"].get("configured"):
-        return None, "Najpierw zapisz swój profil (zakładka Postać)."
-    today = date.today().isoformat()
-    runs = data["dungeons"]["runs"].setdefault(cdg["id"], {"last": "", "clears": 0, "attempts": 0})
-    if runs["last"] == today:
-        return None, "Ten dungeon był już dziś rozpoczęty (reset o północy). Możesz wybrać inny własny dungeon."
-    runs["last"] = today
-    runs["attempts"] = runs.get("attempts", 0) + 1
-    runs["snap"] = {k: cdg.get(k) for k in ("tier", "est", "dur", "bal", "pv")}
-    run = dict(dg=cdg["id"], start=time.time() if now is None else float(now), done=0, base=0.0, total=0.0, lines=[],
-               groups={}, day=today, lvl0=level_info(data["total_xp"])[0], cdg=copy.deepcopy(cdg))
-    return run, None
+def _dg_active(data, run, dg):
+    """Stan autorytatywny tego przejścia albo None (brak, inne przejście, inna definicja)."""
+    a = (data.get("dungeons") or {}).get("active")
+    if (isinstance(a, dict) and a.get("id") and a.get("id") == run.get("rid") and a.get("dg") == dg["id"]
+            and a.get("h") == _dg_hash(dg) and a.get("status") == "active"):
+        return a
+    return None
+
+
+def _dg_chain_unc(a, now_t, now_m):
+    """Czy pomiar przejścia jest niepewny: stan oznaczony jako niespójny, cofnięty zegar albo zegar ścienny rozjechany
+    z monotonicznym (w tym samym uruchomieniu procesu) między startem, kolejnymi etapami i chwilą obecną."""
+    unc = bool(a.get("bad"))
+    pts = [(float(a["t0"]), a.get("m0"), a.get("boot"))] + \
+        [(float(s["t"]), s.get("m"), s.get("boot")) for s in a.get("st", [])] + [(now_t, now_m, BOOT_ID)]
+    for (t1, m1, b1), (t2, m2, b2) in zip(pts, pts[1:]):
+        if t2 < t1 - 1:
+            unc = True                                   # cofnięty zegar
+        if b1 == b2 and m1 is not None and m2 is not None and abs((t2 - t1) - (m2 - m1)) > CLOCK_SKEW_S:
+            unc = True                                   # zegar ścienny rozjechał się z monotonicznym
+    return unc
+
+
+def _dg_measure(data, run, dg, elapsed):
+    """Czas przejścia z danych profilu (start i etapy z zegara Pythona) i dane pomiaru do wpisu ukończenia. Stan
+    niespójny, zmiana zegara, brak stanu (np. przejście z wcześniejszej wersji) = pomiar niepewny (dg_unc)."""
+    a = _dg_active(data, run, dg)
+    if a is None:
+        return elapsed, dict(dg_unc=1, **({"run": run["rid"]} if run.get("rid") else {}))
+    now_t, now_m = _clock()
+    t0 = float(a["t0"])
+    unc = _dg_chain_unc(a, now_t, now_m)
+    took = now_t - t0
+    if took < 0 or took > 7 * 86400:
+        unc, took = True, max(0.0, elapsed)
+    meas = dict(run=a["id"], dg_t0=round(t0, 1), dg_st=[round(float(s["t"]) - t0, 1) for s in a.get("st", [])])
+    if a.get("dev"):
+        meas["dg_dev"] = a["dev"]
+    if unc:
+        meas["dg_unc"] = 1
+    return took, meas
 
 
 def dungeon_stage(engine, run, i, kg=0.0, t=0.0):
@@ -3653,7 +3699,22 @@ def dungeon_stage(engine, run, i, kg=0.0, t=0.0):
     day = date.fromisoformat(run["day"])
     sets = stage_sets(ex, st, kg, t)
     res = engine.evaluate(ex, sets, day)
-    engine.commit(ex, sets, day, res, extra={"dungeon": dg["id"], "stage": i})
+    extra = {"dungeon": dg["id"], "stage": i}
+    a = (engine.s.data.get("dungeons") or {}).get("active")
+    if run.get("rid"):                                    # Beta 1.12: etap przypisany do przejścia (run_id)
+        extra["run"] = run["rid"]
+        if _dg_active(engine.s.data, run, dg) is not None and len(a.get("st", [])) == i:
+            t_, m_ = _clock()
+            a["st"].append(dict(t=t_, m=m_, boot=BOOT_ID))   # czas etapu z zegara Pythona, nie z interfejsu
+            # czas etapu także we wpisie etapu - ocena działa też po poddaniu się albo cofnięciu wpisu ukończenia
+            extra["dg_t0"], extra["dg_at"] = round(float(a["t0"]), 1), round(t_ - float(a["t0"]), 1)
+            if _dg_chain_unc(a, t_, m_) or not 0 <= t_ - float(a["t0"]) <= 7 * 86400:
+                extra["dg_unc"] = 1
+        else:
+            extra["dg_unc"] = 1                           # brak albo niespójny stan - trening zostaje, pomiar niepewny
+            if isinstance(a, dict) and a.get("id") == run.get("rid"):
+                a["bad"] = 1
+    engine.commit(ex, sets, day, res, extra=extra)
     run["done"] += 1
     run["base"] += res["base"]
     run["total"] += res["total"]
@@ -3681,11 +3742,14 @@ def dungeon_finish(engine, run, cleared, elapsed):
     day = date.fromisoformat(run["day"])
     lines, bonus = [list(x) for x in run["lines"]], 0
     dd = d["dungeons"]
-    tier, extra = dg["tier"], {}
+    elapsed, meas = _dg_measure(d, run, dg, float(elapsed))   # Beta 1.12: czas z danych profilu, nie z interfejsu
+    dd.pop("active", None)                                # przejście zakończone (także poddanie się)
+    run["elapsed"] = round(elapsed, 1)
+    tier, extra = dg["tier"], dict(meas)
     if run.get("cdg"):                                    # v3.0 Beta 1.11: własny dungeon - poziom ze snapshotu startu
         snap = (dd["runs"].get(dg["id"]) or {}).get("snap") or {}
         tier = max(0, min(5, int(snap.get("tier", dg["tier"]))))
-        extra = {"dg_tier": tier}
+        extra["dg_tier"] = tier
         if cleared and custom_reward_used(d, run["day"]):
             lines.append(["Dzisiejszą nagrodę za własny dungeon już odebrano (1 dziennie dla wszystkich własnych dungeonów)"
                           " - etapy zapisane jako zwykły trening, bez premii za ukończenie i bez łupu RPG.", DG_MUTED])
