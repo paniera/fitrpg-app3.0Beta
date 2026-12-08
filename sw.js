@@ -6,7 +6,7 @@
    przy starcie prosi o sprawdzenie pamięci ("sprawdz") - brakujące pliki są pobierane od nowa, gdy jest internet.
    Pliki aplikacji: pamięć wersji (VERSION podmieniane przez zbuduj_mobile.py - nowa wersja = nowa pamięć).
    Silnik Pyodide z CDN: osobna, trwała pamięć (pobierany raz). */
-const VERSION = "fitrpg-v3beta-shell-72f49413";
+const VERSION = "fitrpg-v3beta-shell-656fb877";
 const PREFIX = "fitrpg-v3beta-";
 const PYODIDE_CACHE = "fitrpg-v3beta-pyodide-0.26.4";
 const SHELL = ["./", "index.html", "style.css", "efekty.js", "rysunki.js", "rpg.js", "app.js", "fitrpg_core.py", "fitrpg_sync.py", "fitrpg_web.py",

@@ -10,7 +10,11 @@ punkty procentowe ("pp", np. szansa krytyczna), mnożnik procentowy ("pct", np. 
 czy mnożnik krytyka ("mult"). Warstwa RPG NIE wpływa na XP, poziomy, rekordy, progres ani odznaki.
 """
 
-BALANCE_VERSION = "3.0-beta-1.17"   # zapisywana w każdej nowej nagrodzie (pole "bal"); sprawdzana przed pojedynkiem
+BALANCE_VERSION = "3.0-beta-1.18"   # zapisywana w każdej nowej nagrodzie (pole "bal"); sprawdzana przed pojedynkiem
+# v3.0 Beta 1.18 (druga iteracja balansu po testach 1.17, decyzja użytkownika): wartości cech 36 broni, 24 elementów
+# biżuterii, katalizatorów i premii 12 zestawów dopasowane symulacjami do ok. 50% wygranych (każda cecha najwyżej
+# x0,45-1,6 wartości ze specyfikacji 1.17; cechy żywiołów niżej, bo omijają pancerz), efekty 5/5 do ok. +3..+8 pp,
+# średnia zbroja HP +3%, Moc bojowa liczy żywioły jako silniejsze. Telefony z 1.17 nie zaczną walki z 1.18.
 # v3.0 Beta 1.17 (Desktop\FitRPG_Beta_1.16_rekomendowany_rebalans_przedmiotow_dla_Claude.txt): wolniejsze skalowanie
 # cech przedmiotów (S_GENERAL / S_CONDITIONAL), nowe cechy klas i 36 aktywnych broni, premie i efekty 12 aktywnych
 # zestawów, wspólny blok tarczy 61,5%/58%, cechy biżuterii, Moc bojowa z szacunkiem efektów 5/5 i cech sytuacyjnych.
@@ -144,18 +148,19 @@ CP_SCALE = 1.0
 # Częstość akcji z symulacji (bot kontra bot): Mocny cios 17%, Szybki atak 13%, walka ok. 8 rund. Rywal: 1/3 szans na
 # ciężką zbroję, 1/4 na tarczę (blok 61,5% / 58%), typowy unik 5%. Regeneracja po rundzie ~ 6 rund walki.
 CP_EST = dict(heavy=0.17, quick=0.13, rounds=8.0, vs_heavy=1 / 3, shield=0.25, shield_block=0.615, shield_red=0.58,
-              dodge=0.05, regen_rounds=6.0)
+              dodge=0.05, regen_rounds=6.0,
+              armor_red=0.27)   # Beta 1.18: typowa redukcja pancerza przy równej jakości (żywioły ją omijają)
 # efekt 5/5: zmierzona przewaga w walce lustrzanej (pp, Beta 1.17, styl gry zgodny z efektem) -> Moc bojowa
 # x (1 + pp x CP_PER_PP); +1 pp ~ +0,14% Mocy bojowej (+1% HP = +0,5% MB = ok. +3,5 pp). "off" / "def" - do trybów
 # rekomendatora „Obrażenia” / „Przeżywalność”.
 CP_PER_PP = 1 / 700
-# aktywne zestawy - pomiar Bety 1.17 (10 000 walk na efekt, 5 ziaren, losowy styl; wartości ujemne = 0);
+# aktywne zestawy - pomiar Bety 1.18 (10 000 walk na efekt, 5 ziaren, losowy styl; wartości ujemne = 0);
 # archiwalne - pomiar Bety 1.16 (efekty bez zmian)
 FX_CP_PP = {
-    "lekki_krok": (2.2, "off"), "instynkt_lowcy": (3.5, "off"), "znikniecie": (5.6, "def"), "zarzacy_slad": (3.9, "off"),
-    "postawa_straznika": (1.8, "def"), "zaprawiony": (1.3, "off"), "runiczny_rezonans": (2.6, "off"),
-    "zielona_regeneracja": (9.3, "def"), "miedziany_mur": (1.1, "def"), "tytanowa_sila": (6.7, "off"),
-    "czarna_skala": (0.0, "def"), "zar_otchlani": (1.9, "def"),
+    "lekki_krok": (4.0, "off"), "instynkt_lowcy": (4.0, "off"), "znikniecie": (5.5, "def"), "zarzacy_slad": (4.5, "off"),
+    "postawa_straznika": (3.0, "def"), "zaprawiony": (6.1, "off"), "runiczny_rezonans": (2.9, "off"),
+    "zielona_regeneracja": (6.8, "def"), "miedziany_mur": (1.4, "def"), "tytanowa_sila": (7.0, "off"),
+    "czarna_skala": (0.0, "def"), "zar_otchlani": (4.4, "def"),
     "prad_powietrza": (0.0, "off"), "celownik_ksiezyca": (0.0, "off"), "wyladowanie": (0.0, "off"),
     "popiol_odrodzenia": (17.5, "def"), "srebrna_pieczec": (3.4, "def"), "serce_smoka": (12.6, "off"),
     "krysztalowa_bariera": (15.4, "def"), "rownowaga": (3.0, "off"), "nieugiety": (7.1, "def"),
@@ -179,7 +184,8 @@ ARMOR_SLOT_TRAIT = {"helm": [("resMagic", 0.010)], "chest": [("hpPct", 0.020)], 
 # unik i szybkość +3 (było +2); ciężka HP +5% (było +3%). Średnia bez zmian.
 ARCHETYPES = {
     "light": dict(name="Lekka", armor=0.87, profile=[("dodge", 0.03), ("aps", 0.03)], flaw=[("resPhys", -0.02)]),
-    "medium": dict(name="Średnia", armor=1.00, profile=[("hpPct", 0.02), ("resAll", 0.01)], flaw=[("aps", -0.01)]),
+    # Beta 1.18: średnia HP +2% -> +3% (w 1.17 przegrywała z ciężką 5-8 pp przy Q1-Q5)
+    "medium": dict(name="Średnia", armor=1.00, profile=[("hpPct", 0.03), ("resAll", 0.01)], flaw=[("aps", -0.01)]),
     "heavy": dict(name="Ciężka", armor=1.45, profile=[("blockRed", 0.04), ("hpPct", 0.05)],
                   flaw=[("aps", -0.04), ("dodge", -0.03)]),
 }
@@ -454,33 +460,36 @@ DUEL_CP_WARN = 0.25
 # specjalne broni, biżuterii i zaklęć (rozdz. 6.2). Działają WYŁĄCZNIE w pojedynku - statystyki postaci, Moc bojowa,
 # dungeony i rekomendator bez zmian. Wartości z opisu zestawów; jeden komplet 5/5 naraz (rozdz. 5.3).
 DUEL_SET_FX = {
-    "lekki_krok": 0.08,              # po udanym uniku następny atak +8% obrażeń
+    "lekki_krok": 0.20,              # po udanym uniku następny atak +20% obrażeń
     # Beta 1.17 (specyfikacja, rozdz. 4.3): Instynkt łowcy 10 -> 12 pp, Żarzący ślad 10 -> 12%, Postawa strażnika
     # 10 -> 12%, Runiczny rezonans 8 -> 10%, Zielona regeneracja 3 -> 1,5%, Miedziany mur 8 -> 9%, Tytanowa siła
     # 12 -> 8%, Czarna skała 15 -> 20%. Efekty zestawów archiwalnych bez zmian.
-    "instynkt_lowcy": 0.12,          # pierwsze trafienie w pojedynku +12 pp szansy krytycznej
+    # Beta 1.18 (druga iteracja, pomiar w walce lustrzanej - cel +3 do +8 pp): Lekki krok 8 -> 20%, Instynkt łowcy
+    # 12 -> 15 pp, Postawa strażnika 12 -> 11%, Zaprawiony w boju 10 -> 30%, Runiczny rezonans 10 -> 25%, Zielona
+    # regeneracja 1,5 -> 1%, Miedziany mur 9 -> 8%, Czarna skała 20 -> 35%, Żar Otchłani 2 -> 3,5%.
+    "instynkt_lowcy": 0.15,         # pierwsze trafienie w pojedynku +15 pp szansy krytycznej
     "znikniecie": 0.15,              # raz na pojedynek: pierwszy otrzymany cios - 15% szansy na całkowite uniknięcie
     "prad_powietrza": 1.0,           # krytyczny Szybki atak bez kary ×0,75 (pełne obrażenia ataku)
     "zarzacy_slad": 0.12,            # Atak: 12% obrażeń fizycznych zamienia się w ogień
     "celownik_ksiezyca": 0.10,       # Mocny cios z łuku lub kuszy +10%
     "wyladowanie": (4, 0.08),        # co 4. atak + 8% obrażeń od błyskawic
     "popiol_odrodzenia": 0.08,       # raz: po spadku HP do zera odzyskuje 8% maks. HP (cios z większym zapasem zabija)
-    "postawa_straznika": 0.12,       # Obrona: dodatkowe -12% otrzymanych obrażeń
-    "zaprawiony": 0.10,              # po otrzymaniu krytyka następny atak +10%
+    "postawa_straznika": 0.11,       # Obrona: dodatkowe -11% otrzymanych obrażeń
+    "zaprawiony": 0.30,              # po otrzymaniu krytyka następny atak +30%
     "srebrna_pieczec": 0.08,         # obrażenia żywiołów i magii przeciwnika -8%
-    "runiczny_rezonans": 0.10,       # własne obrażenia ognia, lodu, błyskawic i trucizny +10%
+    "runiczny_rezonans": 0.25,       # własne obrażenia ognia, lodu, błyskawic i trucizny +25%
     "serce_smoka": (3, 0.12),        # Mocny cios raz na 3 rundy: + ogień 12% obrażeń
     "krysztalowa_bariera": 0.20,     # pierwszy otrzymany cios z obrażeniami magicznymi/żywiołów -20%
     "rownowaga": 0.08,               # po Obronie następny atak +8%
-    "zielona_regeneracja": (3, 0.015),  # po każdej 3. rundzie +1,5% maks. HP
-    "miedziany_mur": 0.09,           # Obrona: dodatkowe -9% otrzymanych obrażeń
+    "zielona_regeneracja": (3, 0.01),  # po każdej 3. rundzie +1% maks. HP
+    "miedziany_mur": 0.08,           # Obrona: dodatkowe -8% otrzymanych obrażeń
     "nieugiety": 0.20,               # pierwsze otrzymane trafienie -20%
     "tytanowa_sila": 0.08,           # Mocny cios +8%
-    "czarna_skala": 0.20,            # przy Obronie krytyki przeciwnika -20%
+    "czarna_skala": 0.35,            # przy Obronie krytyki przeciwnika -35%
     "koscianny_kolos": (0.30, 0.08),  # raz: poniżej 30% HP tarcza 8% maks. HP
     "aegis": (0.10, 0.20),           # raz: pierwsze trafienie za min. 10% maks. HP -20%
     "mistrzowskie_nitowanie": 0.10,  # blok tarczą zatrzymuje dodatkowe 10% obrażeń
-    "zar_otchlani": 0.02,            # po krytyku +2% maks. HP (raz na rundę)
+    "zar_otchlani": 0.035,           # po krytyku +3,5% maks. HP (raz na rundę)
 }
 # Kalibracja efektów (bot kontra bot, identyczne wyposażenie, 3600 walk na efekt; wartość = wynik z efektem minus wynik
 # tych samych walk z efektem wyłączonym obu stronom): walka lustrzana bardzo wzmacnia każdą przewagę (+1% HP to ok.

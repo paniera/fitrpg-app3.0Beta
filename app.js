@@ -5,7 +5,7 @@
    (animowany kod QR - fitrpg_przekaz.py, odczyt aparatem: BarcodeDetector albo jsqr.js). Trwający dungeon jest
    zapamiętany osobno (można go dokończyć po zamknięciu aplikacji). */
 "use strict";
-const APP_VERSION = "3.0-beta-1.17-mobile-20261208-72f49413";            // podmieniane przez zbuduj_mobile.py
+const APP_VERSION = "3.0-beta-1.18-mobile-20261208-656fb877";            // podmieniane przez zbuduj_mobile.py
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/";
 const PY_FILES = ["fitrpg_core.py", "fitrpg_sync.py", "fitrpg_qrkod.py", "fitrpg_przekaz.py", "fitrpg_rpg_balans.py",
                   "fitrpg_rpg_katalog.py", "fitrpg_rpg_items.py", "fitrpg_rpg_grafika.py", "fitrpg_rpg_storage.py",
@@ -876,10 +876,12 @@ function finishRun(cleared) {
 
 /* ---------------- WERSJA BETA: informacja przy nowych funkcjach (stała zasada od v2.2) ----------------
    W wersji z „Beta” w nazwie nowa funkcja przy pierwszym wejściu mówi, że jest eksperymentalna. W pełnej wersji
-   (bez „Beta”) okienko nie pojawia się wcale - bez zmian w kodzie. */
+   (bez „Beta”) okienko nie pojawia się wcale - bez zmian w kodzie.
+   Beta 1.18 (decyzja użytkownika 08.12.2026, przygotowanie do pełnej 3.0): okienka wyłączone (BETA_INFO = false). */
+const BETA_INFO = false;
 function betaInfo(key, label, then) {
   const ver = String(call("header").version || ""), flag = `${NS}beta_info:${ver}:${key}`;
-  if (!/beta/i.test(ver) || localStorage.getItem(flag)) return then && then();
+  if (!BETA_INFO || !/beta/i.test(ver) || localStorage.getItem(flag)) return then && then();
   if (S.bgRender && !$("#modal").hidden) return;     // Beta 1.10: odświeżanie pod oknem wyniku - bez zasłaniania go
   if (betaInfo.open === flag && !$("#modal").hidden && $("#sheet #bok")) return;   // to samo okienko już jest na ekranie
   betaInfo.open = flag;

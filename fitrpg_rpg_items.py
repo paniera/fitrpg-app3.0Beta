@@ -688,7 +688,8 @@ def char_stats(equipped, pet=None, tree=None):
     armor_red_v = armor_red(armor, aref)
     phys_red = min(caps["totalRed"], 1 - (1 - armor_red_v) * (1 - max(0.0, res["resPhys"])))
     # Beta 1.16: Moc bojowa = pierwiastek z (obrażenia x przeżywalność) - rośnie razem z jakością broni i zbroi
-    off_v = dps_total * (1 + crit * (crit_dmg - 1))
+    # Beta 1.18: obrażenia żywiołów omijają pancerz - w ocenie liczone jak fizyczne / (1 - typowa redukcja pancerza)
+    off_v = (dps + max(0.0, dps_total - dps) / (1 - B.CP_EST["armor_red"])) * (1 + crit * (crit_dmg - 1))
     ehp = max_hp / max(0.05, 1 - phys_red) / max(0.05, 1 - dodge) / max(0.05, 1 - block * block_red)
     # Beta 1.17: + szacunek cech sytuacyjnych i efektu 5/5 (te same limity co w pojedynku)
     sp = {k: max(0.0, min(mx, pct.get(k, 0.0))) for k, mx in B.DUEL_SPECIAL_MAX.items()}
