@@ -4,8 +4,9 @@ FitRPG v3.0 - REKOMENDATOR ZESTAWU I BUILDY (v3.0 Beta 1.8, specyfikacja wybrany
 
 Rekomendator „Znajdź najlepszy zestaw”: spośród posiadanego wyposażenia wybiera komplet na 10 slotów, oceniany
 PRAWDZIWYM kalkulatorem statystyk (fitrpg_rpg_items.char_stats - archetypy, zestawy 2/4/5, wady, broń dwuręczna, dwie
-bronie, tarcza, pet i drzewko, limity statystyk). Tryby: "cp" (Moc bojowa), "dmg" (obrażenia: DPS x oczekiwany
-mnożnik krytyka), "surv" (przeżywalność: wewnętrzna ocena „efektywnego HP” - tylko do rankingu, nie statystyka).
+bronie, tarcza, pet i drzewko, limity statystyk; od Bety 1.17 także szacunek cech sytuacyjnych i efektu kompletu 5/5).
+Tryby: "cp" (Moc bojowa), "dmg" (obrażenia: DPS x oczekiwany mnożnik krytyka x cechy sytuacyjne), "surv"
+(przeżywalność: wewnętrzna ocena „efektywnego HP” - tylko do rankingu, nie statystyka).
 Algorytm: zawężenie kandydatów w slotach, potem przeszukiwanie wiązką (stałe RECO_* w balansie). Nic nie zakłada -
 interfejs pokazuje wynik, a założenie (apply_set) wymaga potwierdzenia i sprawdza egzemplarze jeszcze raz.
 
@@ -30,13 +31,13 @@ MODES = {"cp": "Uniwersalny", "dmg": "Obrażenia", "surv": "Przeżywalność"}
 #  OCENA
 # ------------------------------------------------------------------------------------------------
 def score(final, mode):
+    """Beta 1.17: wszystkie tryby z tych samych wartości co Moc bojowa (RI.char_stats) - z premiami zestawów 2/5 i 4/5,
+    szacunkiem cech sytuacyjnych i efektu kompletu 5/5 (offEst / ehpEst)."""
     if mode == "dmg":
-        return final["dps"] * (1 + final["crit"] * (final["critDmg"] - 1))
+        return final["offEst"]
     if mode == "surv":
         res = [final[k] for k in B.RES_KEYS if k != "resPhys"]
-        ehp = final["hp"] / max(0.05, 1 - final["physRed"]) / max(0.05, 1 - final["dodge"]) / \
-            max(0.05, 1 - final["block"] * final["blockRed"])
-        return ehp * (1 + 0.25 * sum(res) / max(1, len(res))) * (1 + 0.5 * final["lifesteal"])
+        return final["ehpEst"] * (1 + 0.25 * sum(res) / max(1, len(res))) * (1 + 0.5 * final["lifesteal"])
     return final["cp"]
 
 

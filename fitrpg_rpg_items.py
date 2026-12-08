@@ -32,7 +32,23 @@ def M(q, level=0):
 
 
 def S(q, level=0):
+    """S_TWO_HAND: od Bety 1.17 tylko do mnożnika broni dwuręcznej (two_hand_mult)."""
     return 1.0 + B.S_FACTOR * (M(q, level) - 1.0)
+
+
+def SG(q, level=0):
+    """Beta 1.17: S_GENERAL - zwykłe natywne cechy przedmiotów i szansa bloku tarczy."""
+    return min(B.S_GEN_MAX, 1.0 + B.S_GEN_FACTOR * (M(q, level) - 1.0))
+
+
+def SC(q, level=0):
+    """Beta 1.17: S_CONDITIONAL - cechy sytuacyjne (B.COND_STATS)."""
+    return min(B.S_COND_MAX, 1.0 + B.S_COND_FACTOR * (M(q, level) - 1.0))
+
+
+def trait_scale(stat, q, level=0):
+    """Mnożnik natywnej cechy wg jej rodzaju (Beta 1.17)."""
+    return SC(q, level) if stat in B.COND_STATS else SG(q, level)
 
 
 def MA(q, level=0):
@@ -354,8 +370,8 @@ def pool_of(d):
 #  STATYSTYKI EGZEMPLARZA
 # ------------------------------------------------------------------------------------------------
 def item_stats(def_id, q, level=0, enchants=()):
-    """Statystyki jednego egzemplarza: obrażenia broni wg M, pancerz i HP wg MA (Beta 1.16), natywne procenty wg S,
-    zaklęcia bez skalowania. Beta 1.16: broń dwuręczna x two_hand_mult; tarcza - blok i skuteczność jednakowe dla
+    """Statystyki jednego egzemplarza: obrażenia broni wg M, pancerz i HP wg MA (Beta 1.16), natywne procenty wg
+    S_GENERAL albo S_CONDITIONAL (Beta 1.17; do 1.16 wg S), zaklęcia bez skalowania. Beta 1.16: broń dwuręczna x two_hand_mult; tarcza - blok i skuteczność jednakowe dla
     modeli (SHIELD_BLOCK / SHIELD_RED, blok rośnie wg S); katalizator - stałe wzmocnienie obrażeń (CATALYST_POWER).
     Zwraca dict: flat (armor, hp, dmg, dmgMin, dmgMax, aps, block, blockRed, power) i traits [(statystyka, wartość)]."""
     d = DEFS[def_id]
@@ -372,11 +388,13 @@ def item_stats(def_id, q, level=0, enchants=()):
         flat["dmgMin"], flat["dmgMax"] = base * .9 * m, base * 1.1 * m
         flat["aps"] = b["aps"]                                   # bazowe APS to cecha klasy broni (stałe)
     if b.get("block"):                                           # Beta 1.16: jednakowy blok każdej tarczy
-        flat["block"] = B.SHIELD_BLOCK + B.SHIELD_BLOCK_STEP * (s - 1.0)
-        flat["blockRed"] = B.SHIELD_RED + B.SHIELD_RED_STEP * (s - 1.0)
+        sg = SG(q, level)                                        # Beta 1.17: wg S_GENERAL, maks. SHIELD_BLOCK_MAX
+        flat["block"] = min(B.SHIELD_BLOCK_MAX, B.SHIELD_BLOCK + B.SHIELD_BLOCK_STEP * (sg - 1.0))
+        flat["blockRed"] = B.SHIELD_RED + B.SHIELD_RED_STEP * (sg - 1.0)
     if d.get("category") == "offhand" and d.get("cls") == "catalyst":
         flat["power"] = B.CATALYST_POWER
-    traits = [(k, v * s) for k, v in d.get("traits", [])]
+    sg, sc = SG(q, level), SC(q, level)                          # Beta 1.17: cechy zwykłe / sytuacyjne
+    traits = [(k, v * (sc if k in B.COND_STATS else sg)) for k, v in d.get("traits", [])]
     traits += [(B.ENCHANTS[e["e"]][0], float(e["v"])) for e in enchants or ()]
     return dict(flat=flat, traits=traits)
 
@@ -672,12 +690,27 @@ def char_stats(equipped, pet=None, tree=None):
     # Beta 1.16: Moc bojowa = pierwiastek z (obrażenia x przeżywalność) - rośnie razem z jakością broni i zbroi
     off_v = dps_total * (1 + crit * (crit_dmg - 1))
     ehp = max_hp / max(0.05, 1 - phys_red) / max(0.05, 1 - dodge) / max(0.05, 1 - block * block_red)
-    cp = B.CP_SCALE * math.sqrt(max(0.0, off_v) * max(0.0, ehp))
+    # Beta 1.17: + szacunek cech sytuacyjnych i efektu 5/5 (te same limity co w pojedynku)
+    sp = {k: max(0.0, min(mx, pct.get(k, 0.0))) for k, mx in B.DUEL_SPECIAL_MAX.items()}
+    e = B.CP_EST
+    crit_mult = 1 + crit * (crit_dmg - 1)
+    off_mult = (1 + e["heavy"] * sp["dmgHeavy"] + e["quick"] * sp["fastDmg"]
+                + e["quick"] * sp["fastCrit"] * (crit_dmg - 1) / crit_mult + sp["firstAtk"] / e["rounds"]
+                + e["vs_heavy"] * sp["vsHeavy"] + sp["armorPen"] * (dps / dps_total if dps_total > 0 else 1.0)
+                + min(sp["accuracy"], e["dodge"]) / (1 - e["dodge"])
+                + e["shield"] * e["shield_block"] * (1 - e["shield_red"]) * sp["dmgShield"])
+    def_mult = 1 + sp["regen"] * e["regen_rounds"]
+    fx = next((x["id"] for x in effects if x["id"] in B.FX_CP_PP), None)
+    fx_pp, fx_kind = B.FX_CP_PP.get(fx, (0.0, "off"))
+    fx_mult = 1 + max(0.0, fx_pp) * B.CP_PER_PP
+    off_est, ehp_est = off_v * off_mult, ehp * def_mult
+    cp = B.CP_SCALE * math.sqrt(max(0.0, off_est) * max(0.0, ehp_est)) * fx_mult
     final = dict(dps=dps_total, dpsPhys=dps, hit=dmg * (1 + atk), hitMin=dmg_min * (1 + atk), hitMax=dmg_max * (1 + atk),
                  aps=aps, apsBase=aps_base, crit=crit, critDmg=crit_dmg, hp=max_hp, armor=armor, armorRed=armor_red_v,
                  physRed=phys_red, block=block, blockRed=block_red, dodge=dodge, lifesteal=lifesteal, cdr=cdr,
                  atk=atk, cp=cp, weapon=wname, ranged=ranged, dual=bool(main and off), wm=wm, armorRef=aref,
-                 power=power, **res)
+                 power=power, offEst=off_est * (fx_mult if fx_kind == "off" else 1.0),
+                 ehpEst=ehp_est * (fx_mult if fx_kind == "def" else 1.0), **res)
     specials = {k: v for k, v in pct.items() if B.STAT_META.get(k, ("", "", ""))[2] == "specjalne" and abs(v) > 1e-9}
     capped = {}
     for k, cap_key in (("crit", "crit"), ("dodge", "dodge"), ("atk", "atk"), ("lifesteal", "lifesteal"), ("cdr", "cdr")):
@@ -750,9 +783,10 @@ def _build_stat_info():
                   f"tej samej jakości redukcja jest taka sama na każdym etapie gry. W panelu - wobec broni tej samej "
                   f"jakości i poziomu co Twoja zbroja. Maks. {_pc(B.ARMOR_RED_MAX)}, razem z odpornością fizyczną maks. "
                   f"{_pc(c['totalRed'])} - ten łączny limit dotyczy tylko obrażeń fizycznych."),
-        "block": (f"Szansa bloku, głównie z tarczy (każda tarcza {_pc(B.SHIELD_BLOCK)} przy jakości I, z jakością i "
-                  f"poziomem więcej; skuteczność bloku tarczą {_pc(B.SHIELD_RED)}), maks. {_pc(c['block'])}; losowana po "
-                  f"uniku. Ta sama wartość w panelu i w pojedynku."),
+        "block": (f"Szansa bloku, głównie z tarczy (każda tarcza {fmt_num(B.SHIELD_BLOCK * 100, 1)}% przy jakości I, "
+                  f"z jakością i poziomem więcej, z samej tarczy maks. {_pc(B.SHIELD_BLOCK_MAX)}; skuteczność bloku tarczą "
+                  f"{_pc(B.SHIELD_RED)}), łącznie maks. {_pc(c['block'])}; losowana po uniku. Ta sama wartość w panelu "
+                  f"i w pojedynku."),
         "blockRed": f"Jaką część obrażeń zatrzymuje udany blok (bez tarczy bazowo {_pc(B.NO_SHIELD_BLOCK_RED)}), maks. {_pc(c['blockRed'])}.",
         "dodge": f"Szansa uniknięcia ciosu, maks. {_pc(c['dodge'])}.",
         "res": (f"Odporność na dany rodzaj obrażeń, maks. {_pc(c['res'])} dla każdego żywiołu osobno. Obrażenia fizyczne: "
@@ -761,7 +795,8 @@ def _build_stat_info():
         "lifesteal": f"Część zadanych obrażeń, która wraca jako HP, maks. {_pc(c['lifesteal'])}.",
         "cp": ("Ocena mocy bojowej - orientacyjny wskaźnik do porównań: pierwiastek z iloczynu obrażeń (DPS × "
                "oczekiwany mnożnik krytyka) i przeżywalności (HP wzmocnione pancerzem, odpornością fizyczną, unikiem "
-               "i blokiem). O wyniku pojedynku decyduje walka, nie ta liczba."),
+               "i blokiem), plus szacunek cech sytuacyjnych (np. mocny cios, przebicie pancerza) i efektu kompletu 5/5. "
+               "O wyniku pojedynku decyduje walka, nie ta liczba."),
     }
 
 

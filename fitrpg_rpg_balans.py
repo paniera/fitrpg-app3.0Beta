@@ -10,7 +10,11 @@ punkty procentowe ("pp", np. szansa krytyczna), mnożnik procentowy ("pct", np. 
 czy mnożnik krytyka ("mult"). Warstwa RPG NIE wpływa na XP, poziomy, rekordy, progres ani odznaki.
 """
 
-BALANCE_VERSION = "3.0-beta-1.16"   # zapisywana w każdej nowej nagrodzie (pole "bal"); sprawdzana przed pojedynkiem
+BALANCE_VERSION = "3.0-beta-1.17"   # zapisywana w każdej nowej nagrodzie (pole "bal"); sprawdzana przed pojedynkiem
+# v3.0 Beta 1.17 (Desktop\FitRPG_Beta_1.16_rekomendowany_rebalans_przedmiotow_dla_Claude.txt): wolniejsze skalowanie
+# cech przedmiotów (S_GENERAL / S_CONDITIONAL), nowe cechy klas i 36 aktywnych broni, premie i efekty 12 aktywnych
+# zestawów, wspólny blok tarczy 61,5%/58%, cechy biżuterii, Moc bojowa z szacunkiem efektów 5/5 i cech sytuacyjnych.
+# Archiwalne definicje bez zmian. Telefony z 1.16 nie zaczną walki z 1.17. Ekonomia, łup, XP bez zmian.
 # v3.0 Beta 1.16 (prośba użytkownika): bez osłabiania broni w pojedynku - zamiast tego zbroja rośnie razem z bronią.
 # Usunięte: normalizacja trafień (limit 40% HP), mniejszy wkład drugiej broni przy Q5-Q6 i wszystkie tabele Q1-Q6
 # tylko dla pojedynku. Zbroja (pancerz i HP) rośnie razem z bronią (ARMOR_GROWTH), redukcja pancerza zależy od jakości
@@ -42,7 +46,15 @@ QUALITY_SYMBOL = {1: "I", 2: "II", 3: "III", 4: "IV", 5: "V", 6: "VI"}      # ko
 QUALITY_COLOR = {1: "#9aa1ad", 2: "#4fc26b", 3: "#3d8bff", 4: "#a65cff", 5: "#f2c230", 6: "#ec3b48"}
 Q_BASE = 1.70                       # Q(q) = 1.70^(q-1)
 L_STEP = 0.045                      # L(level) = 1 + 0.045 x level
-S_FACTOR = 0.25                     # S = 1 + 0.25 x (M - 1) - bonusy procentowe rosną wolniej niż płaskie
+S_FACTOR = 0.25                     # S = 1 + 0.25 x (M - 1) - od Bety 1.17 tylko mnożnik broni dwuręcznej (S_TWO_HAND)
+# Beta 1.17 (specyfikacja rebalansu wyposażenia z Pulpitu, rozdz. 2.2): natywne cechy przedmiotów rosną wolniej i mają
+# limit - zwykłe cechy wg S_GENERAL = min(4,0; 1 + 0,15 x (M - 1)), cechy sytuacyjne (działające tylko przy danej akcji,
+# rywalu albo pierwszej rundzie) wg S_CONDITIONAL = min(2,5; 1 + 0,10 x (M - 1)). Do Bety 1.16 wszystkie wg S (Q6
+# poziom 10: x5,9). Zaklęcia, premie zestawów, wady i efekty 5/5 - bez skalowania (jak dotąd).
+S_GEN_FACTOR, S_GEN_MAX = 0.15, 4.00
+S_COND_FACTOR, S_COND_MAX = 0.10, 2.50
+COND_STATS = ("dmgHeavy", "fastDmg", "fastCrit", "firstAtk", "vsHeavy", "armorPen", "accuracy", "dmgShield",
+              "shieldBlock")
 
 # ------------------------------------------------------------------------------------------------
 #  STATYSTYKI (rozdz. 2.5, 3.5, 4)
@@ -117,14 +129,38 @@ DUAL_WIELD_APS = 0.05                               # +5% szybkości ataku za dw
 #   i katalizator wnoszą własne cechy procentowe rosnące z jakością - broń dwuręczna i tarcza dostają za to wzrost wg S.
 TWO_HAND_DMG, TWO_HAND_STEP = 1.49, 0.017           # broń dwuręczna: obrażenia klasy x (1,49 + 0,017 x (S - 1))
 CATALYST_POWER = 0.50               # katalizator: +50% obrażeń postaci (było: x1,27-1,51 tylko w pojedynku)
-# tarcza: szansa bloku 62% i skuteczność 59% - takie same dla każdego modelu (modele różnią się pancerzem i cechami;
-# do Bety 1.15 blok modelu 4-12% i skuteczność 35-50%, po wyrównaniu w pojedynku: drewniana 35/51, smocza 49/38),
-# szansa bloku + 2,5 pp x (S - 1) (Q6 poziom 10: 74%)
-SHIELD_BLOCK, SHIELD_RED = 0.62, 0.59
-SHIELD_BLOCK_STEP, SHIELD_RED_STEP = 0.025, 0.0
+# tarcza: szansa bloku i skuteczność takie same dla każdego modelu (modele różnią się pancerzem i cechami;
+# do Bety 1.15 blok modelu 4-12% i skuteczność 35-50%, po wyrównaniu w pojedynku: drewniana 35/51, smocza 49/38).
+# Beta 1.17 (specyfikacja, rozdz. 5.1): szansa 61,5% + 2,6 pp x (S_GENERAL - 1), maks. 72%; skuteczność 58%
+# (Beta 1.16: 62% + 2,5 pp x (S - 1), skuteczność 59%).
+SHIELD_BLOCK, SHIELD_RED = 0.615, 0.58
+SHIELD_BLOCK_STEP, SHIELD_RED_STEP = 0.026, 0.0
+SHIELD_BLOCK_MAX = 0.72
 # Beta 1.16: Moc bojowa = CP_SCALE x pierwiastek(obrażenia x przeżywalność) - oba człony jak w rekomendatorze:
 # obrażenia = DPS x oczekiwany mnożnik krytyka, przeżywalność = HP / (1 - redukcja fiz.) / (1 - unik) / (1 - blok x skut.)
 CP_SCALE = 1.0
+# Beta 1.17 (specyfikacja rebalansu, rozdz. 9.4 i 10F): Moc bojowa (a więc i rekomendator) uwzględnia też cechy
+# sytuacyjne i efekt kompletu 5/5 - jako szacunek ich wartości w walce, liczony w jednym miejscu (RI.char_stats).
+# Częstość akcji z symulacji (bot kontra bot): Mocny cios 17%, Szybki atak 13%, walka ok. 8 rund. Rywal: 1/3 szans na
+# ciężką zbroję, 1/4 na tarczę (blok 61,5% / 58%), typowy unik 5%. Regeneracja po rundzie ~ 6 rund walki.
+CP_EST = dict(heavy=0.17, quick=0.13, rounds=8.0, vs_heavy=1 / 3, shield=0.25, shield_block=0.615, shield_red=0.58,
+              dodge=0.05, regen_rounds=6.0)
+# efekt 5/5: zmierzona przewaga w walce lustrzanej (pp, Beta 1.17, styl gry zgodny z efektem) -> Moc bojowa
+# x (1 + pp x CP_PER_PP); +1 pp ~ +0,14% Mocy bojowej (+1% HP = +0,5% MB = ok. +3,5 pp). "off" / "def" - do trybów
+# rekomendatora „Obrażenia” / „Przeżywalność”.
+CP_PER_PP = 1 / 700
+# aktywne zestawy - pomiar Bety 1.17 (10 000 walk na efekt, 5 ziaren, losowy styl; wartości ujemne = 0);
+# archiwalne - pomiar Bety 1.16 (efekty bez zmian)
+FX_CP_PP = {
+    "lekki_krok": (2.2, "off"), "instynkt_lowcy": (3.5, "off"), "znikniecie": (5.6, "def"), "zarzacy_slad": (3.9, "off"),
+    "postawa_straznika": (1.8, "def"), "zaprawiony": (1.3, "off"), "runiczny_rezonans": (2.6, "off"),
+    "zielona_regeneracja": (9.3, "def"), "miedziany_mur": (1.1, "def"), "tytanowa_sila": (6.7, "off"),
+    "czarna_skala": (0.0, "def"), "zar_otchlani": (1.9, "def"),
+    "prad_powietrza": (0.0, "off"), "celownik_ksiezyca": (0.0, "off"), "wyladowanie": (0.0, "off"),
+    "popiol_odrodzenia": (17.5, "def"), "srebrna_pieczec": (3.4, "def"), "serce_smoka": (12.6, "off"),
+    "krysztalowa_bariera": (15.4, "def"), "rownowaga": (3.0, "off"), "nieugiety": (7.1, "def"),
+    "koscianny_kolos": (12.7, "def"), "aegis": (16.3, "def"), "mistrzowskie_nitowanie": (4.3, "def"),
+}
 
 # ------------------------------------------------------------------------------------------------
 #  SLOTY, ZBROJE, BIŻUTERIA (rozdz. 2.2, 5, 7)
@@ -168,19 +204,22 @@ WEAPON_CLASSES = {
     "miecz": ("Miecz", 1, 14.7, 1.00, False, []),
     "rapier": ("Rapier", 1, 12.8, 1.15, False, [("crit", 0.02)]),
     "katana": ("Katana", 1, 14.0, 1.05, False, [("critDmg", 0.03)]),
-    "buzdygan": ("Buzdygan", 1, 16.7, 0.88, False, [("vsHeavy", 0.02)]),
-    "topor": ("Topór", 1, 16.0, 0.92, False, [("atk", 0.02)]),
+    # Beta 1.17 (specyfikacja, rozdz. 3.1) - cechy klas (było): buzdygan vsHeavy 2%, topór atak 2%, wielki miecz /
+    # topór bojowy / kusza mocny cios 5%, młot przebicie 3%, halabarda pewność 2%, włócznia / łuk refleksyjny szybkość 2%,
+    # łuk długi krytyk 3 pp. Obrażenia i APS bez zmian.
+    "buzdygan": ("Buzdygan", 1, 16.7, 0.88, False, [("vsHeavy", 0.015)]),
+    "topor": ("Topór", 1, 16.0, 0.92, False, [("atk", 0.01)]),
     "miecz_dlugi": ("Miecz długi", 2, 18.9, 0.80, False, []),
-    "wielki_miecz": ("Wielki miecz", 2, 21.0, 0.72, False, [("dmgHeavy", 0.05)]),
-    "topor_bojowy": ("Topór bojowy", 2, 22.2, 0.68, False, [("dmgHeavy", 0.05)]),
-    "mlot": ("Młot bojowy", 2, 24.4, 0.62, False, [("armorPen", 0.03)]),
-    "halabarda": ("Halabarda", 2, 21.0, 0.72, False, [("accuracy", 0.02)]),
-    "wlocznia": ("Włócznia", 2, 15.9, 0.95, False, [("aps", 0.02)]),
+    "wielki_miecz": ("Wielki miecz", 2, 21.0, 0.72, False, [("dmgHeavy", 0.04)]),
+    "topor_bojowy": ("Topór bojowy", 2, 22.2, 0.68, False, [("dmgHeavy", 0.04)]),
+    "mlot": ("Młot bojowy", 2, 24.4, 0.62, False, [("armorPen", 0.025)]),
+    "halabarda": ("Halabarda", 2, 21.0, 0.72, False, [("accuracy", 0.015)]),
+    "wlocznia": ("Włócznia", 2, 15.9, 0.95, False, [("aps", 0.015)]),
     "kosa": ("Kosa bojowa", 2, 19.4, 0.78, False, [("crit", 0.02)]),
     "luk_krotki": ("Łuk krótki", 2, 13.1, 1.15, True, []),
-    "luk_dlugi": ("Łuk długi", 2, 19.4, 0.78, True, [("crit", 0.03)]),
-    "luk_refleks": ("Łuk refleksyjny", 2, 15.9, 0.95, True, [("aps", 0.02)]),
-    "kusza": ("Kusza", 2, 27.5, 0.55, True, [("dmgHeavy", 0.05)]),
+    "luk_dlugi": ("Łuk długi", 2, 19.4, 0.78, True, [("crit", 0.025)]),
+    "luk_refleks": ("Łuk refleksyjny", 2, 15.9, 0.95, True, [("aps", 0.015)]),
+    "kusza": ("Kusza", 2, 27.5, 0.55, True, [("dmgHeavy", 0.04)]),
     "kusza_powt": ("Kusza powtarzalna", 2, 15.9, 0.95, True, []),
     "laska": ("Laska bojowa", 2, 18.4, 0.82, False, [("resMagic", 0.02)]),
     "rozdzka": ("Różdżka", 1, 14.7, 1.00, False, [("dmgElem", 0.03)]),
@@ -416,25 +455,28 @@ DUEL_CP_WARN = 0.25
 # dungeony i rekomendator bez zmian. Wartości z opisu zestawów; jeden komplet 5/5 naraz (rozdz. 5.3).
 DUEL_SET_FX = {
     "lekki_krok": 0.08,              # po udanym uniku następny atak +8% obrażeń
-    "instynkt_lowcy": 0.10,          # pierwsze trafienie w pojedynku +10 pp szansy krytycznej
+    # Beta 1.17 (specyfikacja, rozdz. 4.3): Instynkt łowcy 10 -> 12 pp, Żarzący ślad 10 -> 12%, Postawa strażnika
+    # 10 -> 12%, Runiczny rezonans 8 -> 10%, Zielona regeneracja 3 -> 1,5%, Miedziany mur 8 -> 9%, Tytanowa siła
+    # 12 -> 8%, Czarna skała 15 -> 20%. Efekty zestawów archiwalnych bez zmian.
+    "instynkt_lowcy": 0.12,          # pierwsze trafienie w pojedynku +12 pp szansy krytycznej
     "znikniecie": 0.15,              # raz na pojedynek: pierwszy otrzymany cios - 15% szansy na całkowite uniknięcie
     "prad_powietrza": 1.0,           # krytyczny Szybki atak bez kary ×0,75 (pełne obrażenia ataku)
-    "zarzacy_slad": 0.10,            # Atak: 10% obrażeń fizycznych zamienia się w ogień
+    "zarzacy_slad": 0.12,            # Atak: 12% obrażeń fizycznych zamienia się w ogień
     "celownik_ksiezyca": 0.10,       # Mocny cios z łuku lub kuszy +10%
     "wyladowanie": (4, 0.08),        # co 4. atak + 8% obrażeń od błyskawic
     "popiol_odrodzenia": 0.08,       # raz: po spadku HP do zera odzyskuje 8% maks. HP (cios z większym zapasem zabija)
-    "postawa_straznika": 0.10,       # Obrona: dodatkowe -10% otrzymanych obrażeń
+    "postawa_straznika": 0.12,       # Obrona: dodatkowe -12% otrzymanych obrażeń
     "zaprawiony": 0.10,              # po otrzymaniu krytyka następny atak +10%
     "srebrna_pieczec": 0.08,         # obrażenia żywiołów i magii przeciwnika -8%
-    "runiczny_rezonans": 0.08,       # własne obrażenia ognia, lodu, błyskawic i trucizny +8%
+    "runiczny_rezonans": 0.10,       # własne obrażenia ognia, lodu, błyskawic i trucizny +10%
     "serce_smoka": (3, 0.12),        # Mocny cios raz na 3 rundy: + ogień 12% obrażeń
     "krysztalowa_bariera": 0.20,     # pierwszy otrzymany cios z obrażeniami magicznymi/żywiołów -20%
     "rownowaga": 0.08,               # po Obronie następny atak +8%
-    "zielona_regeneracja": (3, 0.03),  # po każdej 3. rundzie +3% maks. HP
-    "miedziany_mur": 0.08,           # Obrona: dodatkowe -8% otrzymanych obrażeń
+    "zielona_regeneracja": (3, 0.015),  # po każdej 3. rundzie +1,5% maks. HP
+    "miedziany_mur": 0.09,           # Obrona: dodatkowe -9% otrzymanych obrażeń
     "nieugiety": 0.20,               # pierwsze otrzymane trafienie -20%
-    "tytanowa_sila": 0.12,           # Mocny cios +12%
-    "czarna_skala": 0.15,            # przy Obronie krytyki przeciwnika -15%
+    "tytanowa_sila": 0.08,           # Mocny cios +8%
+    "czarna_skala": 0.20,            # przy Obronie krytyki przeciwnika -20%
     "koscianny_kolos": (0.30, 0.08),  # raz: poniżej 30% HP tarcza 8% maks. HP
     "aegis": (0.10, 0.20),           # raz: pierwsze trafienie za min. 10% maks. HP -20%
     "mistrzowskie_nitowanie": 0.10,  # blok tarczą zatrzymuje dodatkowe 10% obrażeń
