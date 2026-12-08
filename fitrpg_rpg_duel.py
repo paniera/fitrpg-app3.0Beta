@@ -145,7 +145,7 @@ def validate_hello(h):
                 raise ValueError("jakość")
             lvl = _num(lvl, 0, B.LEVEL_MAX, int)
             en = [dict(e=str(e), v=_num(x, -1e6, 1e6)) for e, x in (ench or [])]
-            if en and not I.enchant_valid(en, d["id"], q):
+            if en and not I.enchant_valid(en, d["id"], q, any_q=True):     # Beta 1.15: ulepszone / ze zwoju
                 raise ValueError("zaklęcia")
             out["eq"][slot] = [d["id"], q, lvl, [[x["e"], x["v"]] for x in en]]
         validate_loadout(out["eq"])
@@ -192,119 +192,40 @@ def _clamp(x, lo, hi):
     return max(lo, min(hi, x))
 
 
-def equip_quality(snap):
-    """Średnia jakość faktycznie założonych części wyposażenia (sloty B.SLOTS; puste sloty się nie liczą)."""
-    qs = [int(v[1]) for s, v in (snap.get("eq") or {}).items() if s in B.SLOTS]
-    return sum(qs) / len(qs) if qs else 1.0
-
-
-def norm_factor(snap):
-    """Siła normalizacji trafień (Beta 1.9): 0 do średniej Q4,0, płynnie do 1 przy Q5,0 i wyżej."""
-    return _clamp((equip_quality(snap) - B.DUEL_NORM_Q0) / (B.DUEL_NORM_Q1 - B.DUEL_NORM_Q0), 0.0, 1.0)
-
-
-def dual_factor(snap):
-    """Wkład DPS drugiej broni w pojedynku (Beta 1.9) albo None, gdy w lewej ręce nie ma broni (tarcza, katalizator,
-    pusto, broń dwuręczna). Q1-Q4: jak w statystykach (0,45), Q5: 0,375, Q6: 0,30 - wg średniej jakości obu broni."""
-    eq = snap.get("eq") or {}
-    m, o = eq.get("mainHand"), eq.get("offHand")
-    if not m or not o or I.DEFS[o[0]]["category"] != "weapon":
-        return None
-    return _qtab(B.DUEL_DUAL_DPS, (int(m[1]) + int(o[1])) / 2)     # Beta 1.14: tabela Q1-Q6 (płynnie pomiędzy)
-
-
-def shield_bonus(snap):
-    """Premia tarczy w pojedynku (Beta 1.10): (dodatkowa szansa bloku, dodatkowa skuteczność bloku) albo None, gdy
-    w lewej ręce nie ma tarczy. Szansa wg tabeli DUEL_SHIELD_BLOCK (Q1-Q6) dla średniej jakości broni i tarczy,
-    płynnie pomiędzy (np. broń Q4 + tarcza Q5 = 4,5)."""
-    eq = snap.get("eq") or {}
-    o = eq.get("offHand")
+def has_shield(snap):
+    """Tarcza w lewej ręce (Beta 1.16: tylko do opisu i efektu Mistrzowskie nitowanie - blok tarczy jest statystyką)."""
+    o = (snap.get("eq") or {}).get("offHand")
     if not o:
-        return None
+        return False
     d = I.DEFS[o[0]]
-    if d["category"] != "offhand" or d.get("cls") != "shield":
-        return None
-    m = eq.get("mainHand")
-    q = (int(m[1]) + int(o[1])) / 2 if m else float(int(o[1]))
-    return _qtab(B.DUEL_SHIELD_BLOCK, q), B.DUEL_SHIELD_BLOCK_RED
-
-
-def _qtab(tab, q):
-    """Wartość z tabeli Q1-Q6 dla jakości q (np. 4,5 = średnia broni Q4 i tarczy Q5) - liniowo pomiędzy."""
-    q = _clamp(float(q), 1.0, 6.0)
-    lo = int(q)
-    return tab[lo - 1] + (tab[min(5, lo)] - tab[lo - 1]) * (q - lo)
-
-
-def weapon_dmg_factor(snap):
-    """Mnożnik obrażeń w pojedynku (Beta 1.11): broń dwuręczna (DUEL_2H_DMG wg jakości broni) albo broń
-    z katalizatorem (DUEL_CAT_DMG wg średniej jakości broni i katalizatora); inaczej 1,0."""
-    eq = snap.get("eq") or {}
-    m, o = eq.get("mainHand"), eq.get("offHand")
-    if m and I.DEFS[m[0]]["category"] == "weapon" and I.DEFS[m[0]].get("hands") == 2:
-        return _qtab(B.DUEL_2H_DMG, int(m[1]))
-    if m and o and I.DEFS[o[0]]["category"] == "offhand" and I.DEFS[o[0]].get("cls") == "catalyst":
-        return _qtab(B.DUEL_CAT_DMG, (int(m[1]) + int(o[1])) / 2)
-    return 1.0
-
-
-def norm_hit(dmg, max_hp, qf):
-    """Obrażenia pojedynczego trafienia po normalizacji (Beta 1.9). Zawsze liczba >= 0. Część do DUEL_NORM_FREE maks.
-    HP celu bez zmian, nadwyżka x DUEL_NORM_SLOPE, najwyżej DUEL_NORM_MAX; qf (0-1) płynnie od braku do pełnej korekty."""
-    try:
-        dmg = float(dmg)
-    except (TypeError, ValueError):
-        return 0.0
-    if not dmg > 0 or dmg != dmg or dmg == float("inf"):
-        return 0.0
-    if qf <= 0 or not max_hp > 0:
-        return dmg
-    ratio = dmg / max_hp
-    if ratio <= B.DUEL_NORM_FREE:
-        return dmg
-    n = min(B.DUEL_NORM_MAX, B.DUEL_NORM_FREE + (ratio - B.DUEL_NORM_FREE) * B.DUEL_NORM_SLOPE)
-    return (ratio + min(1.0, qf) * (n - ratio)) * max_hp
+    return d["category"] == "offhand" and d.get("cls") == "shield"
 
 
 def _fighter(snap):
+    """Statystyki walki = statystyki postaci z panelu (Beta 1.16: bez mnożników i limitów tylko dla pojedynku); w walce
+    dochodzą tylko efekty kompletu 5/5 i cechy specjalne (Beta 1.14)."""
     cs = _stats(snap)
     f, raw = cs["final"], cs["raw"]
     phys, elem_total = f["dpsPhys"], max(0.0, f["dps"] - f["dpsPhys"])
-    dual = dual_factor(snap)
-    if dual is not None and dual < B.OFFHAND_WEAPON_DPS and phys > 0:   # Beta 1.9: mniejszy wkład drugiej broni Q5-Q6
-        o = snap["eq"]["offHand"]
-        od = I.item_stats(o[0], int(o[1]), int(o[2]), [{"e": e, "v": x} for e, x in o[3]])["flat"]
-        aps_b = _clamp(raw.get("apsTotal", 0.0), -0.5, B.CAPS["apsBonus"])
-        off = od["dmg"] * od["aps"] * (1 + aps_b) * (1 + f["atk"])          # jak w RI.char_stats (bez współczynnika)
-        duel_phys = max(0.0, phys - (B.OFFHAND_WEAPON_DPS - dual) * off)
-        elem_total *= duel_phys / phys                    # żywioły to procent obrażeń fizycznych - maleją razem z nimi
-        phys = duel_phys
-    wf = weapon_dmg_factor(snap)                         # Beta 1.11: broń dwuręczna / katalizator (tylko pojedynek)
-    phys, elem_total = phys * wf, elem_total * wf
     sh = {"resFire": raw.get("dmgFire", 0.0), "resIce": raw.get("dmgIce", 0.0), "resPoison": raw.get("dmgPoison", 0.0),
           "resLight": raw.get("dmgLight", 0.0), "resMagic": raw.get("dmgMagic", 0.0)}
     for k in B.ELEM_RES:
         sh[k] += raw.get("dmgElem", 0.0) / 4
     tot = sum(max(0.0, v) for v in sh.values())
     elem = {k: elem_total * max(0.0, v) / tot for k, v in sh.items()} if tot > 0 and elem_total > 0 else {}
-    block, block_red, shb = f["block"], f["blockRed"], shield_bonus(snap)
-    if shb is not None:                                  # Beta 1.10: tarcza w pojedynku (tylko tu, statystyki bez zmian)
-        block = max(block, min(B.DUEL_BLOCK_MAX, block + shb[0]))
-        block_red = max(block_red, min(B.DUEL_BLOCK_RED_MAX, block_red + shb[1]))
+    block, block_red, shield = f["block"], f["blockRed"], has_shield(snap)
     # Beta 1.14: efekt kompletu 5/5 i cechy specjalne (tylko pojedynek)
     fx = next((e["id"] for e in cs.get("effects", []) if e.get("id") in B.DUEL_SET_FX), None)
     sp = {k: _clamp(raw.get(k, 0.0), 0.0, mx) for k, mx in B.DUEL_SPECIAL_MAX.items()}
     if fx == "runiczny_rezonans":
         elem = {k: v * (1 + B.DUEL_SET_FX[fx]) for k, v in elem.items()}
         elem_total = sum(elem.values())
-    if fx == "mistrzowskie_nitowanie" and shb is not None and block > 0:
+    if fx == "mistrzowskie_nitowanie" and shield and block > 0:
         block_red = min(B.DUEL_BLOCK_RED_MAX + B.DUEL_SET_FX[fx], block_red + B.DUEL_SET_FX[fx])
     return dict(hp=f["hp"], phys=phys, elem=elem, crit=f["crit"], critDmg=f["critDmg"], dodge=f["dodge"], block=block,
                 blockRed=block_red, armor=f["armor"], res={k: f[k] for k in B.RES_KEYS}, lifesteal=f["lifesteal"],
                 cp=f["cp"], dps=f["dps"], pet=snap["pet"][0] if snap.get("pet") else None,
-                duel_dps=phys + elem_total, dual=dual, qavg=equip_quality(snap), qf=norm_factor(snap),
-                shield=shb is not None, block0=f["block"], blockRed0=f["blockRed"], wf=wf,
-                fx=fx, sp=sp, ranged=bool(f.get("ranged")),
+                duel_dps=phys + elem_total, wm=f["wm"], shield=shield, fx=fx, sp=sp, ranged=bool(f.get("ranged")),
                 heavyArmor=(cs.get("arch") or {}).get("heavy", 0) >= B.ARCHETYPE_MIN_PIECES)
 
 
@@ -370,8 +291,7 @@ def _strike(rng, X, Y, mult, crit_bonus, dodge_bonus, ign, fire, block_mult=1.0,
     if crit and o.get("quick_full"):                     # Prąd powietrza: krytyczny Szybki atak bez kary ×0,75
         mult /= B.DUEL_MULT["quick"]
     k = mult * (lo + (hi - lo) * r_var) * (X["critDmg"] if crit else 1.0)
-    a = Y["armor"] * (1 - ign)
-    armor_red = min(B.ARMOR_RED_MAX, B.ARMOR_RED_MAX * a / (a + B.ARMOR_RED_K)) if a > 0 else 0.0
+    armor_red = I.armor_red(Y["armor"] * (1 - ign), X.get("wm", 1.0))     # Beta 1.16: wobec broni napastnika
     cap = B.CAPS["totalRed"]
     phys = X["phys"] * (1 + (sp.get("armorPen", 0.0) if Y["armor"] > 0 else 0.0))
     conv = _clamp(o.get("conv", 0.0), 0.0, 1.0)
@@ -388,8 +308,8 @@ def _strike(rng, X, Y, mult, crit_bonus, dodge_bonus, ign, fire, block_mult=1.0,
     block = Y["block"] > 0 and r_block < Y["block"]
     if block:
         dmg *= min(1.0, (1 - Y["blockRed"] * block_mult) * (1 + sp.get("dmgShield", 0.0)))
-    # Beta 1.9: każde trafienie (atak, mocny, szybki, zdolność peta z ogniem, kontra, parowanie) przechodzi tędy raz
-    return dict(dmg=norm_hit(dmg, Y["hp"], X.get("qf", 0.0)), dodge=False, crit=crit, block=block, magic=magic)
+    # Beta 1.16: bez normalizacji trafień (Beta 1.9-1.15: limit 40% HP celu przy Q5-Q6) - pełne obrażenia
+    return dict(dmg=max(0.0, dmg), dodge=False, crit=crit, block=block, magic=magic)
 
 
 def _reduction(act_i, act_j, plan_j, fx_j=None):

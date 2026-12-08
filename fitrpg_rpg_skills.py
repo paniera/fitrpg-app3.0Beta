@@ -7,7 +7,8 @@ FitRPG v3.0 - DRZEWKO UMIEJĘTNOŚCI (Beta 1.5, specyfikacja v3.0 rozdz. 18, 24.
 wpisu, który był jedynym dowodem, sprawia, że węzeł przestaje działać i punkt wraca (rozdz. 31.5). Nic tu nie zmienia
 XP, rekordów, zadań ani silnika treningowego - drzewko tylko czyta historię.
 
-Punkty: 1 startowy + 1 za każde 2 nowe poziomy postaci od aktywacji RPG (maks. 30). Węzeł kosztuje 1 punkt i wymaga
+Punkty: 1 startowy + 1 za każde 2 poziomy postaci (od poziomu 1, z całego XP - Beta 1.15, wcześniej tylko poziomy zdobyte
+od aktywacji RPG; maks. 30). Warunki węzłów też liczone z całej historii (Beta 1.15). Węzeł kosztuje 1 punkt i wymaga
 spełnionego warunku oraz aktywnych węzłów poprzednich. Aktywacja i reset to zdarzenia dziennika RPG („tree”); reset
 zwraca wszystkie punkty (pierwszy bezpłatny, kolejne 500 x liczba wcześniejszych resetów monet). Premie aktywnych
 węzłów sumują się, są obcinane limitami drzewka (rozdz. 18.10), a potem globalnymi capami postaci.
@@ -108,28 +109,28 @@ NODES = [
     N("PR10", "Mistrz kontroli", "spełnione warunki PR04, PR08 i PR09", [("dodge", .02)],
       [A(("node:PR04", 1, "PR04"), ("node:PR08", 1, "PR08"), ("node:PR09", 1, "PR09"))], ["PR04", "PR08", "PR09"]),
     # V. WYTRWAŁOŚĆ I DYSCYPLINA (cel tygodniowy = min. 3 dni treningowe w tygodniu kalendarzowym)
-    N("DI01", "Pierwszy tydzień", "2 dni treningowe w jednym tygodniu kalendarzowym od aktywacji RPG", [("hpPct", .01)], [A(("week2_new", 2, "dni w tygodniu"))]),
+    N("DI01", "Pierwszy tydzień", "2 dni treningowe w jednym tygodniu kalendarzowym", [("hpPct", .01)], [A(("week2", 2, "dni w tygodniu"))]),
     N("DI02", "Regularny rytm", "cel tygodniowy (3 dni treningowe) 2 tygodnie z rzędu", [("armorPct", .01)], [A(("goal_run", 2, "tygodnie z rzędu"))], ["DI01"], badge="weeks"),
     N("DI03", "Konsekwencja", "cel tygodniowy 4 tygodnie z rzędu", [("hpPct", .01)], [A(("goal_run", 4, "tygodnie z rzędu"))], ["DI02"], badge="weeks"),
-    N("DI04", "Powrót", "nowy trening po co najmniej 7 dniach bez treningu (od aktywacji RPG)", [("resPhys", .01)], [A(("comeback", 1, "powrót"))], ["DI01"]),
-    N("DI05", "Systematyczność", "20 dni treningowych od aktywacji RPG", [("armorPct", .01)], [A(("tdays_new", 20, "dni"))]),
+    N("DI04", "Powrót", "trening po co najmniej 7 dniach bez treningu", [("resPhys", .01)], [A(("comeback", 1, "powrót"))], ["DI01"]),
+    N("DI05", "Systematyczność", "20 dni treningowych", [("armorPct", .01)], [A(("tdays", 20, "dni"))]),
     N("DI06", "Miesiąc pracy", "cel tygodniowy w 4 z 5 kolejnych tygodni", [("hpPct", .02)], [A(("goal5", 4, "tygodnie z 5"))], ["DI05"]),
     N("DI07", "Równowaga", "4 rodzaje aktywności (góra, dół, core / całe ciało, cardio) w ciągu 14 dni", [("resElem", .01)], [A(("reg14", 4, "rodzaje"))]),
-    N("DI08", "Długofalowa konsekwencja", "50 dni treningowych od aktywacji RPG", [("hpPct", .02)], [A(("tdays_new", 50, "dni"))], ["DI06"], badge="days"),
+    N("DI08", "Długofalowa konsekwencja", "50 dni treningowych", [("hpPct", .02)], [A(("tdays", 50, "dni"))], ["DI06"], badge="days"),
     N("DI09", "Weteran regularności", "cel tygodniowy w 10 z 12 kolejnych tygodni", [("armorPct", .02)], [A(("goal12", 10, "tygodni z 12"))], ["DI07"], badge="weeks"),
-    N("DI10", "Niezłomna wola", "100 dni treningowych od aktywacji RPG i spełniony warunek DI09", [("hpPct", .02), ("resPhys", .01)],
-      [A(("tdays_new", 100, "dni"), ("node:DI09", 1, "DI09"))], ["DI09"], badge="days"),
+    N("DI10", "Niezłomna wola", "100 dni treningowych i spełniony warunek DI09", [("hpPct", .02), ("resPhys", .01)],
+      [A(("tdays", 100, "dni"), ("node:DI09", 1, "DI09"))], ["DI09"], badge="days"),
     # VI. WSZECHSTRONNOŚĆ (kategorie = rodzaje ćwiczeń: siłowe, kalistenika, izometria, wytrzymałość...)
     N("VE01", "Różnorodność", "ćwiczenia z 3 różnych kategorii", [("resMagic", .01)], [A(("kinds_all", 3, "kategorie"))], badge="explorer"),
     N("VE02", "Góra i dół", "trening góry i nóg w ciągu 7 dni", [("hpPct", .01)], [A(("ve02", 1, "tydzień"))], ["VE01"]),
     N("VE03", "Siła i cardio", "ćwiczenie siłowe i cardio w ciągu 7 dni", [("aps", .01)], [A(("ve03", 1, "tydzień"))], ["VE01"]),
     N("VE04", "Całe ciało", "5 partii mięśni w jednym tygodniu kalendarzowym", [("armorPct", .01)], [A(("grp_week", 5, "partii"))], ["VE02", "VE03"]),
-    N("VE05", "Wszechstronny", "5 kategorii ćwiczeń od aktywacji RPG", [("crit", .01)], [A(("kinds_new", 5, "kategorii"))], ["VE01"]),
+    N("VE05", "Wszechstronny", "5 kategorii ćwiczeń", [("crit", .01)], [A(("kinds_all", 5, "kategorii"))], ["VE01"]),
     N("VE06", "Łącznik", "ćwiczenia siłowe, izometryczne i cardio w ciągu 14 dni", [("hpPct", .01)], [A(("ve06", 1, "okres"))], ["VE05"]),
-    N("VE07", "Osiągnięcia", "5 poziomów odznak zdobytych od aktywacji RPG", [("resMagic", .01)], [A(("badges_new", 5, "odznak"))], ["VE04"]),
+    N("VE07", "Osiągnięcia", "5 zdobytych poziomów odznak", [("resMagic", .01)], [A(("badges", 5, "odznak"))], ["VE04"]),
     N("VE08", "Odkrywca", "ukończone dungeony 3 różnych poziomów", [("atk", .01)], [A(("dg_tiers", 3, "poziomy"))], ["VE04"], badge="dg_var"),
-    N("VE09", "Mistrz wielu dróg", "8 kategorii ćwiczeń i 8 partii mięśni w treningach od aktywacji RPG", [("resElem", .02)],
-      [A(("kinds_new", 8, "kategorii"), ("groups_new", 8, "partii"))], ["VE07", "VE08"]),
+    N("VE09", "Mistrz wielu dróg", "8 kategorii ćwiczeń i 8 partii mięśni w treningach", [("resElem", .02)],
+      [A(("kinds_all", 8, "kategorii"), ("groups_all", 8, "partii"))], ["VE07", "VE08"]),
     N("VE10", "Bohater wszechstronny", "spełnione warunki VE05, VE06, VE08 i DI07", [("atk", .02), ("hpPct", .02)],
       [A(("node:VE05", 1, "VE05"), ("node:VE06", 1, "VE06"), ("node:VE08", 1, "VE08"), ("node:DI07", 1, "DI07"))], ["VE09"]),
 ]
@@ -183,18 +184,15 @@ def metrics(data, act, today=None):
             m[k] = v
 
     d_iso, d_grp, d_reg, d_typ = {}, {}, {}, {}
-    k_all, k_new, g_new = set(), set(), set()
+    k_all, g_all = set(), set()
     for h in hist:
         ex = C.EX_BY_ID.get(h.get("ex"))
         sets = h.get("sets") or []
-        if ex is None or not sets:
+        if ex is None or not sets or h.get("dg_void"):    # Beta 1.15: etap przejścia „niemożliwego” nie jest dowodem
             continue
-        d, new = h.get("date", ""), (h.get("ts") or "") >= act
-        kinds = set(ex.tags.get("gatunek", []))
-        k_all |= kinds
-        if new:
-            k_new |= kinds
-            g_new.add(ex.primary)
+        d = h.get("date", "")
+        k_all |= set(ex.tags.get("gatunek", []))
+        g_all.add(ex.primary)
         reps = max((int(s.get("reps", 0) or 0) for s in sets), default=0)
         hold = max((float(s.get("t", 0) or 0) for s in sets), default=0.0) if ex.mode == "H" else 0.0
         dist = sum(float(s.get("d", 0) or 0) for s in sets)
@@ -227,19 +225,16 @@ def metrics(data, act, today=None):
     for d, gs in d_grp.items():
         wk.setdefault(_monday(date.fromisoformat(d)), set()).update(gs)
     m["grp_week"] = max((len(v) for v in wk.values()), default=0)
-    m["kinds_all"], m["kinds_new"], m["groups_new"] = len(k_all), len(k_new), len(g_new)
-    # regularność: dni treningowe (min. 150 XP z ćwiczeń - jak w kalendarzu i premii za regularność)
+    m["kinds_all"], m["groups_all"] = len(k_all), len(g_all)
+    # regularność: dni treningowe (min. 150 XP z ćwiczeń - jak w kalendarzu i premii za regularność). Beta 1.15: z całej
+    # historii (wcześniej część warunków liczyła tylko dni od aktywacji RPG)
     tdays = [x for x in C.training_days(hist) if x.isoformat() <= today]
-    new_days = [x for x in tdays if x.isoformat() >= aday]
-    m["tdays_new"] = len(new_days)
-    per_week_new = {}
-    for x in new_days:
-        per_week_new[_monday(x)] = per_week_new.get(_monday(x), 0) + 1
-    m["week2_new"] = max(per_week_new.values(), default=0)
-    m["comeback"] = int(any(i > 0 and x.isoformat() >= aday and (x - tdays[i - 1]).days >= 8 for i, x in enumerate(tdays)))
+    m["tdays"] = len(tdays)
+    m["comeback"] = int(any(i > 0 and (x - tdays[i - 1]).days >= 8 for i, x in enumerate(tdays)))
     per_week = {}
     for x in tdays:
         per_week[_monday(x)] = per_week.get(_monday(x), 0) + 1
+    m["week2"] = max(per_week.values(), default=0)
     goal = {w for w, n in per_week.items() if n >= B.TREE_WEEK_GOAL}
     run = best = 0
     if per_week:
@@ -254,8 +249,8 @@ def metrics(data, act, today=None):
         m["goal5"] = max(sum(weeks[i:i + 5]) for i in range(len(weeks)))
         m["goal12"] = max(sum(weeks[i:i + 12]) for i in range(len(weeks)))
     m["goal_run"] = best
-    m["badges_new"] = sum(1 for rec in (data.get("badges") or {}).values() for dt in (rec or {}).values()
-                          if isinstance(dt, str) and dt[:10] >= aday)
+    m["badges"] = sum(1 for rec in (data.get("badges") or {}).values() for dt in (rec or {}).values()
+                      if isinstance(dt, str) and dt[:10] <= today)
     m["dg_tiers"] = len({C.DUNGEON_BY_ID[h["dungeon"]]["tier"] for h in hist
                          if C.Engine.is_dungeon_bonus(h) and h.get("dungeon") in C.DUNGEON_BY_ID})
     return m
@@ -273,20 +268,14 @@ def _num(x):
 
 
 def points(data, rpg):
-    """Punkty: 1 startowy + 1 za każde 2 poziomy postaci zdobyte od aktywacji RPG (maks. 30) - bez punktów za stare
-    poziomy. Liczone z obecnego XP, więc ten sam poziom nigdy nie daje punktu dwa razy.
-    Beta 1.13 (specyfikacja naprawcza, D): XP od aktywacji = XP serii + premie (rekordy, progres, zadania, ukończenia
-    dungeonów) wpisów od aktywacji - tak jak całkowite XP postaci. Granica czasu wspólna z nagrodami RPG (R.after:
-    wpis w tej samej sekundzie co aktywacja liczy się jako nowy; brak / błędny czas = wpis sprzed aktywacji).
-    Cofnięcie wpisu zmniejsza XP od aktywacji dokładnie o jego XP, więc punkty zawsze wynikają z aktualnego XP."""
-    act = rpg.get("activatedAt") or ""
-    total = _num(data.get("total_xp"))
-    new_xp = sum(_num(h.get("xp")) + _num(h.get("bonus")) for h in data.get("history", []) if R.after(h.get("ts"), act))
-    new_xp = min(max(0.0, new_xp), total)
-    lvl_act, lvl_now = C.level_info(max(0.0, total - new_xp))[0], C.level_info(total)[0]
-    earned = max(0, lvl_now - lvl_act) // B.TREE_LEVELS_PER_POINT
-    return dict(total=min(B.TREE_POINTS_MAX, B.TREE_POINTS_START + earned), lvl_act=lvl_act, lvl_now=lvl_now,
-                next_lvl=lvl_act + (earned + 1) * B.TREE_LEVELS_PER_POINT)
+    """Punkty: 1 startowy + 1 za każde 2 poziomy postaci ponad poziom 1 (maks. 30). Beta 1.15 (decyzja użytkownika):
+    z aktualnego, całego XP postaci - jedyna część RPG, która uwzględnia dawne treningi (wcześniej tylko poziomy
+    zdobyte od aktywacji RPG). Liczone z obecnego XP, więc cofnięcie wpisu od razu zmniejsza liczbę punktów, a ten
+    sam poziom nigdy nie daje punktu dwa razy."""
+    lvl_now = C.level_info(max(0.0, _num(data.get("total_xp"))))[0]
+    earned = max(0, lvl_now - 1) // B.TREE_LEVELS_PER_POINT
+    return dict(total=min(B.TREE_POINTS_MAX, B.TREE_POINTS_START + earned), lvl_act=1, lvl_now=lvl_now,
+                next_lvl=1 + (earned + 1) * B.TREE_LEVELS_PER_POINT)
 
 
 def _req_state(alt, m, met):

@@ -212,7 +212,7 @@ def _rebuild(rpg):
     sprzedaż i ulepszenie mają pierwszeństwo przed cofnięciem z drugiego urządzenia (rozdz. 16.9, 22.10).
     Ulepszenia u kowala są stosowane tylko, gdy przedmiot jest wtedy w stanie „sprzed” ulepszenia i wszystkie
     składniki są dostępne - inaczej trafiają do konfliktów (składniki nie są zużyte)."""
-    items, lots, rewards, reversed_, discovered = {}, {}, {}, set(), set()
+    items, lots, rewards, reversed_, discovered = {}, _Lots(), {}, set(), set()
     debt, sales, buys, upgrades, enchants, rev_conf, chests, devs = 0, [], [], [], [], [], [], []
     pets, pet_evs, pets_found, egg_c, daypx = {}, [], set(), {}, {}         # v3.0 Beta 1.4
     tree, tree_evs, duels, dday = {"on": [], "resets": 0}, [], [], {}        # v3.0 Beta 1.5
@@ -482,7 +482,7 @@ def _egg_add(e, src, o, egg_c):
 
 
 def _pet_lots(lots, pid):
-    return sorted((l for l in lots.values() if l["kind"] == "petxp" and l["pet"] == pid and l["rem"] > 0),
+    return sorted((l for l in _lots_of(lots, "petxp", pet=pid) if l["kind"] == "petxp" and l["pet"] == pid and l["rem"] > 0),
                   key=lambda l: (l["ord"], l["id"]))
 
 
@@ -663,6 +663,80 @@ def _apply_chest(e, o, items, lots, discovered):
     return False, "nieznana czynność skrzyni"
 
 
+class _Lots(dict):
+    """Beta 1.15 (wydajność): partie (monety, kryształy, stosy, XP peta) z indeksem kandydatów - wg rodzaju,
+    (rodzaj, definicja, jakość), kanonicznej definicji (aliasy) i peta. Wcześniej każde sprawdzenie i zużycie
+    przeglądało wszystkie partie, więc przeliczenie dziennika rosło kwadratowo z liczbą nagród (u aktywnego gracza
+    po roku - sekundy na telefonie). Pozostałość partii (rem) tylko maleje, więc wyczerpane partie są usuwane
+    z indeksu przy przeglądaniu. Wynik zapytań identyczny jak przy pełnym przeglądzie (te same warunki _match)."""
+
+    def _idx(self):
+        by = self.__dict__.get("_by")
+        if by is None:
+            by = self.__dict__["_by"] = {}
+        return by
+
+    @staticmethod
+    def _keys(l):
+        k = l.get("kind")
+        ks = [(k,)]
+        if k == "stack":
+            ks += [(k, l.get("def_"), l.get("q")), ("canon", I.canon(l.get("def_")), l.get("q"))]
+        elif k == "petxp":
+            ks.append((k, l.get("pet")))
+        return ks
+
+    def __setitem__(self, key, l):
+        if dict.__contains__(self, key):
+            self._drop(key)
+        dict.__setitem__(self, key, l)
+        if isinstance(l, dict):
+            by = self._idx()
+            for kk in self._keys(l):
+                by.setdefault(kk, {})[key] = l
+
+    def _drop(self, key):
+        l = dict.get(self, key)
+        if isinstance(l, dict):
+            by = self._idx()
+            for kk in self._keys(l):
+                by.get(kk, {}).pop(key, None)
+
+    def pop(self, key, *default):
+        self._drop(key)
+        return dict.pop(self, key, *default)
+
+    def __delitem__(self, key):
+        self._drop(key)
+        dict.__delitem__(self, key)
+
+    def cands(self, kind, def_=None, q=None, alias=False, pet=None):
+        """Żywe partie (rem > 0), które mogą pasować - do dokładnego filtra _match."""
+        by = self._idx()
+        if kind == "petxp" and pet is not None:
+            maps = [by.get((kind, pet), {})]
+        elif kind == "stack" and def_ is not None:
+            maps = [by.get((kind, def_, q), {})] + ([by.get(("canon", def_, q), {})] if alias else [])
+        else:
+            maps = [by.get((kind,), {})]
+        out, seen = [], set()
+        for m in maps:
+            dead = []
+            for key, l in m.items():
+                if l["rem"] <= 0:
+                    dead.append(key)
+                elif key not in seen:
+                    seen.add(key)
+                    out.append(l)
+            for key in dead:                             # rem nigdy nie rośnie - wyczerpana partia już nie wróci
+                m.pop(key, None)
+        return out
+
+
+def _lots_of(lots, kind, def_=None, q=None, alias=False, pet=None):
+    return lots.cands(kind, def_, q, alias, pet) if isinstance(lots, _Lots) else lots.values()
+
+
 def _match(l, def_, q, alias):
     """Czy partia pasuje: ta sama definicja i jakość; z alias=True (Beta 1.6) także archiwalny odpowiednik
     aktywnego surowca def_ (partia zachowuje własny identyfikator, pochodzenie i listę zużyć)."""
@@ -672,7 +746,8 @@ def _match(l, def_, q, alias):
 
 
 def _avail(lots, kind, def_=None, q=None, alias=False):
-    return sum(l["rem"] for l in lots.values() if l["kind"] == kind and l["rem"] > 0 and _match(l, def_, q, alias))
+    return sum(l["rem"] for l in _lots_of(lots, kind, def_, q, alias)
+               if l["kind"] == kind and l["rem"] > 0 and _match(l, def_, q, alias))
 
 
 def _apply_upgrade(e, o, items, lots, debt, discovered):
@@ -871,7 +946,8 @@ def _consume(lots, kind, n, by, def_=None, q=None, alias=False):
     """Zużycie FIFO z partii (monety albo stos danego surowca / skarbu; z alias=True - także archiwalnych odpowiedników,
     najstarsze najpierw). Zwraca niedobór (0 = wystarczyło)."""
     need = int(n)
-    for l in sorted((l for l in lots.values() if l["kind"] == kind and l["rem"] > 0 and _match(l, def_, q, alias)),
+    for l in sorted((l for l in _lots_of(lots, kind, def_, q, alias)
+                     if l["kind"] == kind and l["rem"] > 0 and _match(l, def_, q, alias)),
                     key=lambda l: (l["ord"], l["id"])):
         take = min(need, l["rem"])
         l["rem"] -= take

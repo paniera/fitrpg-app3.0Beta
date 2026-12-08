@@ -10,7 +10,13 @@ punkty procentowe ("pp", np. szansa krytyczna), mnożnik procentowy ("pct", np. 
 czy mnożnik krytyka ("mult"). Warstwa RPG NIE wpływa na XP, poziomy, rekordy, progres ani odznaki.
 """
 
-BALANCE_VERSION = "3.0-beta-1.14"   # zapisywana w każdej nowej nagrodzie (pole "bal"); sprawdzana przed pojedynkiem
+BALANCE_VERSION = "3.0-beta-1.16"   # zapisywana w każdej nowej nagrodzie (pole "bal"); sprawdzana przed pojedynkiem
+# v3.0 Beta 1.16 (prośba użytkownika): bez osłabiania broni w pojedynku - zamiast tego zbroja rośnie razem z bronią.
+# Usunięte: normalizacja trafień (limit 40% HP), mniejszy wkład drugiej broni przy Q5-Q6 i wszystkie tabele Q1-Q6
+# tylko dla pojedynku. Zbroja (pancerz i HP) rośnie razem z bronią (ARMOR_GROWTH), redukcja pancerza zależy od jakości
+# broni przeciwnika, a tarcza, broń dwuręczna i katalizator mają statystyki przedmiotu (te same w panelu i w walce).
+# Klasy broni wyrównane w górę (WEAPON_CLASSES), archetypy zbroi skalibrowane (ARCHETYPES). Telefony z 1.15 nie zaczną
+# walki z 1.16. Łup, ceny, koszty, XP i cała reszta gry bez zmian.
 # v3.0 Beta 1.13 (specyfikacja naprawcza): dzienne limity surowców i nagród za dungeony, schematy kowala, walidacja
 # zestawu i drzewka w pojedynku (protokół 3) - telefony z 1.12 nie zaczną walki z 1.13.
 # v3.0 Beta 1.9: zmiana tylko wzorów pojedynku (16 rund, ograniczenie burstu Q5-Q6) - telefony z 1.6-1.8 nie zaczną
@@ -80,22 +86,45 @@ STAT_META = {
     "fastDmg": ("Obrażenia szybkiego ataku", "pct", "specjalne"),
     "firstAtk": ("Atak w pierwszej rundzie", "pct", "specjalne"),
     "shieldBlock": ("Blok z założoną tarczą", "pp", "specjalne"),
+    "power": ("Wzmocnienie obrażeń (katalizator)", "pct", "atak"),       # Beta 1.16
 }
 RES_KEYS = ["resPhys", "resFire", "resIce", "resPoison", "resLight", "resMagic"]
 ELEM_RES = ["resFire", "resIce", "resPoison", "resLight"]               # „wszystkie żywioły”
 # skróty w katalogu rozwijane na kilka statystyk
 STAT_GROUPS = {"resElem": ELEM_RES, "resAll": RES_KEYS, "resMagicAll": ELEM_RES + ["resMagic"]}
 
-BASE_CHAR = dict(hp=100.0, armor=0.0, crit=0.05, critDmg=1.50, dodge=0.0, block=0.0, blockRed=0.0)
+# Beta 1.16: HP postaci bez wyposażenia 100 -> 20 (HP daje głównie zbroja i rośnie z jej jakością - ARMOR_SLOT_BASE)
+BASE_CHAR = dict(hp=10.0, armor=0.0, crit=0.05, critDmg=1.50, dodge=0.0, block=0.0, blockRed=0.0)
 NO_SHIELD_BLOCK_RED = 0.25          # skuteczność bloku bez tarczy (np. blok z pierścienia albo peta)
 FISTS = dict(name="Pięści", dmg=4.0, aps=1.0)       # bez broni (statystyki bojowe nigdy nie wpływają na trening)
 
-CAPS = dict(crit=0.40, critDmg=2.50, apsBonus=0.50, dodge=0.30, block=0.45, blockRed=0.70, res=0.60,
+# Beta 1.16: blok maks. 75% (było 45% w statystykach i 75% tylko w pojedynku) - jedna wartość w panelu i w walce
+CAPS = dict(crit=0.40, critDmg=2.50, apsBonus=0.50, dodge=0.30, block=0.75, blockRed=0.70, res=0.60,
             totalRed=0.80, atk=1.00, lifesteal=0.10, cdr=0.25)
-ARMOR_RED_MAX, ARMOR_RED_K = 0.70, 180.0            # redukcja pancerza = min(0.7, 0.7 x P / (P + 180))
-OFFHAND_WEAPON_DPS = 0.45                           # druga broń jednoręczna: 45% jej DPS
+# Beta 1.16: redukcja pancerza zależy od broni przeciwnika: 0,70 x P / (P + K x W), W = mnożnik jakości i poziomu jego
+# broni w prawej ręce (Q1/L0 = 1; pięści = 1). Pancerz i broń rosną razem, więc przy tej samej jakości redukcja jest
+# taka sama na Q1 i na Q6, a lepsza broń przebija słabszą zbroję (i odwrotnie). W panelu: wobec broni tej samej
+# jakości i poziomu co zbroja (do Bety 1.15: 0,70 x P / (P + 180) - pancerz Q5-Q6 nasycał się, HP stało w miejscu).
+ARMOR_RED_MAX, ARMOR_RED_K = 0.70, 100.0
+# Beta 1.16: mnożnik ZBROI (pancerz i HP części zbroi, pancerz tarcz i biżuterii): MA = M x (1 + ARMOR_GROWTH x (M - 1)),
+# M = mnożnik jakości i poziomu jak dla broni. Zbroja rośnie jak broń i trochę szybciej, bo z jakością rosną też premie
+# procentowe (krytyk, atak). Kalibracja: walka równych graczy trwa tyle samo rund na Q1 i na Q6 poziom 10.
+ARMOR_GROWTH = 0.016
+OFFHAND_WEAPON_DPS = 0.45                           # druga broń jednoręczna: 45% jej DPS (Beta 1.16: także w pojedynku)
 DUAL_WIELD_APS = 0.05                               # +5% szybkości ataku za dwie bronie
-CP_W = dict(dps=0.35, hp=0.025, armor=0.25, crit=100.0, dodge=60.0, block=60.0, res=50.0)   # combatPower (rozdz. 4.5)
+# Beta 1.16: stałe statystyki konfiguracji (w panelu i w walce, każda jakość) zamiast tabel tylko dla pojedynku:
+#   S = 1 + 0,25 x (M - 1) jak dla cech przedmiotów (Q1 poziom 0: S = 1; Q6 poziom 10: S = 5,9). Druga broń
+#   i katalizator wnoszą własne cechy procentowe rosnące z jakością - broń dwuręczna i tarcza dostają za to wzrost wg S.
+TWO_HAND_DMG, TWO_HAND_STEP = 1.49, 0.017           # broń dwuręczna: obrażenia klasy x (1,49 + 0,017 x (S - 1))
+CATALYST_POWER = 0.50               # katalizator: +50% obrażeń postaci (było: x1,27-1,51 tylko w pojedynku)
+# tarcza: szansa bloku 62% i skuteczność 59% - takie same dla każdego modelu (modele różnią się pancerzem i cechami;
+# do Bety 1.15 blok modelu 4-12% i skuteczność 35-50%, po wyrównaniu w pojedynku: drewniana 35/51, smocza 49/38),
+# szansa bloku + 2,5 pp x (S - 1) (Q6 poziom 10: 74%)
+SHIELD_BLOCK, SHIELD_RED = 0.62, 0.59
+SHIELD_BLOCK_STEP, SHIELD_RED_STEP = 0.025, 0.0
+# Beta 1.16: Moc bojowa = CP_SCALE x pierwiastek(obrażenia x przeżywalność) - oba człony jak w rekomendatorze:
+# obrażenia = DPS x oczekiwany mnożnik krytyka, przeżywalność = HP / (1 - redukcja fiz.) / (1 - unik) / (1 - blok x skut.)
+CP_SCALE = 1.0
 
 # ------------------------------------------------------------------------------------------------
 #  SLOTY, ZBROJE, BIŻUTERIA (rozdz. 2.2, 5, 7)
@@ -105,14 +134,17 @@ SLOT_NAMES = {"helm": "Hełm", "chest": "Napierśnik", "gloves": "Rękawice", "l
               "mainHand": "Prawa ręka", "offHand": "Lewa ręka", "neck": "Naszyjnik", "ring1": "Pierścień 1",
               "ring2": "Pierścień 2"}
 ARMOR_SLOTS = ["helm", "chest", "gloves", "legs", "boots"]
-ARMOR_SLOT_BASE = {"helm": (7.0, 1.0), "chest": (17.0, 4.0), "gloves": (5.0, 1.0), "legs": (11.0, 2.0),
-                   "boots": (7.0, 2.0)}                                     # (pancerz, HP) Q1/L0 przed archetypem
+# (pancerz, HP) Q1/L0 przed archetypem; Beta 1.16: HP 7/26/7/13/13 (było 1/4/1/2/2) - HP daje zbroja, nie postać
+ARMOR_SLOT_BASE = {"helm": (7.0, 7.0), "chest": (17.0, 26.0), "gloves": (5.0, 7.0), "legs": (11.0, 13.0),
+                   "boots": (7.0, 13.0)}
 ARMOR_SLOT_TRAIT = {"helm": [("resMagic", 0.010)], "chest": [("hpPct", 0.020)], "gloves": [("atk", 0.015)],
                     "legs": [("hpPct", 0.010)], "boots": [("dodge", 0.010)]}   # cechy natywne slotu (rosną wg S)
+# Beta 1.16 (kalibracja archetypów - w 1.15 lekka przegrywała 8-13 pp przy Q1-Q4): lekka pancerz x0,87 (było 0,70),
+# unik i szybkość +3 (było +2); ciężka HP +5% (było +3%). Średnia bez zmian.
 ARCHETYPES = {
-    "light": dict(name="Lekka", armor=0.70, profile=[("dodge", 0.02), ("aps", 0.02)], flaw=[("resPhys", -0.02)]),
+    "light": dict(name="Lekka", armor=0.87, profile=[("dodge", 0.03), ("aps", 0.03)], flaw=[("resPhys", -0.02)]),
     "medium": dict(name="Średnia", armor=1.00, profile=[("hpPct", 0.02), ("resAll", 0.01)], flaw=[("aps", -0.01)]),
-    "heavy": dict(name="Ciężka", armor=1.45, profile=[("blockRed", 0.04), ("hpPct", 0.03)],
+    "heavy": dict(name="Ciężka", armor=1.45, profile=[("blockRed", 0.04), ("hpPct", 0.05)],
                   flaw=[("aps", -0.04), ("dodge", -0.03)]),
 }
 ARCHETYPE_MIN_PIECES = 3            # profil archetypu: min. 3 z 5 części (liczony raz)
@@ -123,28 +155,35 @@ JEWEL_ARMOR = {"neck": 2.0, "ring": 1.0}            # biżuteria: mały pancerz 
 # ------------------------------------------------------------------------------------------------
 #  BROŃ (rozdz. 6.1): klasa -> (nazwa, ręce, obrażenia, APS, dystansowa, cechy domyślne)
 # ------------------------------------------------------------------------------------------------
+# Beta 1.16 (wyrównanie klas, bez osłabiania): każda klasa ma ten sam bazowy DPS (obrażenia x APS) - jednoręczne jak
+# katana 14,7, dwuręczne jak wielki miecz 15,1 (przed mnożnikiem TWO_HAND_DMG). Klasy różnią się rytmem (szybkie,
+# lekkie ciosy albo wolne, ciężkie) i cechami. Do Bety 1.15 bazowy DPS wynosił 10,2 (sztylet) ... 14,7 (katana)
+# i 10,4 (łuk krótki) ... 15,1 - w pojedynkach katana wygrywała 53-58% walk, sztylety 27-31%, łuk krótki 18%.
+# Podniesione (było): sztylet 7, krótki miecz 9, miecz 12, rapier 10, buzdygan 14, topór 13, różdżka 8, miecz długi 18,
+# topór bojowy 22, młot 24, halabarda 20, włócznia 15, kosa 18, łuk krótki 9, łuk długi 17, łuk refleksyjny 14,
+# kusza 24, kusza powtarzalna 14, laska 12. Bez zmian: katana 14, wielki miecz 21.
 WEAPON_CLASSES = {
-    "sztylet": ("Sztylet", 1, 7.0, 1.45, False, [("crit", 0.01)]),
-    "krotki_miecz": ("Krótki miecz", 1, 9.0, 1.25, False, []),
-    "miecz": ("Miecz", 1, 12.0, 1.00, False, []),
-    "rapier": ("Rapier", 1, 10.0, 1.15, False, [("crit", 0.02)]),
+    "sztylet": ("Sztylet", 1, 10.1, 1.45, False, [("crit", 0.01)]),
+    "krotki_miecz": ("Krótki miecz", 1, 11.8, 1.25, False, []),
+    "miecz": ("Miecz", 1, 14.7, 1.00, False, []),
+    "rapier": ("Rapier", 1, 12.8, 1.15, False, [("crit", 0.02)]),
     "katana": ("Katana", 1, 14.0, 1.05, False, [("critDmg", 0.03)]),
-    "buzdygan": ("Buzdygan", 1, 14.0, 0.88, False, [("vsHeavy", 0.02)]),
-    "topor": ("Topór", 1, 13.0, 0.92, False, [("atk", 0.02)]),
-    "miecz_dlugi": ("Miecz długi", 2, 18.0, 0.80, False, []),
+    "buzdygan": ("Buzdygan", 1, 16.7, 0.88, False, [("vsHeavy", 0.02)]),
+    "topor": ("Topór", 1, 16.0, 0.92, False, [("atk", 0.02)]),
+    "miecz_dlugi": ("Miecz długi", 2, 18.9, 0.80, False, []),
     "wielki_miecz": ("Wielki miecz", 2, 21.0, 0.72, False, [("dmgHeavy", 0.05)]),
-    "topor_bojowy": ("Topór bojowy", 2, 22.0, 0.68, False, [("dmgHeavy", 0.05)]),
-    "mlot": ("Młot bojowy", 2, 24.0, 0.62, False, [("armorPen", 0.03)]),
-    "halabarda": ("Halabarda", 2, 20.0, 0.72, False, [("accuracy", 0.02)]),
-    "wlocznia": ("Włócznia", 2, 15.0, 0.95, False, [("aps", 0.02)]),
-    "kosa": ("Kosa bojowa", 2, 18.0, 0.78, False, [("crit", 0.02)]),
-    "luk_krotki": ("Łuk krótki", 2, 9.0, 1.15, True, []),
-    "luk_dlugi": ("Łuk długi", 2, 17.0, 0.78, True, [("crit", 0.03)]),
-    "luk_refleks": ("Łuk refleksyjny", 2, 14.0, 0.95, True, [("aps", 0.02)]),
-    "kusza": ("Kusza", 2, 24.0, 0.55, True, [("dmgHeavy", 0.05)]),
-    "kusza_powt": ("Kusza powtarzalna", 2, 14.0, 0.95, True, []),
-    "laska": ("Laska bojowa", 2, 12.0, 0.82, False, [("resMagic", 0.02)]),
-    "rozdzka": ("Różdżka", 1, 8.0, 1.00, False, [("dmgElem", 0.03)]),
+    "topor_bojowy": ("Topór bojowy", 2, 22.2, 0.68, False, [("dmgHeavy", 0.05)]),
+    "mlot": ("Młot bojowy", 2, 24.4, 0.62, False, [("armorPen", 0.03)]),
+    "halabarda": ("Halabarda", 2, 21.0, 0.72, False, [("accuracy", 0.02)]),
+    "wlocznia": ("Włócznia", 2, 15.9, 0.95, False, [("aps", 0.02)]),
+    "kosa": ("Kosa bojowa", 2, 19.4, 0.78, False, [("crit", 0.02)]),
+    "luk_krotki": ("Łuk krótki", 2, 13.1, 1.15, True, []),
+    "luk_dlugi": ("Łuk długi", 2, 19.4, 0.78, True, [("crit", 0.03)]),
+    "luk_refleks": ("Łuk refleksyjny", 2, 15.9, 0.95, True, [("aps", 0.02)]),
+    "kusza": ("Kusza", 2, 27.5, 0.55, True, [("dmgHeavy", 0.05)]),
+    "kusza_powt": ("Kusza powtarzalna", 2, 15.9, 0.95, True, []),
+    "laska": ("Laska bojowa", 2, 18.4, 0.82, False, [("resMagic", 0.02)]),
+    "rozdzka": ("Różdżka", 1, 14.7, 1.00, False, [("dmgElem", 0.03)]),
 }
 SHIELD_DEFAULT_BLOCK_RED = 0.40
 
@@ -326,7 +365,7 @@ PET_NAME_MAX = 20                   # znaków w imieniu
 #  DRZEWKO UMIEJĘTNOŚCI (rozdz. 18) - od Bety 1.5. Węzły i warunki: fitrpg_rpg_skills.py
 # ------------------------------------------------------------------------------------------------
 TREE_POINTS_START = 1               # punkt startowy
-TREE_LEVELS_PER_POINT = 2           # +1 punkt za każde 2 NOWE poziomy postaci od aktywacji RPG
+TREE_LEVELS_PER_POINT = 2           # +1 punkt za każde 2 poziomy postaci (Beta 1.15: z całego XP, nie od aktywacji RPG)
 TREE_POINTS_MAX = 30
 TREE_RESET_COST = 500               # reset nr k (k >= 2) kosztuje 500 x (k - 1) monet, pierwszy bezpłatny
 TREE_CAPS = {"atk": 0.15, "hpPct": 0.15, "armorPct": 0.10, "crit": 0.08, "dodge": 0.08, "block": 0.08, "aps": 0.08,
@@ -340,49 +379,14 @@ DUEL_PROTOCOL = 3                   # 2 = Beta 1.6 (Skupienie i 4 nowe akcje); 3
 DUEL_ROUNDS = 16                    # Beta 1.9 (było 8): limit, nie obowiązkowa długość - śmierć kończy walkę od razu
 DUEL_ACTION_SECONDS = 20            # potem automatycznie „Obrona”
 DUEL_SESSION_SECONDS = 90           # tylko zestawienie połączenia Wi-Fi (nie przerywa trwającej walki)
-# v3.0 Beta 1.9 - ograniczenie burstu w Q5-Q6 (nota P2 „Balans pojedynków”). Działa WYŁĄCZNIE w pojedynku - statystyki
-# postaci, Moc bojowa, rekomendator i przedmioty bez zmian.
-# 1) Druga broń jednoręczna: wkład jej DPS = 0,45 - DUEL_DUAL_STEP x clamp(średnia jakość obu broni - 4, 0, 2)
-#    (Q1-Q4: 0,45 jak w statystykach, Q5: 0,375, Q6: 0,30; płynnie pomiędzy). Premia szybkości dual wield bez zmian.
-# 2) Normalizacja pojedynczego trafienia (po uniku, krytyku, pancerzu, odpornościach i bloku; przed Obroną / Kontratakiem
-#    / Parowaniem obrońcy - one nadal działają w pełni): część ponad DUEL_NORM_FREE maks. HP celu x DUEL_NORM_SLOPE,
-#    najwyżej DUEL_NORM_MAX. Siła wg średniej jakości wyposażenia atakującego: do Q4,0 brak, od Q5,0 pełna.
-DUEL_DUAL_STEP = 0.075
-# Beta 1.14: wkład drugiej broni w pojedynku jako tabela Q1-Q6 (wg średniej jakości obu broni, płynnie pomiędzy) -
-# wyrównanie dwóch broni z tarczą, bronią dwuręczną i katalizatorem przy Q1-Q4 (kalibracja niżej, przy tabelach)
-DUEL_DUAL_DPS = (0.436, 0.432, 0.437, 0.44, 0.375, 0.30)
-DUEL_NORM_Q0, DUEL_NORM_Q1 = 4.0, 5.0
-# Kalibracja (symulacje 14 scenariuszy noty, bot kontra bot): start z noty 22% / x0,30 / 35% dawał przy Q5-Q6 medianę
-# 6-7 rund (cel 4-6); 25% / x0,40 / 40% - mediana 5 (2H, pety, zaklęcia 5-6), 0% walk jednorundowych, 0% do limitu.
-DUEL_NORM_FREE, DUEL_NORM_SLOPE, DUEL_NORM_MAX = 0.25, 0.40, 0.40
-# v3.0 Beta 1.10 - TARCZA W POJEDYNKU (prośba użytkownika: dwie bronie kontra broń i tarcza ok. 50/50 przy podobnym
-# wyposażeniu). Działa WYŁĄCZNIE w pojedynku - statystyki postaci, Moc bojowa, dungeony i rekomendator bez zmian.
-# Z tarczą w lewej ręce: szansa bloku + DUEL_SHIELD_BLOCK[jakość] (łącznie maks. DUEL_BLOCK_MAX) i skuteczność bloku
-# + DUEL_SHIELD_BLOCK_RED (maks. DUEL_BLOCK_RED_MAX). Jakość = średnia broni i tarczy, płynnie między Q1...Q6 (sama
-# tarcza ma już wyższy blok na wysokich jakościach, a druga broń przy Q5-Q6 daje mniej - patrz DUEL_DUAL_STEP).
-# Przełamanie gardy nadal omija połowę bloku.
-# Kalibracja (bot kontra bot, 6000 losowych par „ta sama zbroja, biżuteria, broń w prawej ręce, jakość i poziom 0/5/10”
-# na jakość, 10 walk na parę, strony na zmianę): bez premii tarcza wygrywała 5% / 8% / 13% / 17% / 33% / 41% walk
-# (Q1-Q6) przy 91-41% porażek; z tabelą poniżej wygrane / porażki 46/46, 44/43, 42/43, 41/43, 41/41, 41/41 (reszta remisy).
-# Beta 1.14: Q4 0,37 -> 0,40 (kalibracja razem z efektami specjalnymi - patrz DUEL_2H_DMG)
-DUEL_SHIELD_BLOCK = (0.58, 0.48, 0.42, 0.40, 0.14, 0.0)
-DUEL_SHIELD_BLOCK_RED = 0.15
-DUEL_BLOCK_MAX, DUEL_BLOCK_RED_MAX = 0.75, 0.70
-# v3.0 Beta 1.11 - BROŃ DWURĘCZNA I KATALIZATOR W POJEDYNKU (prośba użytkownika: każde zestawienie dwie bronie / broń
-# i tarcza / broń dwuręczna / broń i katalizator przy identycznym reszcie wyposażenia ok. 50/50). Tylko pojedynek -
-# statystyki postaci, Moc bojowa, dungeony i rekomendator bez zmian. Mnożnik obrażeń w pojedynku wg jakości (Q1-Q6,
-# płynnie pomiędzy): broń dwuręczna - wg jakości broni, katalizator - wg średniej jakości broni i katalizatora.
-# Kalibracja (bot kontra bot, 10 000 walk na zestawienie i jakość, losowe pary z identyczną zbroją, biżuterią, jakością
-# i poziomem 0/5/10; konfiguracje jednoręczne z tą samą bronią w prawej ręce): bez mnożnika broń dwuręczna przegrywała
-# z dwiema broniami 13/78 (Q1) ... 32/48 (Q6), katalizator 5/90 ... 33/47. Po kalibracji każde z 6 zestawień przy każdej
-# jakości: różnica wygranych i porażek najwyżej 3,7 pp (reszta to remisy - obaj padają w tej samej rundzie).
-# Beta 1.14 - ponowna kalibracja z efektami specjalnymi (komplety 5/5 i cechy specjalne działają w pojedynku), ten sam
-# test: 20 000 walk na zestawienie i jakość. Przed: dwie bronie wygrywały częściej przy Q1-Q4 (z tarczą +3,3 / +4,6 /
-# +2,2 / +4,0 pp, z katalizatorem do +4,6 pp). Zmiany: druga broń w pojedynku 0,45 -> DUEL_DUAL_DPS przy Q1-Q4,
-# katalizator Q2-Q4 +0,01..0,02, broń dwuręczna Q4 1,37 -> 1,355, blok tarczy Q4 0,37 -> 0,40. Po kalibracji każde
-# z 6 zestawień przy Q1-Q6: różnica wygranych i porażek najwyżej ok. 2,5 pp (błąd próby ok. ±1,3 pp).
-DUEL_2H_DMG = (1.32, 1.32, 1.33, 1.355, 1.30, 1.33)
-DUEL_CAT_DMG = (1.51, 1.50, 1.50, 1.48, 1.37, 1.27)
+# Beta 1.9-1.15 (usunięte w 1.16): normalizacja trafień przy Q5-Q6 (limit 40% HP celu na cios), mniejszy wkład drugiej
+# broni w pojedynku (DUEL_DUAL_DPS), premia bloku tarczy (DUEL_SHIELD_BLOCK) i mnożniki broni dwuręcznej / katalizatora
+# (DUEL_2H_DMG, DUEL_CAT_DMG) - wszystko jako tabele Q1-Q6 działające tylko w pojedynku. Od 1.16 pojedynek liczy dokładnie
+# statystyki postaci z panelu; przyczyną „jednostrzałowych” walk przy Q5-Q6 było HP, które prawie nie rosło z jakością,
+# i pancerz nasycający się do 70% - teraz zbroja rośnie razem z bronią (ARMOR_GROWTH, ARMOR_RED_K), a statystyki
+# konfiguracji (TWO_HAND_DMG, CATALYST_POWER, SHIELD_BLOCK_ADD) wyrównują dwie bronie, tarczę, broń dwuręczną
+# i katalizator na każdej jakości. Kalibracja - raport Bety 1.16.
+DUEL_BLOCK_RED_MAX = 0.70           # skuteczność bloku (= CAPS["blockRed"]; Mistrzowskie nitowanie może ją przekroczyć)
 DUEL_MULT ={"atk": 1.00, "heavy": 1.45, "quick": 0.75, "feint": 0.55, "guard": 1.05}
 # v3.0 Beta 1.6 - Skupienie (Focus): start 2, maks. 4, +1 po każdej rundzie (= na początku następnej), koszt pobierany
 # przy rozstrzygnięciu; akcja za droga albo niedostępna = Obrona (saldo nigdy ujemne).

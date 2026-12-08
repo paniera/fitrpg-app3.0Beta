@@ -35,6 +35,25 @@ def S(q, level=0):
     return 1.0 + B.S_FACTOR * (M(q, level) - 1.0)
 
 
+def MA(q, level=0):
+    """Beta 1.16: mnożnik zbroi (pancerz i HP części zbroi, pancerz tarcz i biżuterii): M x (1 + ARMOR_GROWTH x (M - 1))."""
+    m = M(q, level)
+    return m * (1.0 + B.ARMOR_GROWTH * (m - 1.0))
+
+
+def two_hand_mult(s):
+    """Beta 1.16: mnożnik obrażeń broni dwuręcznej (s = S jakości i poziomu broni)."""
+    return B.TWO_HAND_DMG + B.TWO_HAND_STEP * (s - 1.0)
+
+
+def armor_red(armor, wm):
+    """Beta 1.16: redukcja obrażeń fizycznych z pancerza wobec broni o mnożniku wm (jakość i poziom broni przeciwnika;
+    pięści = 1): 0,70 x P / (P + K x wm)."""
+    if not armor > 0:
+        return 0.0
+    return min(B.ARMOR_RED_MAX, B.ARMOR_RED_MAX * armor / (armor + B.ARMOR_RED_K * max(1e-9, wm)))
+
+
 def expand(stats):
     """Rozwija skróty grup (resElem, resAll, resMagicAll) na pojedyncze statystyki."""
     out = []
@@ -335,23 +354,28 @@ def pool_of(d):
 #  STATYSTYKI EGZEMPLARZA
 # ------------------------------------------------------------------------------------------------
 def item_stats(def_id, q, level=0, enchants=()):
-    """Statystyki jednego egzemplarza: płaskie wg M, natywne procenty wg S, zaklęcia bez skalowania.
-    Zwraca dict: flat (armor, hp, dmg, dmgMin, dmgMax, aps, block, blockRed) i traits [(statystyka, wartość)]."""
+    """Statystyki jednego egzemplarza: obrażenia broni wg M, pancerz i HP wg MA (Beta 1.16), natywne procenty wg S,
+    zaklęcia bez skalowania. Beta 1.16: broń dwuręczna x two_hand_mult; tarcza - blok i skuteczność jednakowe dla
+    modeli (SHIELD_BLOCK / SHIELD_RED, blok rośnie wg S); katalizator - stałe wzmocnienie obrażeń (CATALYST_POWER).
+    Zwraca dict: flat (armor, hp, dmg, dmgMin, dmgMax, aps, block, blockRed, power) i traits [(statystyka, wartość)]."""
     d = DEFS[def_id]
-    m, s = M(q, level), S(q, level)
+    m, s, ma = M(q, level), S(q, level), MA(q, level)
     b = d.get("base", {})
     flat = {}
     if "armor" in b and b["armor"]:
-        flat["armor"] = b["armor"] * m
+        flat["armor"] = b["armor"] * ma
     if b.get("hp"):
-        flat["hp"] = b["hp"] * m
+        flat["hp"] = b["hp"] * ma
     if "dmg" in b:
-        flat["dmg"] = b["dmg"] * m
-        flat["dmgMin"], flat["dmgMax"] = b["dmg"] * .9 * m, b["dmg"] * 1.1 * m
+        base = b["dmg"] * (two_hand_mult(s) if d.get("hands") == 2 else 1.0)
+        flat["dmg"] = base * m
+        flat["dmgMin"], flat["dmgMax"] = base * .9 * m, base * 1.1 * m
         flat["aps"] = b["aps"]                                   # bazowe APS to cecha klasy broni (stałe)
-    if b.get("block"):
-        flat["block"] = b["block"] * s
-        flat["blockRed"] = b["blockRed"] * s
+    if b.get("block"):                                           # Beta 1.16: jednakowy blok każdej tarczy
+        flat["block"] = B.SHIELD_BLOCK + B.SHIELD_BLOCK_STEP * (s - 1.0)
+        flat["blockRed"] = B.SHIELD_RED + B.SHIELD_RED_STEP * (s - 1.0)
+    if d.get("category") == "offhand" and d.get("cls") == "catalyst":
+        flat["power"] = B.CATALYST_POWER
     traits = [(k, v * s) for k, v in d.get("traits", [])]
     traits += [(B.ENCHANTS[e["e"]][0], float(e["v"])) for e in enchants or ()]
     return dict(flat=flat, traits=traits)
@@ -469,9 +493,21 @@ def enchant_value_ok(eid, v, q):
     return pos[0] - 1e-6 <= v <= pos[1] + 1e-6 or neg[1] - 1e-6 <= v <= neg[0] + 1e-6
 
 
-def enchant_valid(ench, def_id, q):
+def enchant_value_any_q(eid, v):
+    """Beta 1.15: wartość osiągalna w grze dla zaklęcia na przedmiocie DOWOLNEJ jakości. Zaklęcie zostaje bez zmian, gdy
+    kowal podnosi jakość przedmiotu (wartość z niższej jakości), a zwój z przedmiotu wyższej jakości wolno nałożyć na
+    przedmiot niższej jakości (wartość z wyższej jakości). Zakresy kolejnych jakości zachodzą na siebie, więc dozwolony
+    jest przedział od dolnej granicy jakości I do górnej granicy jakości VI."""
+    _, p1, n1 = enchant_range(eid, min(B.QUALITIES))
+    _, p6, n6 = enchant_range(eid, max(B.QUALITIES))
+    return p1[0] - 1e-6 <= v <= p6[1] + 1e-6 or n6[1] - 1e-6 <= v <= n1[0] + 1e-6
+
+
+def enchant_valid(ench, def_id, q, any_q=False):
     """v3.0 Beta 1.2: czy lista zaklęć jest poprawna dla definicji i jakości (rozdz. 14.1, 14.5, 14.7): maks. 3,
-    rodzaje z puli slotu bez powtórzeń, każda wartość w zakresie dodatnim albo ujemnym tej jakości."""
+    rodzaje z puli slotu bez powtórzeń, każda wartość w zakresie dodatnim albo ujemnym tej jakości.
+    any_q=True (Beta 1.15, dane przeciwnika w pojedynku): wartość z zakresu dowolnej jakości - przedmiot mógł zostać
+    ulepszony po zaklęciu albo dostać zwój z przedmiotu wyższej jakości (enchant_value_any_q)."""
     pool = set(pool_of(DEFS[def_id]))
     if not isinstance(ench, list) or len(ench) > B.ENCHANT_MAX:
         return False
@@ -484,7 +520,7 @@ def enchant_valid(ench, def_id, q):
             v = float(x.get("v"))
         except (TypeError, ValueError):
             return False
-        if not enchant_value_ok(x["e"], v, q):
+        if not (enchant_value_any_q(x["e"], v) if any_q else enchant_value_ok(x["e"], v, q)):
             return False
     return True
 
@@ -517,6 +553,8 @@ def char_stats(equipped, pet=None, tree=None):
     sources = []
     weapons = {}
     shield = None
+    power = 0.0                                          # Beta 1.16: wzmocnienie obrażeń z katalizatora
+    arm_base = arm_ref = 0.0                             # Beta 1.16: pancerz Q1/L0 i ten sam x mnożnik broni tej jakości
     arch_count, set_count = {}, {}
     for slot in B.SLOTS:
         it = equipped.get(slot)
@@ -531,6 +569,13 @@ def char_stats(equipped, pet=None, tree=None):
             if st["flat"].get(k):
                 flat[k] += st["flat"][k]
                 contrib[k] = st["flat"][k]
+        if st["flat"].get("armor"):
+            a0 = st["flat"]["armor"] / MA(it["q"], it.get("lvl", 0))
+            arm_base += a0
+            arm_ref += a0 * M(it["q"], it.get("lvl", 0))
+        if st["flat"].get("power"):
+            power += st["flat"]["power"]
+            contrib["power"] = st["flat"]["power"]
         for k, v in expand(st["traits"]):
             _add(pct, k, v)
             _add(contrib, k, v)
@@ -587,9 +632,12 @@ def char_stats(equipped, pet=None, tree=None):
         dmg, aps_base, ranged = main[1]["flat"]["dmg"], main[1]["flat"]["aps"], main[0]["ranged"]
         dmg_min, dmg_max = main[1]["flat"]["dmgMin"], main[1]["flat"]["dmgMax"]
         wname = main[0]["name"]
+        mw = equipped["mainHand"]
+        wm = M(mw["q"], mw.get("lvl", 0))                # Beta 1.16: mnożnik broni (przebicie pancerza przeciwnika)
     else:
         dmg, aps_base, ranged = B.FISTS["dmg"], B.FISTS["aps"], False
         dmg_min, dmg_max, wname = dmg * .9, dmg * 1.1, B.FISTS["name"]
+        wm = 1.0
     raw = dict(pct)
     aps_bonus = pct.get("aps", 0.0) + (B.DUAL_WIELD_APS if main and off else 0.0)
     raw["apsTotal"] = aps_bonus
@@ -601,6 +649,7 @@ def char_stats(equipped, pet=None, tree=None):
     if main and off:
         od = off[1]["flat"]
         dps += B.OFFHAND_WEAPON_DPS * od["dmg"] * od["aps"] * (1 + aps_b) * (1 + atk)
+    dps *= 1 + power                                     # Beta 1.16: katalizator (stałe wzmocnienie, panel = pojedynek)
     elem = sum(pct.get(k, 0.0) for k in ("dmgFire", "dmgIce", "dmgPoison", "dmgLight", "dmgMagic", "dmgElem"))
     dps_total = dps * (1 + max(0.0, elem))
     max_hp = (B.BASE_CHAR["hp"] + flat["hp"]) * (1 + pct.get("hpPct", 0.0))
@@ -616,16 +665,19 @@ def char_stats(equipped, pet=None, tree=None):
     res = {k: min(caps["res"], pct.get(k, 0.0)) for k in B.RES_KEYS}
     lifesteal = min(caps["lifesteal"], max(0.0, pct.get("lifesteal", 0.0)))
     cdr = min(caps["cdr"], max(0.0, pct.get("cdr", 0.0)))
-    armor_red = min(B.ARMOR_RED_MAX, B.ARMOR_RED_MAX * armor / (armor + B.ARMOR_RED_K)) if armor > 0 else 0.0
-    phys_red = min(caps["totalRed"], 1 - (1 - armor_red) * (1 - max(0.0, res["resPhys"])))
-    avg_res = sum(res.values()) / len(res)
-    w = B.CP_W
-    cp = (w["dps"] * dps_total + w["hp"] * max_hp + w["armor"] * armor + w["crit"] * crit + w["dodge"] * dodge
-          + w["block"] * block + w["res"] * avg_res)
+    # Beta 1.16: redukcja w panelu - wobec broni tej samej jakości i poziomu co zbroja (w walce: broń przeciwnika)
+    aref = arm_ref / arm_base if arm_base > 0 else 1.0
+    armor_red_v = armor_red(armor, aref)
+    phys_red = min(caps["totalRed"], 1 - (1 - armor_red_v) * (1 - max(0.0, res["resPhys"])))
+    # Beta 1.16: Moc bojowa = pierwiastek z (obrażenia x przeżywalność) - rośnie razem z jakością broni i zbroi
+    off_v = dps_total * (1 + crit * (crit_dmg - 1))
+    ehp = max_hp / max(0.05, 1 - phys_red) / max(0.05, 1 - dodge) / max(0.05, 1 - block * block_red)
+    cp = B.CP_SCALE * math.sqrt(max(0.0, off_v) * max(0.0, ehp))
     final = dict(dps=dps_total, dpsPhys=dps, hit=dmg * (1 + atk), hitMin=dmg_min * (1 + atk), hitMax=dmg_max * (1 + atk),
-                 aps=aps, apsBase=aps_base, crit=crit, critDmg=crit_dmg, hp=max_hp, armor=armor, armorRed=armor_red,
+                 aps=aps, apsBase=aps_base, crit=crit, critDmg=crit_dmg, hp=max_hp, armor=armor, armorRed=armor_red_v,
                  physRed=phys_red, block=block, blockRed=block_red, dodge=dodge, lifesteal=lifesteal, cdr=cdr,
-                 atk=atk, cp=cp, weapon=wname, ranged=ranged, dual=bool(main and off), **res)
+                 atk=atk, cp=cp, weapon=wname, ranged=ranged, dual=bool(main and off), wm=wm, armorRef=aref,
+                 power=power, **res)
     specials = {k: v for k, v in pct.items() if B.STAT_META.get(k, ("", "", ""))[2] == "specjalne" and abs(v) > 1e-9}
     capped = {}
     for k, cap_key in (("crit", "crit"), ("dodge", "dodge"), ("atk", "atk"), ("lifesteal", "lifesteal"), ("cdr", "cdr")):
@@ -681,34 +733,35 @@ def _build_stat_info():
     return {
         "dps": (f"Bazowy DPS (orientacyjny): średnie obrażenia broni × szybkość ataku × (1 + premia ataku); broń "
                 f"dystansowa doda premię dystansową, obrażenia żywiołów - dodatkową część. Druga broń jednoręczna "
-                f"dodaje {_pc(B.OFFHAND_WEAPON_DPS)} swojego DPS. NIE uwzględnia: trafień krytycznych, obrony "
-                f"przeciwnika (pancerza, odporności, uniku, bloku), umiejętności ani modyfikatorów sytuacyjnych."),
+                f"dodaje {_pc(B.OFFHAND_WEAPON_DPS)} swojego DPS, katalizator +{_pc(B.CATALYST_POWER)} obrażeń, broń "
+                f"dwuręczna ma obrażenia klasy ×{fmt_num(B.TWO_HAND_DMG, 2)}. W pojedynku liczą się dokładnie te "
+                f"wartości. NIE uwzględnia: trafień krytycznych, obrony przeciwnika (pancerza, odporności, uniku, bloku), "
+                f"umiejętności ani modyfikatorów sytuacyjnych."),
         "hit": "Średnie obrażenia jednego trafienia (losowane w walce od 90% do 110%), bez krytyka i obrony przeciwnika.",
         "aps": f"Ataki na sekundę: bazowa szybkość klasy broni × (1 + premie szybkości), premia maks. +{_pc(c['apsBonus'])}.",
         "crit": f"Szansa na trafienie krytyczne: bazowo {_pc(b['crit'])}, maks. {_pc(c['crit'])}.",
         "critDmg": (f"Mnożnik obrażeń krytycznych: bazowo ×{fmt_num(b['critDmg'], 2)} (czyli {_pc(b['critDmg'])} "
                     f"zwykłych obrażeń - nie dodatkowe +{_pc(b['critDmg'])}), maks. ×{fmt_num(c['critDmg'], 2)}."),
-        "hp": f"Punkty życia: {fmt_num(b['hp'], 0)} + HP z wyposażenia, razy (1 + premie % HP).",
-        "armor": (f"Pancerz z wyposażenia razy (1 + premie % pancerza). Fizyczna redukcja z pancerza rośnie coraz "
-                  f"wolniej: {fmt_num(B.ARMOR_RED_MAX, 2)} × P / (P + {fmt_num(B.ARMOR_RED_K, 0)}), maks. "
-                  f"{_pc(B.ARMOR_RED_MAX)}. Razem z odpornością fizyczną maks. {_pc(c['totalRed'])} - ten łączny limit "
-                  f"dotyczy tylko obrażeń fizycznych."),
-        "block": (f"Blok bazowy (panel postaci): szansa bloku, głównie z tarczy, maks. {_pc(c['block'])}; losowana po "
-                  f"uniku. W pojedynku tarcza dostaje premię zależną od jakości broni i tarczy - blok w pojedynku "
-                  f"z tarczą może sięgać {_pc(B.DUEL_BLOCK_MAX)}, a redukcja przy bloku {_pc(B.DUEL_BLOCK_RED_MAX)} "
-                  f"(osobny wiersz „Blok w pojedynku”)."),
-        "duelBlock": (f"Blok w pojedynku z tarczą: blok bazowy + premia tarczy w pojedynku (Q1-Q6: "
-                      f"{', '.join(_pc(x) for x in B.DUEL_SHIELD_BLOCK)} - wg średniej jakości broni i tarczy), maks. "
-                      f"{_pc(B.DUEL_BLOCK_MAX)}; redukcja przy bloku +{_pc(B.DUEL_SHIELD_BLOCK_RED)}, maks. "
-                      f"{_pc(B.DUEL_BLOCK_RED_MAX)}. Poza pojedynkiem obowiązuje blok bazowy."),
+        "hp": (f"Punkty życia: {fmt_num(b['hp'], 0)} + HP z części zbroi (rośnie z jakością i poziomem zbroi tak jak "
+               f"obrażenia broni), razy (1 + premie % HP)."),
+        "armor": (f"Pancerz z wyposażenia razy (1 + premie % pancerza). Redukcja obrażeń fizycznych zależy od broni "
+                  f"przeciwnika: {fmt_num(B.ARMOR_RED_MAX, 2)} × P / (P + {fmt_num(B.ARMOR_RED_K, 0)} × W), gdzie W "
+                  f"rośnie z jakością i poziomem jego broni (Q1 poziom 0 = 1). Lepsza broń przebija słabszą zbroję, a przy "
+                  f"tej samej jakości redukcja jest taka sama na każdym etapie gry. W panelu - wobec broni tej samej "
+                  f"jakości i poziomu co Twoja zbroja. Maks. {_pc(B.ARMOR_RED_MAX)}, razem z odpornością fizyczną maks. "
+                  f"{_pc(c['totalRed'])} - ten łączny limit dotyczy tylko obrażeń fizycznych."),
+        "block": (f"Szansa bloku, głównie z tarczy (każda tarcza {_pc(B.SHIELD_BLOCK)} przy jakości I, z jakością i "
+                  f"poziomem więcej; skuteczność bloku tarczą {_pc(B.SHIELD_RED)}), maks. {_pc(c['block'])}; losowana po "
+                  f"uniku. Ta sama wartość w panelu i w pojedynku."),
         "blockRed": f"Jaką część obrażeń zatrzymuje udany blok (bez tarczy bazowo {_pc(B.NO_SHIELD_BLOCK_RED)}), maks. {_pc(c['blockRed'])}.",
         "dodge": f"Szansa uniknięcia ciosu, maks. {_pc(c['dodge'])}.",
         "res": (f"Odporność na dany rodzaj obrażeń, maks. {_pc(c['res'])} dla każdego żywiołu osobno. Obrażenia fizyczne: "
                 f"redukcja z pancerza i odporności fizycznej razem maks. {_pc(c['totalRed'])} (ten limit nie obejmuje "
                 f"żywiołów)."),
         "lifesteal": f"Część zadanych obrażeń, która wraca jako HP, maks. {_pc(c['lifesteal'])}.",
-        "cp": ("Ocena mocy bojowej - orientacyjny wskaźnik do porównań (bazowy DPS, HP, pancerz, krytyk, unik, blok, "
-               "odporności). O wyniku pojedynku decyduje walka, nie ta liczba."),
+        "cp": ("Ocena mocy bojowej - orientacyjny wskaźnik do porównań: pierwiastek z iloczynu obrażeń (DPS × "
+               "oczekiwany mnożnik krytyka) i przeżywalności (HP wzmocnione pancerzem, odpornością fizyczną, unikiem "
+               "i blokiem). O wyniku pojedynku decyduje walka, nie ta liczba."),
     }
 
 
@@ -717,7 +770,7 @@ STAT_INFO = _build_stat_info()
 
 def panel_rows(final, duel=None):
     """Wiersze panelu statystyk (element 13 makiety). Beta 1.13: bazowy DPS nazwany orientacyjnym, mnożnik krytyka
-    jako ×N, blok bazowy osobno od bloku w pojedynku z tarczą (duel = (blok, redukcja) z fitrpg_rpg_duel)."""
+    jako ×N. Beta 1.16: blok i obrażenia w pojedynku = panel (parametr duel nieużywany - zgodność wywołań)."""
     f = final
     p = lambda v: f"{fmt_num(v * 100, 1)}%"   # noqa: E731
     rows = [("dps", "Bazowy DPS (orientacyjny)", fmt_num(f["dps"], 1)),
@@ -726,11 +779,12 @@ def panel_rows(final, duel=None):
             ("crit", "Szansa na krytyk", p(f["crit"])),
             ("critDmg", "Mnożnik obrażeń krytycznych", f"×{fmt_num(f['critDmg'], 2)}"),
             ("hp", "Punkty życia", str(int(round(f["hp"])))),
-            ("armor", "Pancerz", f"{fmt_num(f['armor'], 1)} (redukcja fizyczna {p(f['armorRed'])})"),
-            ("block", "Blok bazowy", p(f["block"])),
+            ("armor", "Pancerz", f"{fmt_num(f['armor'], 1)} (redukcja fizyczna {p(f['armorRed'])} wobec broni tej "
+                                 f"samej jakości)"),
+            ("block", "Szansa bloku", p(f["block"])),
             ("blockRed", "Redukcja przy bloku", p(f["blockRed"]))]
-    if duel:
-        rows.append(("duelBlock", "Blok w pojedynku (z tarczą)", f"{p(duel[0])} · redukcja {p(duel[1])}"))
+    if f.get("power"):
+        rows.append(("dps", "Wzmocnienie z katalizatora", f"+{fmt_num(f['power'] * 100, 1)}%"))
     rows += [("dodge", "Unik", p(f["dodge"])),
              ("res", "Odporność fizyczna", p(f["resPhys"])),
              ("res", "Odporność na ogień", p(f["resFire"])),
@@ -789,6 +843,8 @@ def item_lines(def_id, q, level=0, enchants=()):
         out.append(dict(t="base", text=f"Punkty życia +{fmt_num(f['hp'], 1)}"))
     if f.get("block"):
         out.append(dict(t="base", text=f"Szansa bloku {fmt_num(f['block'] * 100, 1)}% · skuteczność {fmt_num(f['blockRed'] * 100, 1)}%"))
+    if f.get("power"):                                                   # Beta 1.16: katalizator
+        out.append(dict(t="base", text=f"Wzmocnienie obrażeń postaci +{fmt_num(f['power'] * 100, 1)}%"))
     n_nat = len(d.get("traits", []))
     for i, (k, v) in enumerate(st["traits"]):
         label = {"resElem": "Odporność na żywioły", "resAll": "Wszystkie odporności",

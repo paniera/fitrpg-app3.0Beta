@@ -2122,7 +2122,7 @@ function renderTree() {
   };
   main().innerHTML = rpgNav() + `
   <div class="rtop"><span class="coins">${ic("tree", 18)}<b>${t.free}</b> ${plW(t.free, "wolny punkt", "wolne punkty", "wolnych punktów")}</span><span class="cp">użyte <b>${t.used} / ${t.total}</b></span></div>
-  <div class="card small">Punkt startowy + 1 punkt za każde 2 nowe poziomy postaci od włączenia RPG (maks. ${t.max}). Twój poziom: <b>${t.lvl_now}</b>${t.total < t.max ? ` · następny punkt na poziomie <b>${t.next_lvl}</b>` : ""}.
+  <div class="card small">Punkt startowy + 1 punkt za każde 2 poziomy postaci - liczone z całego XP, także sprzed włączenia RPG (maks. ${t.max}). Twój poziom: <b>${t.lvl_now}</b>${t.total < t.max ? ` · następny punkt na poziomie <b>${t.next_lvl}</b>` : ""}.
     <div class="muted">Warunki spełniasz prawdziwymi wynikami z historii (także sprzed RPG). Premie działają w walce, nie zmieniają XP.</div>
     ${t.bonus ? `<div class="pos" style="margin-top:4px">${ic("tree", 13)}Premie drzewka: ${esc(t.bonus)}</div>` : ""}</div>
   ${t.branches.map(b => `<details class="card tbranch" ${RPG.topen === b.id ? "open" : ""} data-tb="${b.id}"><summary><b>${ic(b.icon, 16)} ${esc(b.name)}</b> <span class="muted small">aktywne ${b.active}/10 · gotowe ${b.nodes.filter(n => n.status === "ready").length}</span></summary>
@@ -2416,7 +2416,7 @@ function renderDuel() {
   <div class="card duelme"><div class="dme">${charSvg(me.character)}${me.pet ? petSvg(me.pet.art, "dpet", me.pet.name) : ""}</div>
     <div class="grow"><b>${esc(me.name)}</b><div class="small">Moc bojowa <b class="cyan">${me.cp}</b> · HP ${me.hp} · DPS ${me.dps}${me.duel_dps !== me.dps ? ` · <span class="gold">w pojedynku ${me.duel_dps}</span>` : ""}</div>
       <div class="muted small">${me.pet ? `Pet: ${esc(me.pet.name)} - ${esc(me.pet.ability)}` : "Bez peta (zdolność peta niedostępna)"}</div>
-      ${(me.duel_notes || []).length ? `<div class="muted small">W pojedynku: ${esc(me.duel_notes.join("; "))}. Statystyki postaci się nie zmieniają.</div>` : ""}</div></div>
+      ${(me.duel_notes || []).length ? `<div class="muted small">W pojedynku dodatkowo: ${esc(me.duel_notes.join("; "))}.</div>` : ""}</div></div>
   <div class="card"><h3>NOWY POJEDYNEK</h3>
     <div class="seg"><button data-dm="rank" class="${mode === "rank" ? "on" : ""}">Rankingowy</button><button data-dm="friend" class="${mode === "friend" ? "on" : ""}">Towarzyski</button></div>
     <div class="muted small">${mode === "friend" ? "Bez nagród - tylko dla zabawy." : `Wygrana ${d.rewards.win}, przegrana ${d.rewards.loss}, remis ${d.rewards.draw} monet. Nagradzane dziś: ${d.today}/${d.per_day}; z tym samym rywalem nagroda raz dziennie.`}</div>
@@ -2434,7 +2434,7 @@ function renderDuel() {
     <div>• <b>Skupienie</b> - na start ${(d.focus || {}).start || 2}, maks. ${(d.focus || {}).max || 4}, +1 po każdej rundzie. Koszty: ${d.actions.filter(a => a.cost).map(a => `${esc(a.name)} ${a.cost}`).join(", ")}; pozostałe akcje są darmowe. Akcja, na którą nie stać, zamienia się w Obronę.</div>
     <div>• <b>Zdolność peta</b> - zależna od gatunku, koszt 2 Skupienia, potem odnowienie 3-4 rundy.</div>
     <div>• Obrażenia w rundzie = DPS broni za 1 sekundę; liczą się krytyk, unik, blok, pancerz i odporności. Walka kończy się, gdy komuś skończy się HP; po ${d.rounds} rundach wygrywa ten, komu zostało więcej % HP.</div>
-    <div>• Przy wyposażeniu legendarnym i elitarnym (średnia jakość powyżej IV, pełna korekta od V) bardzo mocne pojedyncze trafienie jest łagodzone, a druga broń w lewej ręce daje mniej obrażeń niż w statystykach - żeby walka nie kończyła się jednym ciosem.</div>
+    <div>• W pojedynku liczą się dokładnie statystyki z panelu postaci (bez ukrytych mnożników i limitów) - dochodzą tylko efekty kompletów 5/5 i cechy specjalne. Zbroja (pancerz i HP) rośnie z jakością razem z bronią, więc równi gracze walczą podobnie długo na każdym etapie gry. Pancerz chroni tym słabiej, im lepszą broń (jakość i poziom) ma przeciwnik.</div>
     <div>• Pojedynek nie zmienia XP, rekordów ani ekwipunku. Wymieniane są tylko dane do walki (pseudonim, wygląd, wyposażenie, pet, premie drzewka).</div></details>`;
   main().onclick = e => {
     const m = e.target.closest("[data-dm]"); if (m) { RPG.dmode = m.dataset.dm; return renderDuel(); }

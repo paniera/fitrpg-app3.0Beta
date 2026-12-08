@@ -2276,20 +2276,14 @@ def rpg_sources():
     capped = [f"{RI.stat_label(k)}: {RI.fmt_num(a * 100, 1)}% → limit {RI.fmt_num(b * 100, 1)}%" for k, (a, b) in cs["capped"].items()]
     specials = [f"{RI.stat_label(k)} {RI.fmt_stat(k, v)}" for k, v in sorted(cs["specials"].items())]
     return _j(dict(sources=src, capped=capped, specials=specials, effects=cs["effects"],
-                   base="Postać bez wyposażenia: 100 HP, szansa krytyczna 5%, obrażenia krytyczne 150%, pięści 4 obrażeń, "
-                        "1 atak/s. Premie dają też aktywny pet i aktywne umiejętności z drzewka."))
+                   base=f"Postać bez wyposażenia: {RI.fmt_num(RB.BASE_CHAR['hp'], 0)} HP (resztę HP daje zbroja), szansa "
+                        f"krytyczna 5%, obrażenia krytyczne 150%, pięści 4 obrażeń, 1 atak/s. Premie dają też aktywny pet "
+                        f"i aktywne umiejętności z drzewka."))
 
 
 def _duel_block(r):
-    """Beta 1.13 (H): blok w pojedynku z tarczą (z tej samej funkcji co walka) - None bez tarczy."""
-    try:
-        snap = RV.snapshot(_d(), r, "")
-        if RV.shield_bonus(snap) is None:
-            return None
-        f = RV.fighter(snap)
-        return f["block"], f["blockRed"]
-    except Exception:
-        return None
+    """Beta 1.13 (H): osobny wiersz „blok w pojedynku”. Beta 1.16: blok w pojedynku = blok z panelu - brak wiersza."""
+    return None
 
 
 def rpg_stat_info(key):
@@ -3277,21 +3271,8 @@ def _duel_card(snap):
         pet = dict(name=name, spname=RP.INFO[sp]["name"], lvl=lvl, art=RG.pet_icon(sp),
                    ability=RB.PET_ABILITY[sp][0], **_qinfo(q))
     f = RV.fighter(snap)
-    # Beta 1.9: obrażenia użyte w pojedynku (druga broń Q5-Q6 słabsza tylko tutaj) i normalizacja trafień - z wyjaśnieniem
+    # Beta 1.16: pojedynek = statystyki postaci; w opisie tylko to, co działa wyłącznie w walce (efekty i cechy specjalne)
     notes = []
-    if f.get("dual") is not None and f["dual"] < RB.OFFHAND_WEAPON_DPS - 1e-9:
-        notes.append(f"druga broń daje w pojedynku {int(round(f['dual'] * 100))}% swojego DPS (w statystykach postaci "
-                     f"{int(round(RB.OFFHAND_WEAPON_DPS * 100))}%)")
-    if f.get("qf", 0) > 0:
-        notes.append(f"pojedyncze trafienie powyżej {int(RB.DUEL_NORM_FREE * 100)}% HP rywala jest łagodzone "
-                     f"(siła {int(round(f['qf'] * 100))}% - średnia jakość wyposażenia {f['qavg']:.1f})")
-    if f.get("shield") and f["block"] > f.get("block0", 0) + 1e-9:     # Beta 1.10: tarcza w pojedynku
-        notes.append(f"tarcza blokuje w pojedynku {int(round(f['block'] * 100))}% ciosów (w statystykach "
-                     f"{int(round(f['block0'] * 100))}%), blok zatrzymuje {int(round(f['blockRed'] * 100))}% obrażeń")
-    if f.get("wf", 1.0) > 1.0 + 1e-9:                                   # Beta 1.11: broń dwuręczna / katalizator
-        kind = "broń dwuręczna" if (snap["eq"].get("mainHand") and RI.DEFS[snap["eq"]["mainHand"][0]].get("hands") == 2) else "broń z katalizatorem"
-        notes.append(f"{kind} zadaje w pojedynku +{int(round((f['wf'] - 1) * 100))}% obrażeń (wyrównanie z dwiema "
-                     f"broniami i tarczą)")
     if f.get("fx"):                                                     # Beta 1.14: efekty specjalne
         t = RV.FX_INFO[f["fx"]].rstrip(".")
         notes.append(f"efekt kompletu 5/5 „{RV.FX_NAMES[f['fx']]}”: {t[0].lower()}{t[1:]}")
